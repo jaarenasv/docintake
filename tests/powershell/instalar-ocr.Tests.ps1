@@ -1,51 +1,139 @@
 # Pruebas Pester 5 de scripts/instalar-ocr.ps1. Solo cargan las funciones (-SoloFunciones): no
-# instalan nada, no descargan nada y no tocan el PATH ni las variables reales del usuario (el acceso
-# a [Environment] pasa por Leer-VariableUsuario / Escribir-VariableUsuario, que aqui se simulan).
+# instalan nada, no descargan nada y no tocan el PATH ni las variables reales del usuario: el acceso
+# a [Environment] y a HKCU\Environment pasa por envoltorios (Leer-VariableUsuario,
+# Escribir-VariableUsuario, Leer-ValorRegistroCrudo, Escribir-ValorRegistro) que aqui se simulan. La
+# unica prueba que usa el registro real lo hace en una subclave temporal propia bajo HKCU\Software.
 #   Invoke-Pester tests/powershell
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '..\..\scripts\instalar-ocr.ps1') -SoloFunciones
-    $script:PathUsuarioReal = [Environment]::GetEnvironmentVariable('Path', 'User')
+
+    function Get-PathUsuarioCrudoReal {
+        $clave = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+        try {
+            $opcion = [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames
+            '{0}|{1}' -f $clave.GetValue('Path', '<sin valor>', $opcion), $(
+                if ($clave.GetValueNames() -contains 'Path') { $clave.GetValueKind('Path') } else { 'ninguno' })
+        }
+        finally {
+            $clave.Close()
+        }
+    }
+
+    $script:PathCrudoReal = Get-PathUsuarioCrudoReal
     $script:TessdataUsuarioReal = [Environment]::GetEnvironmentVariable('TESSDATA_PREFIX', 'User')
 }
 
 AfterAll {
-    # Red de seguridad: si una simulacion fallara, las variables reales delatarian el cambio.
-    [Environment]::GetEnvironmentVariable('Path', 'User') | Should -Be $script:PathUsuarioReal
+    # Red de seguridad: si una simulacion fallara, el registro real delataria el cambio (valor crudo
+    # y tipo del PATH de usuario, y TESSDATA_PREFIX).
+    Get-PathUsuarioCrudoReal | Should -Be $script:PathCrudoReal
     [Environment]::GetEnvironmentVariable('TESSDATA_PREFIX', 'User') | Should -Be $script:TessdataUsuarioReal
 }
 
 Describe 'Agregar-RutaUsuario' {
     BeforeEach {
-        $script:Variables = @{ Path = 'C:\Windows;C:\Herramientas\' }
-        Mock Leer-VariableUsuario { $script:Variables[$Nombre] }
-        Mock Escribir-VariableUsuario { $script:Variables[$Nombre] = $Valor }
+        $script:Registro = [pscustomobject]@{
+            Valor = 'C:\Windows;C:\Herramientas\'
+            Tipo = [Microsoft.Win32.RegistryValueKind]::ExpandString
+        }
+        Mock Leer-ValorRegistroCrudo { $script:Registro }
+        Mock Escribir-ValorRegistro { $script:Registro = [pscustomobject]@{ Valor = $Valor; Tipo = $Tipo } }
+        Mock Leer-VariableUsuario { throw 'el PATH no se lee expandido' }
+        Mock Escribir-VariableUsuario { throw 'el PATH no se escribe con SetEnvironmentVariable' }
     }
 
     It 'agrega la ruta una sola vez aunque se llame dos veces' {
-        Agregar-RutaUsuario -Ruta 'C:\Program Files\Tesseract-OCR'
-        Agregar-RutaUsuario -Ruta 'C:\Program Files\Tesseract-OCR'
+        Agregar-RutaUsuario -Ruta 'C:\Program Files\Tesseract-OCR' | Should -BeTrue
+        Agregar-RutaUsuario -Ruta 'C:\Program Files\Tesseract-OCR' | Should -BeFalse
 
-        $entradas = $script:Variables['Path'] -split ';'
-        @($entradas | Where-Object { $_ -eq 'C:\Program Files\Tesseract-OCR' }).Count | Should -Be 1
-        $script:Variables['Path'] | Should -Be 'C:\Windows;C:\Herramientas\;C:\Program Files\Tesseract-OCR'
-        Should -Invoke Escribir-VariableUsuario -Times 1 -Exactly
+        $script:Registro.Valor | Should -Be 'C:\Windows;C:\Herramientas\;C:\Program Files\Tesseract-OCR'
+        Should -Invoke Escribir-ValorRegistro -Times 1 -Exactly -ParameterFilter {
+            $Subclave -eq 'Environment' -and $Nombre -eq 'Path'
+        }
+    }
+
+    It 'escribe REG_EXPAND_SZ' {
+        Agregar-RutaUsuario -Ruta 'C:\gs\bin'
+        $script:Registro.Tipo | Should -Be ([Microsoft.Win32.RegistryValueKind]::ExpandString)
     }
 
     It 'no duplica por mayusculas ni por la barra final' {
         Agregar-RutaUsuario -Ruta 'c:\herramientas'
         Agregar-RutaUsuario -Ruta 'C:\WINDOWS\'
 
-        $script:Variables['Path'] | Should -Be 'C:\Windows;C:\Herramientas\'
-        Should -Invoke Escribir-VariableUsuario -Times 0 -Exactly
+        $script:Registro.Valor | Should -Be 'C:\Windows;C:\Herramientas\'
+        Should -Invoke Escribir-ValorRegistro -Times 0 -Exactly
     }
 
-    It 'funciona con el PATH de usuario vacio' {
-        $script:Variables['Path'] = $null
+    It 'crea el PATH de usuario como REG_EXPAND_SZ si no existia' {
+        $script:Registro = $null
         Agregar-RutaUsuario -Ruta 'C:\gs\bin'
-        $script:Variables['Path'] | Should -Be 'C:\gs\bin'
+        $script:Registro.Valor | Should -Be 'C:\gs\bin'
+        $script:Registro.Tipo | Should -Be ([Microsoft.Win32.RegistryValueKind]::ExpandString)
+    }
+
+    It 'deja sin expandir una entrada %USERPROFILE%\bin existente' {
+        $script:Registro.Valor = '%USERPROFILE%\bin;C:\Windows'
+        Agregar-RutaUsuario -Ruta 'C:\gs\bin'
+        $script:Registro.Valor | Should -Be '%USERPROFILE%\bin;C:\Windows;C:\gs\bin'
+    }
+
+    It 'no duplica una ruta ya presente con %VARIABLE% al pedirla expandida' {
+        $script:Registro.Valor = '%USERPROFILE%\bin;C:\Windows'
+        Agregar-RutaUsuario -Ruta (Join-Path $env:USERPROFILE 'bin\') | Should -BeFalse
+        Should -Invoke Escribir-ValorRegistro -Times 0 -Exactly
+    }
+
+    It 'no duplica una ruta ya presente expandida al pedirla con %VARIABLE%' {
+        $script:Registro.Valor = (Join-Path $env:USERPROFILE 'bin') + ';C:\Windows'
+        Agregar-RutaUsuario -Ruta '%userprofile%\bin' | Should -BeFalse
+        Should -Invoke Escribir-ValorRegistro -Times 0 -Exactly
+    }
+
+    It 'conserva REG_SZ si el PATH de usuario ya era de ese tipo' {
+        $script:Registro.Tipo = [Microsoft.Win32.RegistryValueKind]::String
+        Agregar-RutaUsuario -Ruta 'C:\gs\bin'
+        $script:Registro.Tipo | Should -Be ([Microsoft.Win32.RegistryValueKind]::String)
     }
 }
+
+Describe 'Leer-ValorRegistroCrudo y Escribir-ValorRegistro (subclave temporal)' {
+    BeforeAll {
+        $script:Subclave = 'Software\docintake-pester-' + [guid]::NewGuid().ToString('N')
+    }
+
+    AfterAll {
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($script:Subclave, $false)
+    }
+
+    It 'escribe REG_EXPAND_SZ y lo lee sin expandir' {
+        Escribir-ValorRegistro -Subclave $script:Subclave -Nombre 'Path' -Valor '%USERPROFILE%\bin' `
+            -Tipo ([Microsoft.Win32.RegistryValueKind]::ExpandString)
+
+        $leido = Leer-ValorRegistroCrudo $script:Subclave 'Path'
+        $leido.Valor | Should -Be '%USERPROFILE%\bin'
+        $leido.Tipo | Should -Be ([Microsoft.Win32.RegistryValueKind]::ExpandString)
+    }
+
+    It 'devuelve $null si el valor no existe' {
+        Leer-ValorRegistroCrudo $script:Subclave 'NoExiste' | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Resultado-Winget' {
+    It 'trata <Codigo> como <Esperado>' -ForEach @(
+        @{ Codigo = 0; Esperado = 'ok' }
+        @{ Codigo = -1978335135; Esperado = 'ok' }       # 0x8A150061 ya instalado
+        @{ Codigo = -1978335189; Esperado = 'ok' }       # 0x8A15002B sin actualizacion aplicable
+        @{ Codigo = -1978334967; Esperado = 'reinicio' } # 0x8A150109 falta reiniciar
+        @{ Codigo = -1978335216; Esperado = 'fallo' }    # 0x8A150010 sin instalador aplicable
+        @{ Codigo = 1603; Esperado = 'fallo' }
+    ) {
+        Resultado-Winget $Codigo | Should -Be $Esperado
+    }
+}
+
 
 Describe 'Obtener-Spa' {
     BeforeEach {
@@ -117,6 +205,31 @@ Describe 'Preparar-Tessdata' {
             Test-Path -LiteralPath (Join-Path $script:Destino "$idioma.traineddata") | Should -BeTrue
         }
         $script:Variables['TESSDATA_PREFIX'] | Should -Be $script:Destino
+    }
+
+    It 'avisa del TESSDATA_PREFIX anterior antes de reemplazarlo' {
+        $script:Variables['TESSDATA_PREFIX'] = 'C:\idiomas\viejos'
+        Mock Obtener-Spa { 'spa' | Set-Content -LiteralPath $Destino }
+        Mock Escribir-Aviso { }
+
+        Preparar-Tessdata -Origen $script:Origen -Destino $script:Destino
+
+        Should -Invoke Escribir-Aviso -Times 1 -Exactly -ParameterFilter {
+            $Mensaje -like 'Replacing user TESSDATA_PREFIX (was: C:\idiomas\viejos)*'
+        }
+        Should -Invoke Escribir-Aviso -Times 1 -Exactly -ParameterFilter {
+            $Mensaje -like '*C:\idiomas\viejos will no longer be visible*'
+        }
+        $script:Variables['TESSDATA_PREFIX'] | Should -Be $script:Destino
+    }
+
+    It 'copia eng y osd sin dejar archivos .part' {
+        Mock Obtener-Spa { 'spa' | Set-Content -LiteralPath $Destino }
+
+        Preparar-Tessdata -Origen $script:Origen -Destino $script:Destino
+
+        @(Get-ChildItem -LiteralPath $script:Destino -Filter '*.part').Count | Should -Be 0
+        Get-Content -LiteralPath (Join-Path $script:Destino 'osd.traineddata') | Should -Be 'osd'
     }
 
     It 'no define TESSDATA_PREFIX si spa falla' {

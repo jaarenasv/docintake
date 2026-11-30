@@ -10,8 +10,10 @@
 # - Idioma spa fijado a un commit de tesseract-ocr/tessdata y verificado con SHA-256; eng y osd se
 #   copian del instalador. Los tres quedan en %LOCALAPPDATA%\docintake\tessdata y TESSDATA_PREFIX
 #   (de usuario) apunta ahi, definido solo al final, con los tres archivos presentes.
-# - Solo variables de usuario (PATH y TESSDATA_PREFIX), nunca de maquina.
-# Termina ejecutando `<python> -m docintake doctor` y sale con su codigo (0, 1 o 2).
+# - Solo variables de usuario (PATH y TESSDATA_PREFIX), nunca de maquina. El PATH de usuario se lee
+#   y se escribe crudo en HKCU\Environment (REG_EXPAND_SZ): las entradas con %VARIABLES% se conservan
+#   sin expandir. Al final se difunde WM_SETTINGCHANGE para que las terminales nuevas lo vean.
+# Termina ejecutando `<python> -X utf8 -m docintake doctor` y sale con su codigo (0, 1 o 2).
 # Codigo propio: 3 = no se pudo instalar o preparar algo (sin winget, sin Python con docintake,
 # descarga corrupta...).
 #
@@ -42,9 +44,12 @@ $SpaCommit = 'ced78752cc61322fb554c280d13360b35b8684e4'
 $SpaUrl = "https://raw.githubusercontent.com/tesseract-ocr/tessdata/$SpaCommit/spa.traineddata"
 $SpaSha256 = '0b0fcbb4665189e01ab8019e591f014dd7260460de072543edd4b2cb4ede7c96'
 
-# Codigos de winget (HRESULT como entero con signo, como los devuelve $LASTEXITCODE).
-$WingetSinInstaladorAplicable = -1978335216  # 0x8A150010: no hay instalador para el ambito pedido
-$WingetYaInstalado = -1978335189             # 0x8A15002B: el paquete ya esta instalado
+# Codigos de winget (HRESULT como entero con signo, como los devuelve $LASTEXITCODE), segun
+# doc/windows/package-manager/winget/returnCodes.md de winget-cli.
+$WingetSinInstaladorAplicable = -1978335216  # 0x8A150010 NO_APPLICABLE_INSTALLER (p. ej. por ambito)
+$WingetSinActualizacion = -1978335189        # 0x8A15002B UPDATE_NOT_APPLICABLE: instalado, sin version nueva
+$WingetYaInstalado = -1978335135             # 0x8A150061 PACKAGE_ALREADY_INSTALLED
+$WingetReinicioPendiente = -1978334967       # 0x8A150109 INSTALL_REBOOT_REQUIRED_TO_FINISH
 
 # --- Envoltorios (simulables en las pruebas) ----------------------------------------------------
 
@@ -53,11 +58,66 @@ function Escribir-Aviso([string]$Mensaje) {
 }
 
 function Leer-VariableUsuario([string]$Nombre) {
+    # Valor expandido; solo para leer (refrescar la sesion, TESSDATA_PREFIX).
     [Environment]::GetEnvironmentVariable($Nombre, 'User')
 }
 
 function Escribir-VariableUsuario([string]$Nombre, [string]$Valor) {
+    # REG_SZ; solo para valores literales nuevos (TESSDATA_PREFIX), nunca para el PATH.
     [Environment]::SetEnvironmentVariable($Nombre, $Valor, 'User')
+}
+
+function Leer-ValorRegistroCrudo([string]$Subclave, [string]$Nombre) {
+    # Valor de HKCU\<Subclave> SIN expandir %VARIABLES% y su tipo; $null si no existe.
+    $clave = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Subclave)
+    if ($null -eq $clave) {
+        return $null
+    }
+    try {
+        if ($clave.GetValueNames() -notcontains $Nombre) {
+            return $null
+        }
+        $opcion = [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames
+        [pscustomobject]@{
+            Valor = [string]$clave.GetValue($Nombre, '', $opcion)
+            Tipo = $clave.GetValueKind($Nombre)
+        }
+    }
+    finally {
+        $clave.Close()
+    }
+}
+
+function Escribir-ValorRegistro {
+    param([string]$Subclave, [string]$Nombre, [string]$Valor, [Microsoft.Win32.RegistryValueKind]$Tipo)
+    $clave = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($Subclave)
+    try {
+        $clave.SetValue($Nombre, $Valor, $Tipo)
+    }
+    finally {
+        $clave.Close()
+    }
+}
+
+function Anunciar-CambioEntorno {
+    # Difunde WM_SETTINGCHANGE("Environment") para que Explorer y las terminales nuevas vean el PATH
+    # escrito en el registro (SetEnvironmentVariable lo difunde solo; la escritura directa no).
+    try {
+        if (-not ('DocintakeEntorno.Mensajes' -as [type])) {
+            Add-Type -Namespace 'DocintakeEntorno' -Name 'Mensajes' -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern System.IntPtr SendMessageTimeout(System.IntPtr hWnd, uint Msg, System.UIntPtr wParam,
+    string lParam, uint fuFlags, uint uTimeout, out System.UIntPtr lpdwResult);
+'@
+        }
+        $resultado = [UIntPtr]::Zero
+        # HWND_BROADCAST = 0xffff, WM_SETTINGCHANGE = 0x1a, SMTO_ABORTIFHUNG = 2, 5000 ms.
+        [void][DocintakeEntorno.Mensajes]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [UIntPtr]::Zero,
+            'Environment', 2, 5000, [ref]$resultado)
+    }
+    catch {
+        Escribir-Aviso 'Could not broadcast the environment change; sign out and back in if new terminals miss it.'
+    }
 }
 
 function Invocar-Nativo {
@@ -81,22 +141,36 @@ function Normalizar-Ruta([string]$Ruta) {
     [Environment]::ExpandEnvironmentVariables($Ruta.Trim()).TrimEnd('\')
 }
 
+function Formas-Ruta([string]$Ruta) {
+    # Forma cruda y expandida, sin barra final: '%USERPROFILE%\bin' y su expansion son la misma.
+    @($Ruta.Trim().TrimEnd('\'), (Normalizar-Ruta $Ruta))
+}
+
 function Agregar-RutaUsuario {
-    # Agrega $Ruta al final del PATH de usuario si no esta ya (sin distinguir mayusculas ni la barra
-    # final). Devuelve $true si lo cambio.
+    # Agrega $Ruta al final del PATH de usuario si no esta ya (sin distinguir mayusculas, la barra
+    # final ni la forma %VARIABLE% o expandida). Lee y escribe el valor crudo de HKCU\Environment:
+    # no expande las entradas existentes y conserva REG_EXPAND_SZ (o lo crea asi si no existia).
+    # Devuelve $true si lo cambio.
     param([Parameter(Mandatory = $true)][string]$Ruta)
-    $actual = Leer-VariableUsuario 'Path'
+    $actual = Leer-ValorRegistroCrudo 'Environment' 'Path'
     $entradas = @()
-    if ($actual) {
-        $entradas = @($actual -split ';' | Where-Object { $_.Trim() })
-    }
-    $buscada = Normalizar-Ruta $Ruta
-    foreach ($entrada in $entradas) {
-        if ((Normalizar-Ruta $entrada) -eq $buscada) {
-            return $false
+    $tipo = [Microsoft.Win32.RegistryValueKind]::ExpandString
+    if ($null -ne $actual) {
+        $entradas = @($actual.Valor -split ';' | Where-Object { $_.Trim() })
+        if ($actual.Tipo -eq [Microsoft.Win32.RegistryValueKind]::String) {
+            $tipo = $actual.Tipo
         }
     }
-    Escribir-VariableUsuario 'Path' (($entradas + $Ruta.TrimEnd('\')) -join ';')
+    $buscadas = Formas-Ruta $Ruta
+    foreach ($entrada in $entradas) {
+        foreach ($forma in (Formas-Ruta $entrada)) {
+            if ($buscadas -contains $forma) {
+                return $false
+            }
+        }
+    }
+    $nuevo = ($entradas + $Ruta.Trim().TrimEnd('\')) -join ';'
+    Escribir-ValorRegistro -Subclave 'Environment' -Nombre 'Path' -Valor $nuevo -Tipo $tipo
     Escribir-Aviso "Added to user PATH: $Ruta"
     return $true
 }
@@ -157,17 +231,30 @@ function Obtener-Spa {
     try {
         Invoke-WebRequest -Uri $Url -OutFile $parte -UseBasicParsing -ErrorAction Stop
         $obtenido = Calcular-Sha256 $parte
+        if ($obtenido -ne $Sha256) {
+            throw "SHA-256 mismatch for spa.traineddata: expected $Sha256, got $obtenido. The download was deleted."
+        }
+        Move-Item -LiteralPath $parte -Destination $Destino -Force -ErrorAction Stop
     }
     catch {
         Remove-Item -LiteralPath $parte -Force -ErrorAction SilentlyContinue
         throw
     }
-    if ($obtenido -ne $Sha256) {
-        Remove-Item -LiteralPath $parte -Force -ErrorAction SilentlyContinue
-        throw "SHA-256 mismatch for spa.traineddata: expected $Sha256, got $obtenido. The download was deleted."
-    }
-    Move-Item -LiteralPath $parte -Destination $Destino -Force -ErrorAction Stop
     Escribir-Aviso "spa.traineddata verified: $Destino"
+}
+
+function Copiar-Atomico([string]$Origen, [string]$Destino) {
+    # Copia a "$Destino.part" y renombra: una copia interrumpida no deja un archivo truncado que
+    # luego se daria por bueno.
+    $parte = "$Destino.part"
+    try {
+        Copy-Item -LiteralPath $Origen -Destination $parte -Force -ErrorAction Stop
+        Move-Item -LiteralPath $parte -Destination $Destino -Force -ErrorAction Stop
+    }
+    catch {
+        Remove-Item -LiteralPath $parte -Force -ErrorAction SilentlyContinue
+        throw
+    }
 }
 
 function Carpeta-TessdataUsuario {
@@ -194,7 +281,7 @@ function Preparar-Tessdata {
         if (-not (Test-Path -LiteralPath $fuente -PathType Leaf)) {
             throw "$archivo not found in the Tesseract installation ($Origen); reinstall $IdTesseract."
         }
-        Copy-Item -LiteralPath $fuente -Destination $copia -ErrorAction Stop
+        Copiar-Atomico $fuente $copia
         Escribir-Aviso "Copied $archivo to $Destino"
     }
     Obtener-Spa -Destino (Join-Path $Destino 'spa.traineddata')
@@ -204,7 +291,12 @@ function Preparar-Tessdata {
             throw "$idioma.traineddata is missing in $Destino; TESSDATA_PREFIX was not changed."
         }
     }
-    if ((Leer-VariableUsuario 'TESSDATA_PREFIX') -ne $Destino) {
+    $anterior = Leer-VariableUsuario 'TESSDATA_PREFIX'
+    if ($anterior -ne $Destino) {
+        if ($anterior) {
+            Escribir-Aviso "Replacing user TESSDATA_PREFIX (was: $anterior)."
+            Escribir-Aviso "Languages in $anterior will no longer be visible to Tesseract unless you copy their .traineddata files to $Destino."
+        }
         Escribir-VariableUsuario 'TESSDATA_PREFIX' $Destino
         Escribir-Aviso "Set user TESSDATA_PREFIX=$Destino"
     }
@@ -221,6 +313,17 @@ function Es-RechazoDeAmbito {
     return [bool](@($Salida) -match 'No applicable installer')
 }
 
+function Resultado-Winget([int]$Codigo) {
+    # 'ok' (instalado o ya estaba), 'reinicio' (instalado, falta reiniciar) o 'fallo'.
+    if ($Codigo -eq 0 -or $Codigo -eq $WingetYaInstalado -or $Codigo -eq $WingetSinActualizacion) {
+        return 'ok'
+    }
+    if ($Codigo -eq $WingetReinicioPendiente) {
+        return 'reinicio'
+    }
+    return 'fallo'
+}
+
 function Instalar-PaqueteWinget([string]$Id) {
     $lista = Invocar-Nativo 'winget' @('list', '--id', $Id, '-e', '--accept-source-agreements') -Silencioso
     if ($lista.Codigo -eq 0) {
@@ -231,17 +334,19 @@ function Instalar-PaqueteWinget([string]$Id) {
         '--accept-package-agreements', '--accept-source-agreements', '--silent')
     Escribir-Aviso "Installing $Id (user scope)..."
     $r = Invocar-Nativo 'winget' ($base + @('--scope', 'user'))
-    if ($r.Codigo -eq 0 -or $r.Codigo -eq $WingetYaInstalado) {
-        return
-    }
-    if (Es-RechazoDeAmbito -Codigo $r.Codigo -Salida $r.Salida) {
+    $resultado = Resultado-Winget $r.Codigo
+    if ($resultado -eq 'fallo' -and (Es-RechazoDeAmbito -Codigo $r.Codigo -Salida $r.Salida)) {
         Escribir-Aviso "$Id has no per-user installer; installing it for all users (it may ask for elevation)..."
         $r = Invocar-Nativo 'winget' $base
-        if ($r.Codigo -eq 0 -or $r.Codigo -eq $WingetYaInstalado) {
-            return
-        }
+        $resultado = Resultado-Winget $r.Codigo
     }
-    throw "winget could not install $Id (exit code $($r.Codigo)). Install it manually: winget install $Id"
+    if ($resultado -eq 'reinicio') {
+        Escribir-Aviso "$Id was installed, but a restart may be required to finish; if a later step fails, restart Windows and run this script again."
+        return
+    }
+    if ($resultado -eq 'fallo') {
+        throw "winget could not install $Id (exit code $($r.Codigo)). Install it manually: winget install $Id"
+    }
 }
 
 # --- Ubicaciones --------------------------------------------------------------------------------
@@ -347,6 +452,7 @@ function Instalar-Ocrmypdf($Py) {
 # --- Programa principal -------------------------------------------------------------------------
 
 function Instalar-Ocr([string]$Indicado) {
+    # Instala y prepara todo; devuelve el Python elegido, o $null si algo fallo (ya informado).
     $ErrorActionPreference = 'Stop'
     try {
         if (-not (Get-Command 'winget' -CommandType Application -ErrorAction SilentlyContinue)) {
@@ -366,21 +472,32 @@ function Instalar-Ocr([string]$Indicado) {
         }
 
         Preparar-Tessdata -Origen (Join-Path $tesseract 'tessdata')
+        Anunciar-CambioEntorno
         Actualizar-EntornoSesion
     }
     catch {
         Write-Host "error: $($_.Exception.Message)" -ForegroundColor Red
-        return 3
+        return $null
     }
-
-    Escribir-Aviso ''
-    $doctor = Invocar-Python $py @('-m', 'docintake', 'doctor')
-    Escribir-Aviso 'Open a new terminal so it picks up the updated PATH and TESSDATA_PREFIX.'
-    return $doctor.Codigo
+    return $py
 }
 
 if ($SoloFunciones) {
     return
 }
 
-exit (Instalar-Ocr $Python)
+$py = Instalar-Ocr $Python
+if ($null -eq $py) {
+    exit 3
+}
+Escribir-Aviso ''
+# doctor se ejecuta aqui, en el nivel del script y sin capturar su salida, para que escriba directo
+# en la consola; en UTF-8 para que una ruta fuera de la pagina de codigos no lo haga fallar con un
+# 1 que pareceria un diagnostico.
+$codificacionAnterior = $env:PYTHONIOENCODING
+$env:PYTHONIOENCODING = 'utf-8'
+& $py.Programa @($py.Prefijo) -X utf8 -m docintake doctor
+$codigoDoctor = $LASTEXITCODE
+$env:PYTHONIOENCODING = $codificacionAnterior
+Escribir-Aviso 'Open a new terminal so it picks up the updated PATH and TESSDATA_PREFIX.'
+exit $codigoDoctor
