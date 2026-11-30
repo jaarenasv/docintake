@@ -41,9 +41,9 @@ jobs:
           PYTHON="$(uv run --no-sync python -c 'import sys; print(sys.executable)')"
           export PYTHON
           bash scripts/instalar-ocr.sh
-          echo "--- segunda ejecucion: no debe instalar nada ---"
+          echo "--- second run: must install nothing ---"
           bash scripts/instalar-ocr.sh | tee "$RUNNER_TEMP/segunda.txt"
-          grep -q "No hay nada que instalar" "$RUNNER_TEMP/segunda.txt"
+          grep -q "Nothing to install" "$RUNNER_TEMP/segunda.txt"
 
       - name: "Diagnostico de OCR (ubuntu: todo instalado)"
         if: runner.os == 'Linux'
