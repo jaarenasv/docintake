@@ -309,6 +309,24 @@ Describe 'Obtener-Spa' {
     }
 }
 
+Describe 'Ejecutar-Instalador' {
+    BeforeEach {
+        Mock Es-Administrador { $true }  # sin RunAs: ninguna ventana de UAC en las pruebas
+        $script:Ps = (Get-Command 'powershell.exe' -CommandType Application | Select-Object -First 1).Source
+    }
+
+    It 'devuelve el codigo de salida del instalador' {
+        Ejecutar-Instalador $script:Ps @('-NoProfile', '-Command', 'exit 7') | Should -Be 7
+    }
+
+    It 'no espera a un proceso hijo que sigue vivo' {
+        $orden = "Start-Process ping.exe -ArgumentList '-n','30','127.0.0.1' -WindowStyle Hidden; exit 3"
+        $reloj = [Diagnostics.Stopwatch]::StartNew()
+        Ejecutar-Instalador $script:Ps @('-NoProfile', '-Command', $orden) | Should -Be 3
+        $reloj.Elapsed.TotalSeconds | Should -BeLessThan 20
+    }
+}
+
 Describe 'Instalar-Ghostscript' {
     BeforeEach {
         Mock Escribir-Aviso { }

@@ -481,14 +481,22 @@ function Es-Administrador {
     ([Security.Principal.WindowsPrincipal]$identidad).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-function Ejecutar-Instalador([string]$Archivo, [string[]]$Argumentos) {
+function Ejecutar-Instalador([string]$Archivo, [string[]]$Argumentos, [int]$Minutos = 10) {
     # Ejecuta un instalador y devuelve su codigo de salida; sin elevacion la pide (UAC). Si el usuario
-    # la rechaza, Start-Process lanza.
-    $opciones = @{ FilePath = $Archivo; ArgumentList = $Argumentos; Wait = $true; PassThru = $true }
+    # la rechaza, Start-Process lanza. Se espera solo al proceso del instalador, no con -Wait: en
+    # Windows PowerShell, -Wait espera tambien a todo proceso hijo que quede vivo y se colgaba (CI).
+    $opciones = @{ FilePath = $Archivo; ArgumentList = $Argumentos; PassThru = $true }
     if (-not (Es-Administrador)) {
         $opciones['Verb'] = 'RunAs'
     }
-    (Start-Process @opciones -ErrorAction Stop).ExitCode
+    $proceso = Start-Process @opciones -ErrorAction Stop
+    $null = $proceso.Handle  # sin abrir el handle antes de que termine, 5.1 puede dar ExitCode vacio
+    if (-not $proceso.WaitForExit($Minutos * 60 * 1000)) {
+        $hijos = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($proceso.Id)" -ErrorAction SilentlyContinue |
+                ForEach-Object { $_.Name })
+        throw "$([IO.Path]::GetFileName($Archivo)) did not finish in $Minutos minutes (child processes: $($hijos -join ', '))."
+    }
+    $proceso.ExitCode
 }
 
 function Instalar-Ghostscript {
