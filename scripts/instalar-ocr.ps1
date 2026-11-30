@@ -10,8 +10,9 @@
 #   usuario al PATH de usuario; dentro de un venv, en el venv (pip; si no tiene pip, `uv pip install
 #   --python` o ensurepip) y sin tocar el PATH persistente: hay que activar el venv para usar el OCR.
 # - Idioma spa fijado a un commit de tesseract-ocr/tessdata y verificado con SHA-256; eng y osd se
-#   copian del instalador. Los tres quedan en %LOCALAPPDATA%\docintake\tessdata y TESSDATA_PREFIX
-#   (de usuario) apunta ahi, definido solo al final, con los tres archivos presentes.
+#   copian del instalador, junto con la carpeta configs (hocr, txt, pdf: OCRmyPDF ejecuta Tesseract
+#   con ellos) y pdf.ttf. Todo queda en %LOCALAPPDATA%\docintake\tessdata y TESSDATA_PREFIX (de
+#   usuario) apunta ahi, definido solo al final, con todos los archivos presentes.
 # - Solo variables de usuario (PATH y TESSDATA_PREFIX), nunca de maquina. El PATH de usuario se lee
 #   y se escribe crudo en HKCU\Environment (REG_EXPAND_SZ): las entradas con %VARIABLES% se conservan
 #   sin expandir. Al final se difunde WM_SETTINGCHANGE para que las terminales nuevas lo vean.
@@ -259,13 +260,51 @@ function Copiar-Atomico([string]$Origen, [string]$Destino) {
     }
 }
 
+function Copiar-CarpetaAtomica([string]$Origen, [string]$Destino) {
+    # Copia la carpeta a "$Destino.part" y la renombra: una copia interrumpida no deja una carpeta a
+    # medias que luego se daria por buena.
+    $parte = "$Destino.part"
+    if (Test-Path -LiteralPath $parte) {
+        Remove-Item -LiteralPath $parte -Recurse -Force -ErrorAction Stop
+    }
+    try {
+        Copy-Item -LiteralPath $Origen -Destination $parte -Recurse -Force -ErrorAction Stop
+        Move-Item -LiteralPath $parte -Destination $Destino -ErrorAction Stop
+    }
+    catch {
+        Remove-Item -LiteralPath $parte -Recurse -Force -ErrorAction SilentlyContinue
+        throw
+    }
+}
+
 function Carpeta-TessdataUsuario {
     Join-Path $env:LOCALAPPDATA 'docintake\tessdata'
 }
 
+# Ademas de los idiomas, OCRmyPDF necesita de la tessdata en uso los configs con que ejecuta
+# Tesseract (`hocr txt`, o `pdf txt` con el renderizador sandwich) y la fuente pdf.ttf. Tesseract los
+# busca en $TESSDATA_PREFIX\configs: sin ellos no produce nada y todo OCR falla.
+$ConfigsRequeridos = @('hocr', 'txt', 'pdf')
+
+function Copiar-SiFalta([string]$Fuente, [string]$Copia, [switch]$Carpeta) {
+    # Copia $Fuente a $Copia (atomico) si $Copia no existe y $Fuente si; devuelve $true si copio.
+    $tipo = if ($Carpeta) { 'Container' } else { 'Leaf' }
+    if ((Test-Path -LiteralPath $Copia -PathType $tipo) -or -not (Test-Path -LiteralPath $Fuente -PathType $tipo)) {
+        return $false
+    }
+    if ($Carpeta) {
+        Copiar-CarpetaAtomica $Fuente $Copia
+    }
+    else {
+        Copiar-Atomico $Fuente $Copia
+    }
+    return $true
+}
+
 function Preparar-Tessdata {
-    # Copia eng y osd desde la tessdata del instalador si faltan en $Destino, obtiene spa y, solo
-    # con los tres presentes, define TESSDATA_PREFIX de usuario apuntando a $Destino.
+    # Copia eng y osd, la carpeta configs (y tessconfigs si esta) y pdf.ttf desde la tessdata del
+    # instalador si faltan en $Destino, obtiene spa y, solo con todo presente, define TESSDATA_PREFIX
+    # de usuario apuntando a $Destino.
     param(
         [Parameter(Mandatory = $true)][string]$Origen,
         [string]$Destino = (Carpeta-TessdataUsuario)
@@ -286,11 +325,32 @@ function Preparar-Tessdata {
         Copiar-Atomico $fuente $copia
         Escribir-Aviso "Copied $archivo to $Destino"
     }
+
+    foreach ($carpeta in 'configs', 'tessconfigs') {
+        if (Copiar-SiFalta (Join-Path $Origen $carpeta) (Join-Path $Destino $carpeta) -Carpeta) {
+            Escribir-Aviso "Copied the $carpeta folder to $Destino"
+        }
+    }
+    # Una carpeta configs que ya estaba pero incompleta: se completan solo los archivos requeridos.
+    $configsDestino = Join-Path $Destino 'configs'
+    if (Test-Path -LiteralPath $configsDestino -PathType Container) {
+        foreach ($nombre in $ConfigsRequeridos) {
+            if (Copiar-SiFalta (Join-Path $Origen "configs\$nombre") (Join-Path $configsDestino $nombre)) {
+                Escribir-Aviso "Copied configs\$nombre to $Destino"
+            }
+        }
+    }
+    if (Copiar-SiFalta (Join-Path $Origen 'pdf.ttf') (Join-Path $Destino 'pdf.ttf')) {
+        Escribir-Aviso "Copied pdf.ttf to $Destino"
+    }
+
     Obtener-Spa -Destino (Join-Path $Destino 'spa.traineddata')
 
-    foreach ($idioma in 'spa', 'eng', 'osd') {
-        if (-not (Test-Path -LiteralPath (Join-Path $Destino "$idioma.traineddata") -PathType Leaf)) {
-            throw "$idioma.traineddata is missing in $Destino; TESSDATA_PREFIX was not changed."
+    $requeridos = @('spa.traineddata', 'eng.traineddata', 'osd.traineddata', 'pdf.ttf') +
+        @($ConfigsRequeridos | ForEach-Object { "configs\$_" })
+    foreach ($archivo in $requeridos) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Destino $archivo) -PathType Leaf)) {
+            throw "$archivo is missing in $Destino and could not be copied from the Tesseract installation ($Origen); reinstall $IdTesseract. TESSDATA_PREFIX was not changed."
         }
     }
     $anterior = Leer-VariableUsuario 'TESSDATA_PREFIX'

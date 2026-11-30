@@ -316,6 +316,15 @@ Describe 'Preparar-Tessdata' {
         New-Item -ItemType Directory -Path $script:Origen | Out-Null
         'eng' | Set-Content -LiteralPath (Join-Path $script:Origen 'eng.traineddata')
         'osd' | Set-Content -LiteralPath (Join-Path $script:Origen 'osd.traineddata')
+        # Como la tessdata de UB Mannheim: configs (con otros ademas de los requeridos),
+        # tessconfigs y pdf.ttf.
+        New-Item -ItemType Directory -Path (Join-Path $script:Origen 'configs') | Out-Null
+        foreach ($nombre in 'hocr', 'txt', 'pdf', 'alto') {
+            "tessedit_create_$nombre 1" | Set-Content -LiteralPath (Join-Path $script:Origen "configs\$nombre")
+        }
+        New-Item -ItemType Directory -Path (Join-Path $script:Origen 'tessconfigs') | Out-Null
+        'batch' | Set-Content -LiteralPath (Join-Path $script:Origen 'tessconfigs\batch')
+        'fuente' | Set-Content -LiteralPath (Join-Path $script:Origen 'pdf.ttf')
         $script:Variables = @{}
         Mock Leer-VariableUsuario { $script:Variables[$Nombre] }
         Mock Escribir-VariableUsuario { $script:Variables[$Nombre] = $Valor }
@@ -382,6 +391,64 @@ Describe 'Preparar-Tessdata' {
         Preparar-Tessdata -Origen $script:Origen -Destino $script:Destino
 
         Get-Content -LiteralPath (Join-Path $script:Destino 'eng.traineddata') | Should -Be 'mio'
+    }
+
+    It 'copia configs, tessconfigs y pdf.ttf sin dejar .part' {
+        Mock Obtener-Spa { 'spa' | Set-Content -LiteralPath $Destino }
+
+        Preparar-Tessdata -Origen $script:Origen -Destino $script:Destino
+
+        foreach ($archivo in 'configs\hocr', 'configs\txt', 'configs\pdf', 'configs\alto', 'tessconfigs\batch', 'pdf.ttf') {
+            Test-Path -LiteralPath (Join-Path $script:Destino $archivo) -PathType Leaf | Should -BeTrue
+        }
+        Get-Content -LiteralPath (Join-Path $script:Destino 'configs\hocr') | Should -Be 'tessedit_create_hocr 1'
+        @(Get-ChildItem -LiteralPath $script:Destino -Recurse -Filter '*.part').Count | Should -Be 0
+        $script:Variables['TESSDATA_PREFIX'] | Should -Be $script:Destino
+    }
+
+    It 'sin configs en el instalador lanza y no define TESSDATA_PREFIX' {
+        Remove-Item -LiteralPath (Join-Path $script:Origen 'configs') -Recurse
+        Mock Obtener-Spa { 'spa' | Set-Content -LiteralPath $Destino }
+
+        { Preparar-Tessdata -Origen $script:Origen -Destino $script:Destino } |
+            Should -Throw '*configs\hocr*TESSDATA_PREFIX was not changed*'
+
+        Should -Invoke Escribir-VariableUsuario -Times 0 -Exactly
+    }
+
+    It 'sin pdf.ttf en el instalador lanza y no define TESSDATA_PREFIX' {
+        Remove-Item -LiteralPath (Join-Path $script:Origen 'pdf.ttf')
+        Mock Obtener-Spa { 'spa' | Set-Content -LiteralPath $Destino }
+
+        { Preparar-Tessdata -Origen $script:Origen -Destino $script:Destino } | Should -Throw '*pdf.ttf*'
+
+        Should -Invoke Escribir-VariableUsuario -Times 0 -Exactly
+    }
+
+    It 'completa una carpeta configs incompleta sin tocar lo que ya tenia' {
+        New-Item -ItemType Directory -Path (Join-Path $script:Destino 'configs') -Force | Out-Null
+        'mio' | Set-Content -LiteralPath (Join-Path $script:Destino 'configs\hocr')
+        Mock Obtener-Spa { 'spa' | Set-Content -LiteralPath $Destino }
+
+        Preparar-Tessdata -Origen $script:Origen -Destino $script:Destino
+
+        Get-Content -LiteralPath (Join-Path $script:Destino 'configs\hocr') | Should -Be 'mio'
+        Test-Path -LiteralPath (Join-Path $script:Destino 'configs\txt') -PathType Leaf | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:Destino 'configs\pdf') -PathType Leaf | Should -BeTrue
+        @(Get-ChildItem -LiteralPath $script:Destino -Recurse -Filter '*.part').Count | Should -Be 0
+    }
+
+    It 'la segunda vez no copia nada' {
+        Mock Obtener-Spa { 'spa' | Set-Content -LiteralPath $Destino }
+        Preparar-Tessdata -Origen $script:Origen -Destino $script:Destino
+
+        Mock Copy-Item { throw 'no debe copiar' }
+        Mock Escribir-Aviso { }
+        Preparar-Tessdata -Origen $script:Origen -Destino $script:Destino
+
+        Should -Invoke Copy-Item -Times 0 -Exactly
+        Should -Invoke Escribir-Aviso -Times 0 -Exactly -ParameterFilter { $Mensaje -like 'Copied*' }
+        $script:Variables['TESSDATA_PREFIX'] | Should -Be $script:Destino
     }
 }
 

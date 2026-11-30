@@ -148,14 +148,60 @@ def test_ghostscript_fuera_de_windows_no_mira_program_files(bin_falso, tmp_path,
     assert doctor._ghostscript() is None
 
 
-def test_tessdata_prefix_sin_spa_nombra_carpeta(bin_falso, tmp_path, monkeypatch):
+def _tessdata(tmp_path, *configs):
+    """Carpeta tessdata falsa con los `configs/<nombre>` pedidos."""
     td = tmp_path / "td"
-    td.mkdir()
+    td.mkdir(exist_ok=True)
+    if configs:
+        (td / "configs").mkdir(exist_ok=True)
+    for nombre in configs:
+        (td / "configs" / nombre).write_text("tessedit_create_" + nombre + " 1\n")
+    return td
+
+
+def test_tessdata_prefix_sin_spa_nombra_carpeta(bin_falso, tmp_path, monkeypatch):
+    td = _tessdata(tmp_path, "hocr", "txt")
     monkeypatch.setenv("TESSDATA_PREFIX", str(td))
     monkeypatch.setenv("FALSO_IDIOMAS", "eng")
-    spa = _por_nombre(diagnosticar_ocr())["spa"]
-    assert spa.estado == "falta"
-    assert str(td) in spa.detalle
+    c = _por_nombre(diagnosticar_ocr())
+    assert c["tesseract"].estado == "ok"
+    assert c["spa"].estado == "falta"
+    assert str(td) in c["spa"].detalle
+
+
+def test_tessdata_sin_configs_tesseract_falta(bin_falso, tmp_path, monkeypatch):
+    # OCRmyPDF ejecuta Tesseract con los configs hocr y txt: sin ellos todo OCR falla.
+    td = _tessdata(tmp_path)
+    monkeypatch.setenv("FALSO_CARPETA", str(td))
+    d = diagnosticar_ocr()
+    t = _por_nombre(d)["tesseract"]
+    assert t.estado == "falta"
+    assert str(td) in t.detalle and "configs/hocr" in t.detalle and "configs/txt" in t.detalle
+    assert "copy the configs folder" in t.detalle
+    assert t.comando
+    assert d.codigo == 1
+    assert ocr_disponible() is False
+
+
+def test_tessdata_con_configs_codigo_0(bin_falso, tmp_path, monkeypatch):
+    td = _tessdata(tmp_path, "hocr")
+    monkeypatch.setenv("FALSO_CARPETA", str(td))
+    t = _por_nombre(d := diagnosticar_ocr())["tesseract"]
+    assert t.estado == "falta" and "configs/txt" in t.detalle and "configs/hocr" not in t.detalle
+    assert d.codigo == 1
+    assert ocr_disponible() is False
+    _tessdata(tmp_path, "hocr", "txt")
+    d = diagnosticar_ocr()
+    assert d.codigo == 0, d
+    assert ocr_disponible() is True
+
+
+def test_tessdata_prefix_sin_configs_si_la_cabecera_no_trae_ruta(bin_falso, tmp_path, monkeypatch):
+    td = _tessdata(tmp_path)
+    monkeypatch.setenv("TESSDATA_PREFIX", str(td))
+    t = _por_nombre(diagnosticar_ocr())["tesseract"]
+    assert t.estado == "falta" and str(td) in t.detalle
+    assert ocr_disponible() is False
 
 
 def test_carpeta_de_list_langs_se_nombra(bin_falso, monkeypatch):

@@ -2,8 +2,8 @@
 
 Solo lectura y sin red: busca los binarios (`tesseract`, `ocrmypdf`, Ghostscript) y los ejecuta con
 `--version` / `--list-langs`, con lista de argumentos, sin shell, con tiempo maximo y stdin cerrado.
-Es la unica implementacion de la deteccion: `ocr.ocr_disponible()` usa `_ghostscript()` y
-`_listar_idiomas()` de aqui.
+Es la unica implementacion de la deteccion: `ocr.ocr_disponible()` usa `_ghostscript()`,
+`_listar_idiomas()` y `_falta_configs()` de aqui.
 
 Codigos de `Diagnostico.codigo`: 0 todo bien; 1 falta algo obligatorio (tesseract, spa, eng, ocrmypdf,
 ghostscript); 2 solo falta `osd` (opcional: sin el, el OCR no endereza paginas).
@@ -28,6 +28,9 @@ Sistema = Literal["linux", "macos", "windows", "otro"]
 _SISTEMAS: tuple[str, ...] = ("linux", "macos", "windows", "otro")
 _SEGUNDOS = 10  # por cada ejecucion de un binario del diagnostico
 _CABECERA = "List of available languages"
+# Configs de Tesseract que OCRmyPDF pasa siempre (`... hocr txt`); Tesseract los busca en
+# <tessdata>/configs.
+_CONFIGS_OCRMYPDF = ("hocr", "txt")
 
 # Comandos de instalacion sugeridos (datos, no logica). Linux y macOS: un solo comando instala todo
 # (el paquete ocrmypdf de apt trae Ghostscript). Windows: el script oficial y su equivalente manual.
@@ -36,6 +39,8 @@ COMANDO_LINUX = (
 )
 COMANDO_MACOS = "brew install tesseract tesseract-lang ocrmypdf ghostscript"
 SCRIPT_WINDOWS = r"powershell -ExecutionPolicy Bypass -File scripts\instalar-ocr.ps1"
+# Quien instalo desde PyPI no tiene scripts/: la CLI muestra de donde bajar el script de su version.
+URL_SCRIPT_WINDOWS = "https://raw.githubusercontent.com/jaarenasv/docintake/v{version}/scripts/instalar-ocr.ps1"
 MANUAL_WINDOWS = {
     "tesseract": "winget install UB-Mannheim.TesseractOCR",
     "spa": "download spa.traineddata from the tesseract-ocr/tessdata repository into the tessdata folder",
@@ -214,6 +219,24 @@ def _carpeta_tessdata(idiomas: frozenset[str]) -> str | None:
     return os.environ.get("TESSDATA_PREFIX") or None
 
 
+def _falta_configs(idiomas: frozenset[str]) -> str | None:
+    """Detalle si la carpeta tessdata en uso no tiene `configs/hocr` o `configs/txt`; None si los
+    tiene o si la carpeta no se conoce (sin ruta en la cabecera ni TESSDATA_PREFIX: Tesseract usa
+    la suya de compilacion). OCRmyPDF ejecuta Tesseract con esos configs; sin ellos Tesseract no
+    produce nada y todo OCR termina en `ocr_fallido`. Lo comparten `diagnosticar_ocr()` y
+    `ocr_disponible()`."""
+    carpeta = _carpeta_tessdata(idiomas)
+    if not carpeta:
+        return None
+    faltan = [f"configs/{n}" for n in _CONFIGS_OCRMYPDF if not (Path(carpeta) / "configs" / n).is_file()]
+    if not faltan:
+        return None
+    return (
+        f"{carpeta} has no {' or '.join(faltan)} (ocrmypdf needs them): copy the configs folder from"
+        " the Tesseract install into it"
+    )
+
+
 def diagnosticar_ocr(*, sistema: str | None = None) -> Diagnostico:
     """Estado de cada componente del OCR y el comando para instalar lo que falta.
 
@@ -234,6 +257,8 @@ def diagnosticar_ocr(*, sistema: str | None = None) -> Diagnostico:
             ok, detalle = False, f"{detalle}: --list-langs failed or timed out"
         elif not any(linea.startswith(_CABECERA) for linea in idiomas):
             ok, detalle, idiomas = False, f"{detalle}: unexpected --list-langs output", None
+        elif (sin_configs := _falta_configs(idiomas)) is not None:
+            ok, detalle = False, sin_configs
     estados["tesseract"] = (ok, detalle)
 
     carpeta = _carpeta_tessdata(idiomas) if idiomas is not None else None

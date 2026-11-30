@@ -46,12 +46,17 @@ def _consultar() -> frozenset[str] | None:
         return None
     if doctor._ghostscript() is None:
         return None
-    return _idiomas(os.environ.get("PATH", ""), os.environ.get("TESSDATA_PREFIX"))
+    idiomas = _idiomas(os.environ.get("PATH", ""), os.environ.get("TESSDATA_PREFIX"))
+    # Sin cache: es mirar dos archivos, y el instalador puede copiarlos con el proceso vivo.
+    if idiomas is not None and doctor._falta_configs(idiomas) is not None:
+        return None
+    return idiomas
 
 
 def ocr_disponible() -> bool:
     """`ocrmypdf` y `tesseract` en el PATH actual, Ghostscript presente (buscado como en
-    `diagnosticar_ocr`) y `tesseract --list-langs` incluye spa y eng. Pensada tambien para
+    `diagnosticar_ocr`), `tesseract --list-langs` incluye spa y eng y la carpeta tessdata en uso
+    tiene `configs/hocr` y `configs/txt` (los usa OCRmyPDF). Pensada tambien para
     comprobaciones de salud del servicio. `osd` es opcional: sin el, el OCR corre sin enderezar
     paginas. Para saber que falta y como instalarlo: `diagnosticar_ocr()`."""
     idiomas = _consultar()

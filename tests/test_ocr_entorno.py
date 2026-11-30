@@ -57,7 +57,11 @@ def test_idiomas_se_reconsultan_si_cambia_tessdata_prefix(falsos, monkeypatch, t
     assert not ocr_disponible()
     assert not ocr_disponible()
     assert conteo.read_text() == "x"
-    monkeypatch.setenv("TESSDATA_PREFIX", str(tmp_path / "td"))
+    td = tmp_path / "td"
+    (td / "configs").mkdir(parents=True)
+    for nombre in ("hocr", "txt"):
+        (td / "configs" / nombre).write_text("x")
+    monkeypatch.setenv("TESSDATA_PREFIX", str(td))
     monkeypatch.setenv("FALSO_IDIOMAS", "eng,osd,spa")
     assert ocr_disponible()
     assert conteo.read_text() == "xx"
