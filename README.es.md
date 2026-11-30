@@ -46,11 +46,16 @@ El código de salida de `doctor` es:
 En código, `diagnosticar_ocr()` devuelve el mismo diagnóstico como un `Diagnostico` (`codigo`,
 `sistema`, `componentes` y `to_json()`), con un `Componente` por pieza. Ambos tipos están exportados,
 igual que `ocr_disponible()`. En Windows solo cuenta `gswin64c` como Ghostscript: se busca en el
-`PATH` y en el `%ProgramFiles%\gs\gs*\bin` más reciente.
+`PATH` y en el `%ProgramFiles%\gs\gs*\bin` más reciente. `tesseract` también cuenta como faltante si
+la carpeta tessdata que usa (`TESSDATA_PREFIX` o la suya) no tiene `configs/hocr` o `configs/txt`:
+OCRmyPDF los necesita.
 
 Scripts instaladores (no forman parte del paquete de `pip`; viven en la carpeta `scripts/` del
 repositorio). Ambos son idempotentes: lo ya instalado no se vuelve a instalar. Cada uno termina
-ejecutando `python -m docintake doctor` y sale con su código.
+ejecutando `python -m docintake doctor` y sale con su código (0, 1 o 2, como arriba). Salen con 3
+cuando ellos mismos no pueden instalar o preparar algo (sistema no soportado, sin
+`apt`/Homebrew/`winget`, sin permisos, sin un Python con docintake, una descarga corrupta); el
+mensaje dice qué falló.
 
 - Linux (Debian/Ubuntu, con `apt`) y macOS (Homebrew): `scripts/instalar-ocr.sh`.
 - Windows: `scripts/instalar-ocr.ps1`.
@@ -68,18 +73,24 @@ bash instalar-ocr.sh
 Windows (PowerShell):
 
 ```
-Invoke-WebRequest -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
 Desde un clon del repositorio: `bash scripts/instalar-ocr.sh` o
 `powershell -ExecutionPolicy Bypass -File scripts\instalar-ocr.ps1`.
 
+La primera línea de Windows activa TLS 1.2, que Windows PowerShell 5.1 no siempre negocia por sí
+solo.
+
 Qué hacen:
 
 - Linux instala con `apt` `tesseract-ocr`, sus datos `spa`, `eng` y `osd` y `ocrmypdf` (Ghostscript
   viene como dependencia); usa `sudo` si no es root. macOS instala con Homebrew `tesseract`,
-  `tesseract-lang`, `ocrmypdf` y `ghostscript`.
+  `tesseract-lang`, `ocrmypdf` y `ghostscript`. El `doctor` final corre con `python3`; para usar otro
+  (el Python que tiene docintake, p. ej. un venv) defina `PYTHON=/ruta/a/python`:
+  `PYTHON=.venv/bin/python bash instalar-ocr.sh`.
 - Windows instala Tesseract (UB-Mannheim) y Ghostscript con `winget` (por usuario cuando el paquete lo
   permite) y `ocrmypdf` con `pip`. `spa.traineddata` se descarga de un commit fijo de
   `tesseract-ocr/tessdata` y se verifica su SHA-256 antes de usarlo. Cambia solo configuración de
@@ -89,8 +100,9 @@ Qué hacen:
   `-Python <ruta a python.exe>`. Si ese Python es un entorno virtual, `ocrmypdf` se instala dentro y
   no se toca el `PATH` persistente: active el venv antes de usar el OCR. Fuera de un venv se instala
   con `pip --user` y su carpeta de scripts se añade al `PATH` de usuario.
-- Efecto secundario en Windows: `eng`, `osd` y `spa` se colocan en `%LOCALAPPDATA%\docintake\tessdata`
-  y `TESSDATA_PREFIX` (de usuario) apunta ahí. Tesseract entonces ve solo esos tres idiomas: cualquier
+- Efecto secundario en Windows: `eng`, `osd` y `spa` se colocan en `%LOCALAPPDATA%\docintake\tessdata`,
+  junto con la carpeta `configs` y `pdf.ttf` que necesita OCRmyPDF (copiados de la instalación de
+  Tesseract), y `TESSDATA_PREFIX` (de usuario) apunta ahí. Tesseract entonces ve solo esos tres idiomas: cualquier
   otro idioma de su propia instalación queda oculto salvo que copie su archivo `.traineddata` a esa
   carpeta.
 - Los scripts de `scripts/` son lo único del proyecto que usa la red; el paquete importable nunca.
@@ -270,8 +282,10 @@ El OCR es opcional y usa binarios del sistema, detectados al ejecutar (no al imp
   en Linux y macOS los paquetes lo traen, en Windows instálelo aparte: vea [Configurar el OCR](#configurar-el-ocr)). `tesseract-ocr-osd` (detección de orientación, en algunas distribuciones viene
   aparte) permite enderezar páginas escaneadas de lado; es opcional: si falta, el OCR corre sin
   `--rotate-pages`.
-- `ocr_disponible()` (exportada) dice si hay `ocrmypdf`, Ghostscript y `tesseract` con `spa` y `eng` (`python -m docintake doctor` dice qué falta); úsela en
-  las comprobaciones de salud. La consulta de idiomas se hace una vez por proceso y `PATH`.
+- `ocr_disponible()` (exportada) dice si hay `ocrmypdf`, Ghostscript y `tesseract` con `spa` y `eng`
+  (y los `configs` que usa OCRmyPDF) (`python -m docintake doctor` dice qué falta); úsela en las
+  comprobaciones de salud. La consulta de idiomas se hace una vez por proceso, `PATH` y
+  `TESSDATA_PREFIX`.
 - Los PDF firmados digitalmente se OCR-ean con `--invalidate-digital-signatures` (solo se toca una
   copia privada; el original y su firma no cambian).
 - Escaneo con sello: una página de PDF cuyas imágenes cubren al menos el 50 % del área pasa por

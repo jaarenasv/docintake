@@ -8,10 +8,23 @@ import argparse
 import json
 import sys
 
-from docintake.doctor import SCRIPT_WINDOWS, Diagnostico, diagnosticar_ocr
+from docintake import __version__
+from docintake.doctor import SCRIPT_WINDOWS, URL_SCRIPT_WINDOWS, Diagnostico, diagnosticar_ocr
 
 _EX_USAGE = 64
 _ETIQUETA = {"ok": "[ok]", "falta": "[missing]", "opcional_falta": "[optional]"}
+
+
+def _descarga_windows() -> list[str]:
+    """Comandos para bajar y ejecutar el script de esta version (los mismos que el README; Windows
+    PowerShell 5.1 necesita TLS 1.2 y -UseBasicParsing)."""
+    url = URL_SCRIPT_WINDOWS.format(version=__version__)
+    return [
+        "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol"
+        " -bor [Net.SecurityProtocolType]::Tls12",
+        f"Invoke-WebRequest -UseBasicParsing -Uri {url} -OutFile instalar-ocr.ps1",
+        r"powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1",
+    ]
 
 
 class _Parser(argparse.ArgumentParser):
@@ -37,7 +50,13 @@ def _texto(d: Diagnostico) -> str:
         manuales = list(dict.fromkeys(manuales))
         lineas += ["", "To install:"]
         if manuales:
-            lineas += [f"  {SCRIPT_WINDOWS}", "Or manually:", *(f"  {m}" for m in manuales)]
+            lineas += [
+                "  Download the installer script for this version, read it, then run it (PowerShell):",
+                *(f"    {c}" for c in _descarga_windows()),
+                f"  From a clone of the repository: {SCRIPT_WINDOWS}",
+                "Or manually:",
+                *(f"  {m}" for m in manuales),
+            ]
         lineas += [f"  {cmd}" for cmd in sueltos]
     return "\n".join(lineas)
 

@@ -46,11 +46,14 @@ The exit code of `doctor` is:
 In code, `diagnosticar_ocr()` returns the same diagnosis as a `Diagnostico` (`codigo`, `sistema`,
 `componentes`, and `to_json()`), with one `Componente` per piece. Both types are exported, like
 `ocr_disponible()`. On Windows only `gswin64c` counts as Ghostscript: it is looked up in `PATH` and
-in the newest `%ProgramFiles%\gs\gs*\bin`.
+in the newest `%ProgramFiles%\gs\gs*\bin`. `tesseract` also counts as missing when the tessdata folder
+it uses (`TESSDATA_PREFIX` or its own) has no `configs/hocr` or `configs/txt`: OCRmyPDF needs them.
 
 Installer scripts (they are not part of the `pip` package; they live in the repository's `scripts/`
 folder). Both are idempotent: what is already installed is not installed again. Each ends by running
-`python -m docintake doctor` and exits with its code.
+`python -m docintake doctor` and exits with its code (0, 1 or 2, as above). They exit with 3 when they
+cannot install or prepare something themselves (unsupported system, no `apt`/Homebrew/`winget`, no
+permissions, no Python with docintake, a corrupt download); the message says what failed.
 
 - Linux (Debian/Ubuntu, with `apt`) and macOS (Homebrew): `scripts/instalar-ocr.sh`.
 - Windows: `scripts/instalar-ocr.ps1`.
@@ -68,18 +71,24 @@ bash instalar-ocr.sh
 Windows (PowerShell):
 
 ```
-Invoke-WebRequest -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
 From a clone of the repository: `bash scripts/instalar-ocr.sh` or
 `powershell -ExecutionPolicy Bypass -File scripts\instalar-ocr.ps1`.
 
+The first Windows line turns on TLS 1.2, which Windows PowerShell 5.1 does not always negotiate by
+itself.
+
 What they do:
 
 - Linux installs `tesseract-ocr`, its `spa`, `eng` and `osd` data and `ocrmypdf` with `apt` (Ghostscript
   comes as a dependency); it uses `sudo` when you are not root. macOS installs `tesseract`,
-  `tesseract-lang`, `ocrmypdf` and `ghostscript` with Homebrew.
+  `tesseract-lang`, `ocrmypdf` and `ghostscript` with Homebrew. The final `doctor` runs with
+  `python3`; set `PYTHON=/path/to/python` (the Python that has docintake, e.g. a venv) to use
+  another: `PYTHON=.venv/bin/python bash instalar-ocr.sh`.
 - Windows installs Tesseract (UB-Mannheim) and Ghostscript with `winget` (per user when the package
   allows it) and `ocrmypdf` with `pip`. `spa.traineddata` is downloaded from a fixed commit of
   `tesseract-ocr/tessdata` and its SHA-256 is verified before use. It changes only user settings
@@ -88,8 +97,9 @@ What they do:
   `-Python <path to python.exe>`. If that Python is a virtual environment, `ocrmypdf` is installed
   inside it and the persistent `PATH` is not touched: activate the venv before using OCR.
   Outside a venv it is installed with `pip --user` and its scripts folder is added to the user `PATH`.
-- Windows side effect: `eng`, `osd` and `spa` are placed in `%LOCALAPPDATA%\docintake\tessdata` and
-  `TESSDATA_PREFIX` (user) points there. Tesseract then sees only those three languages: any other
+- Windows side effect: `eng`, `osd` and `spa` are placed in `%LOCALAPPDATA%\docintake\tessdata`,
+  together with the `configs` folder and `pdf.ttf` that OCRmyPDF needs (copied from the Tesseract
+  install), and `TESSDATA_PREFIX` (user) points there. Tesseract then sees only those three languages: any other
   language from its own install is hidden unless you copy its `.traineddata` file to that folder.
 - Scripts in `scripts/` are the only code in the project that uses the network; the importable
   package never does.
@@ -270,7 +280,7 @@ OCR is optional and uses system binaries, detected at run time (not at import):
   distributions) lets it straighten sideways scans; it is optional: without it OCR runs without
   `--rotate-pages`.
 - `ocr_disponible()` (exported) says whether `ocrmypdf`, Ghostscript and `tesseract` with `spa` and `eng`
-  are present (`python -m docintake doctor` says what is missing); use it in health checks. The language query runs once per process and `PATH`.
+  (and the `configs` OCRmyPDF uses) are present (`python -m docintake doctor` says what is missing); use it in health checks. The language query runs once per process, `PATH` and `TESSDATA_PREFIX`.
 - Digitally signed PDFs are OCR'd with `--invalidate-digital-signatures` (only a private copy is
   touched; the original and its signature do not change).
 - Stamped scans: a PDF page whose images cover at least 50 % of its area goes through OCR even if it

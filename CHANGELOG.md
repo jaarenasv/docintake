@@ -8,19 +8,26 @@
 
 - `python -m docintake doctor [--json]`: checks the OCR components (`tesseract` with `spa` and `eng`,
   `ocrmypdf`, Ghostscript, optional `osd`) and shows how to install what is missing. Exit code 0 =
-  ok, 1 = something required is missing, 2 = only `osd` is missing, 64 = wrong usage.
+  ok, 1 = something required is missing, 2 = only `osd` is missing, 64 = wrong usage. On Windows it
+  shows where to download the installer script for the installed version.
 - `diagnosticar_ocr()`, `Diagnostico` and `Componente` (exported): the same diagnosis from code. On
   Windows only `gswin64c` counts as Ghostscript (in `PATH` or the newest `%ProgramFiles%\gs\gs*\bin`).
 - `scripts/instalar-ocr.sh` (Linux with apt, macOS with Homebrew) and `scripts/instalar-ocr.ps1`
   (Windows: winget for Tesseract and Ghostscript, `ocrmypdf` with pip, `spa.traineddata` pinned to a
-  commit and verified with SHA-256, user `PATH` and `TESSDATA_PREFIX` only). Both are idempotent and
-  end by running `doctor`. They are not part of the wheel.
-- CI: the installers are tested on macOS and Windows (weekly and on changes).
+  commit and verified with SHA-256, the `configs` folder and `pdf.ttf` copied next to the languages,
+  user `PATH` and `TESSDATA_PREFIX` only). Both are idempotent and end by running `doctor`; they exit
+  with 3 when they cannot install or prepare something. They are not part of the wheel.
+- CI: the installers are tested on macOS and Windows (weekly and on changes), on Windows also with a
+  system Python outside a virtual environment (`pip --user`).
 
 ### Changed
 
 - `ocr_disponible()` now also requires Ghostscript: it returns false where `ocrmypdf` and `tesseract`
   were present but Ghostscript was not (before, OCR failed later with `ocr_fallido`).
+- `ocr_disponible()` and `doctor` also require `configs/hocr` and `configs/txt` in the tessdata folder
+  Tesseract uses (OCRmyPDF runs Tesseract with them; without them every OCR call failed).
+- The Tesseract language query is cached per process, `PATH` and `TESSDATA_PREFIX` (before, per
+  process and `PATH`).
 - README: new "OCR setup" section.
 
 ## 0.1.0 - 2026-11-29

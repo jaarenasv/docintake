@@ -5,11 +5,12 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
-from docintake import diagnosticar_ocr
-from docintake.__main__ import _texto
+from docintake import __version__, diagnosticar_ocr
+from docintake.__main__ import _descarga_windows, _texto
 from ocr_falso import aislar, instalar_falsos, quitar, quitar_ghostscript
 
 
@@ -79,12 +80,35 @@ def test_texto_windows_script_una_sola_vez(bin_falso):
     quitar(bin_falso, "ocrmypdf")
     quitar_ghostscript(bin_falso)
     texto = _texto(diagnosticar_ocr(sistema="windows"))
-    assert texto.count("instalar-ocr.ps1") == 1
+    # Una vez la URL del script de esta version, una vez su ejecucion y una vez el clon.
+    url = f"https://raw.githubusercontent.com/jaarenasv/docintake/v{__version__}/scripts/instalar-ocr.ps1"
+    assert texto.count(url) == 1
+    assert texto.count(r"-File .\instalar-ocr.ps1") == 1
+    assert texto.count(r"-File scripts\instalar-ocr.ps1") == 1
+    assert texto.count("instalar-ocr.ps1") == 4  # URL, -OutFile, ejecucion y clon
+    assert "Tls12" in texto and "-UseBasicParsing" in texto
     assert "Or manually:" in texto
     assert texto.count("winget install UB-Mannheim.TesseractOCR") == 1
     assert "pip install --user ocrmypdf" in texto
     assert "winget install ArtifexSoftware.GhostScript" in texto
     assert "(or manually" not in texto
+
+
+def test_descarga_windows_igual_al_readme():
+    # Lo que muestra doctor es lo mismo que dice el README (ambos idiomas tienen el mismo bloque).
+    raiz = Path(__file__).resolve().parent.parent
+    readme = (raiz / "README.md").read_text(encoding="utf-8")
+    assert "\n".join(_descarga_windows()) + "\n" in readme
+
+
+def test_doctor_windows_muestra_url_de_la_version(bin_falso):
+    quitar_ghostscript(bin_falso)
+    r = _correr("doctor")
+    url = f"/jaarenasv/docintake/v{__version__}/scripts/instalar-ocr.ps1"
+    if os.name == "nt":
+        assert r.stdout.count(url) == 1
+    else:
+        assert url not in r.stdout
 
 
 def test_texto_linux_comandos_unicos(bin_falso):
