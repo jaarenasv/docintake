@@ -9,7 +9,7 @@ import pytest
 from docintake import Limites, convertir, ocr_disponible
 
 from ocr_real import requiere_ocr_real
-from ocr_falso import aislar, quitar_ghostscript
+from ocr_falso import GS_REAL_EN_PROGRAM_FILES, aislar, quitar_ghostscript
 from ocr_falso import textos as _textos
 from fixtures import VECTOR, pdf_con_vectores, pdf_escaneado, pdf_sintetico
 from procesos import esperar_muertos
@@ -50,6 +50,8 @@ def test_ocr_disponible_exige_ghostscript(falsos, monkeypatch, tmp_path):
     assert ocr_disponible() is True
     quitar_ghostscript(falsos)
     assert ocr_disponible() is False
+    if GS_REAL_EN_PROGRAM_FILES:
+        pytest.skip("el trabajador de convertir es otro proceso y ve el Ghostscript real de ProgramFiles")
     r = convertir(pdf_sintetico([None]), "a.pdf")
     assert r.estado == "requiere_ocr" and "ocr_no_disponible" in r.avisos
 

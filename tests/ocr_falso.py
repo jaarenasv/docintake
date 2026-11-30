@@ -2,10 +2,18 @@
 en el PATH) para probar la orquestacion del OCR sin binarios reales. Compartido por test_ocr,
 test_imagen y test_doctor."""
 
+import glob
 import json
 import os
 import stat
 import sys
+
+# Windows vuelve a poner `ProgramFiles` en cada proceso nuevo: `aislar` lo oculta en este proceso,
+# pero un subproceso (la CLI, el trabajador de `convertir`) ve el Ghostscript real si la maquina lo
+# tiene instalado. Las pruebas que quitan el Ghostscript falso y miran un subproceso lo consultan.
+GS_REAL_EN_PROGRAM_FILES = os.name == "nt" and bool(
+    glob.glob(os.path.join(os.environ.get("ProgramFiles", ""), "gs", "gs*", "bin", "gswin64c.exe"))
+)
 
 _OCRMYPDF = '''#!{py}
 import json, os, subprocess, sys, time

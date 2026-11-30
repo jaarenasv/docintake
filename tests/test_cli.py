@@ -11,7 +11,7 @@ import pytest
 
 from docintake import __version__, diagnosticar_ocr
 from docintake.__main__ import _descarga_windows, _texto
-from ocr_falso import aislar, instalar_falsos, quitar, quitar_ghostscript
+from ocr_falso import GS_REAL_EN_PROGRAM_FILES, aislar, instalar_falsos, quitar, quitar_ghostscript
 
 
 @pytest.fixture
@@ -39,6 +39,7 @@ def test_doctor_ok_sale_0(bin_falso):
     assert "To install" not in r.stdout
 
 
+@pytest.mark.skipif(GS_REAL_EN_PROGRAM_FILES, reason="el subproceso ve el Ghostscript real de ProgramFiles")
 def test_doctor_falta_sale_1_y_muestra_comando(bin_falso):
     quitar_ghostscript(bin_falso)
     r = _correr("doctor")
@@ -102,7 +103,7 @@ def test_descarga_windows_igual_al_readme():
 
 
 def test_doctor_windows_muestra_url_de_la_version(bin_falso):
-    quitar_ghostscript(bin_falso)
+    quitar(bin_falso, "tesseract")  # tesseract solo se busca en el PATH (no en ProgramFiles)
     r = _correr("doctor")
     url = f"/jaarenasv/docintake/v{__version__}/scripts/instalar-ocr.ps1"
     if os.name == "nt":

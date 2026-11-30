@@ -99,8 +99,9 @@ jobs:
           # El instalador solo cambia el entorno de usuario del registro; los pasos siguientes
           # arrancan con el entorno anterior. Se leen de vuelta y se exportan al runner.
           $sinBom = New-Object System.Text.UTF8Encoding($false)
+          # Sin WindowsApps: GITHUB_PATH antepone y su alias de la Store taparia otros Python.
           $rutas = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';' |
-              Where-Object { $_ -ne '' }
+              Where-Object { $_ -ne '' -and $_ -notmatch '\\WindowsApps\\?$' }
           [IO.File]::AppendAllText($env:GITHUB_PATH, (($rutas -join "`n") + "`n"), $sinBom)
           $tessdata = [Environment]::GetEnvironmentVariable('TESSDATA_PREFIX', 'User')
           if (-not $tessdata) {
@@ -195,8 +196,10 @@ jobs:
         shell: powershell
         run: |
           $sinBom = New-Object System.Text.UTF8Encoding($false)
+          # GITHUB_PATH antepone: sin WindowsApps, cuyo alias de la Store taparia al Python de
+          # setup-python (en una sesion real el PATH de usuario va despues del de maquina).
           $rutas = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';' |
-              Where-Object { $_ -ne '' }
+              Where-Object { $_ -ne '' -and $_ -notmatch '\\WindowsApps\\?$' }
           [IO.File]::AppendAllText($env:GITHUB_PATH, (($rutas -join "`n") + "`n"), $sinBom)
           $tessdata = [Environment]::GetEnvironmentVariable('TESSDATA_PREFIX', 'User')
           if (-not $tessdata) {
