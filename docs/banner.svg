@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="t d">
+  <title id="t">docintake</title>
+  <desc id="d">Documents of many formats flow through an intake prism and come out as Markdown with provenance.</desc>
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="75%">
+      <stop offset="0" stop-color="#16213f"/>
+      <stop offset="0.55" stop-color="#0b1022"/>
+      <stop offset="1" stop-color="#05070f"/>
+    </radialGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff9a3c" stop-opacity="0"/>
+      <stop offset="0.45" stop-color="#ffb35c" stop-opacity="0.9"/>
+      <stop offset="0.55" stop-color="#7de3ff" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#7de3ff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="prism" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffd08a"/>
+      <stop offset="0.5" stop-color="#ff7a59"/>
+      <stop offset="1" stop-color="#6a5cff"/>
+    </linearGradient>
+    <linearGradient id="out" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7de3ff"/>
+      <stop offset="1" stop-color="#b8f3ff"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="10" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="softglow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#2a3766" stroke-width="0.6" opacity="0.35"/>
+    </pattern>
+    <g id="doc">
+      <path d="M0 0h70l22 22v98H0z" fill="#121a33" stroke="#3b4a80" stroke-width="2"/>
+      <path d="M70 0v22h22" fill="#1d2850" stroke="#3b4a80" stroke-width="2"/>
+      <rect x="12" y="44" width="58" height="5" rx="2.5" fill="#33427a"/>
+      <rect x="12" y="58" width="68" height="5" rx="2.5" fill="#33427a"/>
+      <rect x="12" y="72" width="50" height="5" rx="2.5" fill="#33427a"/>
+      <rect x="12" y="86" width="62" height="5" rx="2.5" fill="#33427a"/>
+    </g>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#grid)"/>
+
+  <!-- stars / dust -->
+  <g fill="#9fb4ff" opacity="0.5">
+    <circle cx="120" cy="80" r="1.4"/><circle cx="300" cy="40" r="1"/><circle cx="520" cy="90" r="1.2"/>
+    <circle cx="880" cy="60" r="1.3"/><circle cx="1110" cy="110" r="1"/><circle cx="1220" cy="40" r="1.5"/>
+    <circle cx="70" cy="560" r="1.2"/><circle cx="420" cy="600" r="1"/><circle cx="980" cy="590" r="1.4"/>
+    <circle cx="1190" cy="540" r="1"/><circle cx="640" cy="40" r="1"/>
+  </g>
+
+  <!-- incoming streams -->
+  <g fill="none" stroke-width="2.5" stroke-linecap="round" opacity="0.85">
+    <path d="M250 170 C 380 190, 440 250, 560 300" stroke="#ff9a3c" opacity="0.55"/>
+    <path d="M250 320 C 380 320, 460 320, 560 320" stroke="#ffb35c" opacity="0.7"/>
+    <path d="M250 470 C 380 450, 440 390, 560 340" stroke="#ff7a59" opacity="0.55"/>
+    <path d="M200 245 C 360 260, 450 290, 560 310" stroke="#ffd08a" opacity="0.35"/>
+    <path d="M200 395 C 360 380, 450 350, 560 330" stroke="#ffd08a" opacity="0.35"/>
+  </g>
+
+  <!-- documents (input) -->
+  <g transform="translate(150 110) rotate(-8)"><use href="#doc"/>
+    <rect x="8" y="12" width="40" height="20" rx="4" fill="#e5484d"/><text x="28" y="27" font-family="ui-monospace,Consolas,monospace" font-size="12" font-weight="700" fill="#fff" text-anchor="middle">PDF</text></g>
+  <g transform="translate(110 260) rotate(4)"><use href="#doc"/>
+    <rect x="8" y="12" width="44" height="20" rx="4" fill="#3e63dd"/><text x="30" y="27" font-family="ui-monospace,Consolas,monospace" font-size="12" font-weight="700" fill="#fff" text-anchor="middle">DOCX</text></g>
+  <g transform="translate(160 410) rotate(-3)"><use href="#doc"/>
+    <rect x="8" y="12" width="44" height="20" rx="4" fill="#30a46c"/><text x="30" y="27" font-family="ui-monospace,Consolas,monospace" font-size="12" font-weight="700" fill="#fff" text-anchor="middle">XLSX</text></g>
+  <g transform="translate(40 170) rotate(10) scale(0.8)" opacity="0.8"><use href="#doc"/>
+    <rect x="8" y="12" width="40" height="20" rx="4" fill="#f76b15"/><text x="28" y="27" font-family="ui-monospace,Consolas,monospace" font-size="12" font-weight="700" fill="#fff" text-anchor="middle">EML</text></g>
+  <g transform="translate(36 400) rotate(-12) scale(0.8)" opacity="0.8"><use href="#doc"/>
+    <rect x="8" y="12" width="44" height="20" rx="4" fill="#8e4ec6"/><text x="30" y="27" font-family="ui-monospace,Consolas,monospace" font-size="12" font-weight="700" fill="#fff" text-anchor="middle">PPTX</text></g>
+  <g transform="translate(300 455) rotate(8) scale(0.6)" opacity="0.7"><use href="#doc"/>
+    <rect x="8" y="12" width="40" height="20" rx="4" fill="#12a594"/><text x="28" y="27" font-family="ui-monospace,Consolas,monospace" font-size="12" font-weight="700" fill="#fff" text-anchor="middle">JPG</text></g>
+  <g transform="translate(270 40) rotate(-14) scale(0.7)" opacity="0.7"><use href="#doc"/>
+    <rect x="8" y="12" width="40" height="20" rx="4" fill="#d6409f"/><text x="28" y="27" font-family="ui-monospace,Consolas,monospace" font-size="12" font-weight="700" fill="#fff" text-anchor="middle">HTML</text></g>
+
+  <!-- central beam -->
+  <rect x="470" y="314" width="395" height="12" rx="6" fill="url(#beam)" filter="url(#glow)" opacity="0.9"/>
+
+  <!-- prism / intake core -->
+  <g transform="translate(640 320)">
+    <circle r="120" fill="none" stroke="#6a5cff" stroke-width="1.5" opacity="0.35"/>
+    <circle r="150" fill="none" stroke="#ff7a59" stroke-width="1" stroke-dasharray="4 10" opacity="0.4"/>
+    <circle r="92" fill="#0d1430" stroke="url(#prism)" stroke-width="3" filter="url(#glow)"/>
+    <path d="M0 -62 L54 31 L-54 31 Z" fill="none" stroke="url(#prism)" stroke-width="5" stroke-linejoin="round" filter="url(#softglow)"/>
+    <path d="M0 -62 L0 31 M-54 31 L0 -10 L54 31" fill="none" stroke="#ffd08a" stroke-width="1.5" opacity="0.6"/>
+  </g>
+
+  <!-- output: markdown panel -->
+  <g transform="translate(860 150)" filter="url(#softglow)">
+    <rect width="360" height="340" rx="16" fill="#0a1328" stroke="#7de3ff" stroke-width="2" opacity="0.95"/>
+    <circle cx="22" cy="22" r="5" fill="#ff5f57"/><circle cx="40" cy="22" r="5" fill="#febc2e"/><circle cx="58" cy="22" r="5" fill="#28c840"/>
+    <text x="340" y="27" font-family="ui-monospace,Consolas,monospace" font-size="13" fill="#7de3ff" text-anchor="end" opacity="0.8">informe.pdf.md</text>
+    <g font-family="ui-monospace,Consolas,monospace" font-size="17">
+      <text x="24" y="72" fill="#b8f3ff" font-weight="700"># Informe técnico</text>
+      <text x="24" y="106" fill="#8aa4d6">Texto de la página 1…</text>
+      <text x="24" y="140" fill="#b8f3ff" font-weight="700">## Resultados</text>
+      <text x="24" y="174" fill="#8aa4d6">| ítem | valor |</text>
+      <text x="24" y="200" fill="#8aa4d6">| ---- | ----- |</text>
+      <text x="24" y="226" fill="#8aa4d6">| A&#160;&#160;&#160;&#160;| 42&#160;&#160;&#160;&#160;|</text>
+    </g>
+    <line x1="24" y1="252" x2="336" y2="252" stroke="#25345f" stroke-width="1.5"/>
+    <g font-family="ui-monospace,Consolas,monospace" font-size="14">
+      <text x="24" y="280" fill="#ffb35c">sha256</text><text x="96" y="280" fill="#7de3ff">99d17017…5dc7c33</text>
+      <text x="24" y="306" fill="#ffb35c">bloque</text><text x="96" y="306" fill="#7de3ff">pagina:1 → [0, 412)</text>
+    </g>
+  </g>
+
+  <!-- title -->
+  <g font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif">
+    <text x="640" y="560" text-anchor="middle" font-size="76" font-weight="800" fill="#f4f7ff" letter-spacing="1" filter="url(#softglow)">doc<tspan fill="#ffb35c">intake</tspan></text>
+    <text x="640" y="604" text-anchor="middle" font-size="24" fill="#9fb4ff" letter-spacing="2">ANY DOCUMENT → MARKDOWN, WITH PROVENANCE</text>
+  </g>
+</svg>

@@ -1,5 +1,7 @@
 [English](https://github.com/jaarenasv/docintake/blob/main/README.md)
 
+![docintake: any document to Markdown, with provenance](https://raw.githubusercontent.com/jaarenasv/docintake/main/docs/banner.svg)
+
 # docintake
 
 Convierte documentos (PDF, DOCX, XLSX, PPTX, correo, HTML, CSV e imágenes) a Markdown con
