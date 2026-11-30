@@ -90,7 +90,7 @@ def test_texto_windows_script_una_sola_vez(bin_falso):
     assert "Or manually:" in texto
     assert texto.count("winget install UB-Mannheim.TesseractOCR") == 1
     assert "pip install --user ocrmypdf" in texto
-    assert "winget install ArtifexSoftware.GhostScript" in texto
+    assert "https://ghostscript.com/releases/gsdnld.html" in texto
     assert "(or manually" not in texto
 
 

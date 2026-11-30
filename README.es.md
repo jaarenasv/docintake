@@ -91,8 +91,10 @@ Qué hacen:
   `tesseract-lang`, `ocrmypdf` y `ghostscript`. El `doctor` final corre con `python3`; para usar otro
   (el Python que tiene docintake, p. ej. un venv) defina `PYTHON=/ruta/a/python`:
   `PYTHON=.venv/bin/python bash instalar-ocr.sh`.
-- Windows instala Tesseract (UB-Mannheim) y Ghostscript con `winget` (por usuario cuando el paquete lo
-  permite) y `ocrmypdf` con `pip`. `spa.traineddata` se descarga de un commit fijo de
+- Windows instala Tesseract (UB-Mannheim) con `winget` (por usuario cuando el paquete lo permite) y
+  `ocrmypdf` con `pip`. Ghostscript no está en `winget`: el script descarga el instalador oficial de
+  64 bits de una versión fija, verifica su SHA-256 y lo ejecuta en modo silencioso para todos los
+  usuarios (pide elevación). `spa.traineddata` se descarga de un commit fijo de
   `tesseract-ocr/tessdata` y se verifica su SHA-256 antes de usarlo. Cambia solo configuración de
   usuario (`PATH` de usuario y `TESSDATA_PREFIX`), nunca la de la máquina; abra una terminal nueva
   después.
@@ -113,7 +115,7 @@ Instalación manual, si lo prefiere:
 |---|---|
 | Linux (Debian/Ubuntu) | `sudo apt install tesseract-ocr tesseract-ocr-spa tesseract-ocr-eng ocrmypdf` |
 | macOS | `brew install tesseract tesseract-lang ocrmypdf` |
-| Windows | `winget install UB-Mannheim.TesseractOCR` y `winget install ArtifexSoftware.GhostScript`, luego `pip install ocrmypdf`; al paquete de Tesseract le falta `spa` (vea el script de arriba) |
+| Windows | `winget install UB-Mannheim.TesseractOCR`, Ghostscript (64 bits) desde [ghostscript.com](https://ghostscript.com/releases/gsdnld.html), luego `pip install ocrmypdf`; al paquete de Tesseract le falta `spa` (vea el script de arriba) |
 
 El OCR busca los idiomas `spa` y `eng`. `ocr_disponible()` dice si todo está en su sitio, Ghostscript
 incluido.

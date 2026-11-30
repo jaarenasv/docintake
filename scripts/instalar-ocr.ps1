@@ -3,8 +3,11 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\instalar-ocr.ps1 [-Python <ruta a python.exe>]
 #
-# - Programas con winget, primero con --scope user; sin el solo si el paquete no tiene instalador de
+# - Tesseract con winget, primero con --scope user; sin el solo si el paquete no tiene instalador de
 #   usuario (entonces el instalador puede pedir elevacion).
+# - Ghostscript no esta en winget: se descarga el instalador oficial de 64 bits de una version fija
+#   (releases de ArtifexSoftware/ghostpdl-downloads), se verifica su SHA-256 y se ejecuta en modo
+#   silencioso para todos los usuarios (pide elevacion si la consola no la tiene).
 # - OCRmyPDF con el Python que tiene docintake (`py -3` o `python`, o el indicado con -Python):
 #   fuera de un entorno virtual, `<python> -m pip install --user ocrmypdf` y su carpeta de scripts de
 #   usuario al PATH de usuario; dentro de un venv, en el venv (pip; si no tiene pip, `uv pip install
@@ -40,7 +43,12 @@ param(
 # --- Constantes -------------------------------------------------------------------------------
 
 $IdTesseract = 'UB-Mannheim.TesseractOCR'
-$IdGhostscript = 'ArtifexSoftware.GhostScript'
+
+# Instalador oficial de Ghostscript (64 bits) fijado a una version, con su SHA-256.
+$GsVersion = '10.08.0'
+$GsUrl = 'https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/download/gs10080/gs10080w64.exe'
+$GsSha256 = '52a91b8bf09298788d7a57b9206127026c23eacd75405f0a131e26dc381dce50'
+$GsPaginaManual = 'https://ghostscript.com/releases/gsdnld.html'
 
 # spa.traineddata fijado a un commit de tesseract-ocr/tessdata (18256019 bytes).
 $SpaCommit = 'ced78752cc61322fb554c280d13360b35b8684e4'
@@ -205,9 +213,39 @@ function Calcular-Sha256([string]$Archivo) {
     (Get-FileHash -LiteralPath $Archivo -Algorithm SHA256 -ErrorAction Stop).Hash
 }
 
+function Descargar-Verificado {
+    # Descarga $Url a "$Destino.part", verifica el SHA-256 y renombra a $Destino; si no coincide,
+    # borra la descarga y lanza.
+    param(
+        [Parameter(Mandatory = $true)][string]$Url,
+        [Parameter(Mandatory = $true)][string]$Destino,
+        [Parameter(Mandatory = $true)][string]$Sha256,
+        [Parameter(Mandatory = $true)][string]$Nombre
+    )
+    $parte = "$Destino.part"
+    if (Test-Path -LiteralPath $parte) {
+        Remove-Item -LiteralPath $parte -Force -ErrorAction Stop
+    }
+    # 5.1 no negocia TLS 1.2 por defecto; sin barra de progreso Invoke-WebRequest es mucho mas rapido.
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor
+        [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+        Invoke-WebRequest -Uri $Url -OutFile $parte -UseBasicParsing -ErrorAction Stop
+        $obtenido = Calcular-Sha256 $parte
+        if ($obtenido -ne $Sha256) {
+            throw "SHA-256 mismatch for ${Nombre}: expected $Sha256, got $obtenido. The download was deleted."
+        }
+        Move-Item -LiteralPath $parte -Destination $Destino -Force -ErrorAction Stop
+    }
+    catch {
+        Remove-Item -LiteralPath $parte -Force -ErrorAction SilentlyContinue
+        throw
+    }
+}
+
 function Obtener-Spa {
     # Deja en $Destino el spa.traineddata fijado. Si ya existe con el hash correcto no descarga.
-    # Descarga a "$Destino.part", verifica el SHA-256 y renombra; si no coincide, borra y lanza.
     param(
         [Parameter(Mandatory = $true)][string]$Destino,
         [string]$Sha256 = $SpaSha256,
@@ -222,27 +260,8 @@ function Obtener-Spa {
         Remove-Item -LiteralPath $Destino -Force -ErrorAction Stop
     }
 
-    $parte = "$Destino.part"
-    if (Test-Path -LiteralPath $parte) {
-        Remove-Item -LiteralPath $parte -Force -ErrorAction Stop
-    }
     Escribir-Aviso "Downloading spa.traineddata (tessdata $($SpaCommit.Substring(0, 7)))..."
-    # 5.1 no negocia TLS 1.2 por defecto; sin barra de progreso Invoke-WebRequest es mucho mas rapido.
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor
-        [Net.SecurityProtocolType]::Tls12
-    $ProgressPreference = 'SilentlyContinue'
-    try {
-        Invoke-WebRequest -Uri $Url -OutFile $parte -UseBasicParsing -ErrorAction Stop
-        $obtenido = Calcular-Sha256 $parte
-        if ($obtenido -ne $Sha256) {
-            throw "SHA-256 mismatch for spa.traineddata: expected $Sha256, got $obtenido. The download was deleted."
-        }
-        Move-Item -LiteralPath $parte -Destination $Destino -Force -ErrorAction Stop
-    }
-    catch {
-        Remove-Item -LiteralPath $parte -Force -ErrorAction SilentlyContinue
-        throw
-    }
+    Descargar-Verificado -Url $Url -Destino $Destino -Sha256 $Sha256 -Nombre 'spa.traineddata'
     Escribir-Aviso "spa.traineddata verified: $Destino"
 }
 
@@ -440,15 +459,66 @@ function Clave-Version([string]$Nombre) {
 }
 
 function Buscar-Ghostscript {
-    # La carpeta bin del gswin64c.exe mas nuevo bajo %ProgramFiles%\gs (donde lo deja winget).
+    # La carpeta bin del gswin64c.exe que vera ocrmypdf: el del PATH o el mas nuevo bajo
+    # %ProgramFiles%\gs (donde lo deja el instalador oficial). $null si no hay ninguno.
+    $comando = Get-Command 'gswin64c.exe' -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($comando) {
+        return Split-Path -Parent $comando.Source
+    }
     $raiz = Join-Path $env:ProgramFiles 'gs'
     $versiones = @(Get-ChildItem -LiteralPath $raiz -Directory -Filter 'gs*' -ErrorAction SilentlyContinue |
             Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'bin\gswin64c.exe') -PathType Leaf } |
             Sort-Object -Property @{ Expression = { Clave-Version $_.Name } } -Descending)
     if ($versiones.Count -eq 0) {
-        throw "gswin64c.exe not found under $raiz after installing $IdGhostscript."
+        return $null
     }
     Join-Path $versiones[0].FullName 'bin'
+}
+
+function Es-Administrador {
+    $identidad = [Security.Principal.WindowsIdentity]::GetCurrent()
+    ([Security.Principal.WindowsPrincipal]$identidad).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Ejecutar-Instalador([string]$Archivo, [string[]]$Argumentos) {
+    # Ejecuta un instalador y devuelve su codigo de salida; sin elevacion la pide (UAC). Si el usuario
+    # la rechaza, Start-Process lanza.
+    $opciones = @{ FilePath = $Archivo; ArgumentList = $Argumentos; Wait = $true; PassThru = $true }
+    if (-not (Es-Administrador)) {
+        $opciones['Verb'] = 'RunAs'
+    }
+    (Start-Process @opciones -ErrorAction Stop).ExitCode
+}
+
+function Instalar-Ghostscript {
+    # Ghostscript no esta en winget: instalador oficial fijado, verificado y en modo silencioso (/S).
+    # Devuelve la carpeta bin de gswin64c.
+    $bin = Buscar-Ghostscript
+    if ($bin) {
+        Escribir-Aviso "Already installed: Ghostscript ($bin)"
+        return $bin
+    }
+    $carpeta = Join-Path ([IO.Path]::GetTempPath()) ('docintake-gs-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $carpeta -Force -ErrorAction Stop | Out-Null
+    try {
+        $instalador = Join-Path $carpeta ($GsUrl.Split('/')[-1])
+        Escribir-Aviso "Downloading the Ghostscript $GsVersion installer..."
+        Descargar-Verificado -Url $GsUrl -Destino $instalador -Sha256 $GsSha256 -Nombre "the Ghostscript $GsVersion installer"
+        Escribir-Aviso "Installing Ghostscript $GsVersion for all users (it may ask for elevation)..."
+        $codigo = Ejecutar-Instalador $instalador @('/S')
+        if ($codigo -ne 0) {
+            throw "the Ghostscript installer failed (exit code $codigo). Install it manually from $GsPaginaManual (64-bit)."
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath $carpeta -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $bin = Buscar-Ghostscript
+    if (-not $bin) {
+        throw "gswin64c.exe not found after installing Ghostscript $GsVersion. Install it manually from $GsPaginaManual (64-bit)."
+    }
+    return $bin
 }
 
 # --- Python -------------------------------------------------------------------------------------
@@ -612,17 +682,16 @@ function Instalar-Ocr([string]$Indicado) {
     $ErrorActionPreference = 'Stop'
     try {
         if (-not (Get-Command 'winget' -CommandType Application -ErrorAction SilentlyContinue)) {
-            throw "winget not found. Install 'App Installer' from the Microsoft Store, or install manually: winget install $IdTesseract; winget install $IdGhostscript; pip install --user ocrmypdf"
+            throw "winget not found. Install 'App Installer' from the Microsoft Store, or install manually: winget install $IdTesseract; Ghostscript (64-bit) from $GsPaginaManual; pip install --user ocrmypdf"
         }
         $py = Resolver-Python $Indicado
         Escribir-Aviso "Using Python: $($py.Programa) $($py.Prefijo -join ' ')"
 
         Instalar-PaqueteWinget $IdTesseract
-        Instalar-PaqueteWinget $IdGhostscript
+        $ghostscript = Instalar-Ghostscript
         $ocrmypdf = Instalar-Ocrmypdf $py
 
         $tesseract = Buscar-Tesseract
-        $ghostscript = Buscar-Ghostscript
         foreach ($ruta in @($ocrmypdf.Persistente, $tesseract, $ghostscript)) {
             if ($ruta) {
                 Agregar-RutaUsuario -Ruta $ruta | Out-Null

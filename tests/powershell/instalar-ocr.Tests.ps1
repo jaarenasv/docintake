@@ -309,6 +309,60 @@ Describe 'Obtener-Spa' {
     }
 }
 
+Describe 'Instalar-Ghostscript' {
+    BeforeEach {
+        Mock Escribir-Aviso { }
+        $script:Descargado = $null
+    }
+
+    It 'no descarga ni instala si gswin64c ya esta' {
+        Mock Buscar-Ghostscript { 'C:\gs\bin' }
+        Mock Descargar-Verificado { throw 'no debe descargar' }
+        Mock Ejecutar-Instalador { throw 'no debe instalar' }
+
+        Instalar-Ghostscript | Should -Be 'C:\gs\bin'
+    }
+
+    It 'descarga el instalador fijado, lo ejecuta con /S y borra la carpeta temporal' {
+        $script:Llamadas = 0
+        Mock Buscar-Ghostscript { $script:Llamadas++; if ($script:Llamadas -gt 1) { 'C:\gs\bin' } }
+        Mock Descargar-Verificado {
+            $Url | Should -Be $GsUrl
+            $Sha256 | Should -Be $GsSha256
+            $script:Descargado = $Destino
+            Set-Content -LiteralPath $Destino -Value 'instalador'
+        }
+        Mock Ejecutar-Instalador {
+            $Archivo | Should -Be $script:Descargado
+            $Argumentos | Should -Be @('/S')
+            0
+        }
+
+        Instalar-Ghostscript | Should -Be 'C:\gs\bin'
+
+        Should -Invoke Ejecutar-Instalador -Times 1 -Exactly
+        Test-Path -LiteralPath (Split-Path -Parent $script:Descargado) | Should -BeFalse
+    }
+
+    It 'si el instalador falla lanza con su codigo y borra la carpeta temporal' {
+        Mock Buscar-Ghostscript { $null }
+        Mock Descargar-Verificado { $script:Descargado = $Destino; Set-Content -LiteralPath $Destino -Value 'x' }
+        Mock Ejecutar-Instalador { 1602 }
+
+        { Instalar-Ghostscript } | Should -Throw '*exit code 1602*'
+        Test-Path -LiteralPath (Split-Path -Parent $script:Descargado) | Should -BeFalse
+    }
+
+    It 'si la descarga no verifica no ejecuta nada' {
+        Mock Buscar-Ghostscript { $null }
+        Mock Descargar-Verificado { throw 'SHA-256 mismatch' }
+        Mock Ejecutar-Instalador { throw 'no debe instalar' }
+
+        { Instalar-Ghostscript } | Should -Throw '*SHA-256*'
+        Should -Invoke Ejecutar-Instalador -Times 0 -Exactly
+    }
+}
+
 Describe 'Preparar-Tessdata' {
     BeforeEach {
         $script:Origen = Join-Path $TestDrive ([guid]::NewGuid().ToString())

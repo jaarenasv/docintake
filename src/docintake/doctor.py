@@ -47,7 +47,7 @@ MANUAL_WINDOWS = {
     "eng": "winget install UB-Mannheim.TesseractOCR",
     "osd": "winget install UB-Mannheim.TesseractOCR",
     "ocrmypdf": "pip install --user ocrmypdf",
-    "ghostscript": "winget install ArtifexSoftware.GhostScript",
+    "ghostscript": "install Ghostscript (64-bit) from https://ghostscript.com/releases/gsdnld.html",
 }
 
 _COMPONENTES = ("tesseract", "spa", "eng", "osd", "ocrmypdf", "ghostscript")
@@ -171,7 +171,7 @@ def _ghostscript_no_usable() -> str | None:
 
 
 def _ghostscript_program_files() -> str | None:
-    """El `gswin64c.exe` mas nuevo bajo `%ProgramFiles%\\gs\\gs*\\bin`, donde lo deja winget y donde
+    """El `gswin64c.exe` mas nuevo bajo `%ProgramFiles%\\gs\\gs*\\bin`, donde lo deja el instalador oficial y donde
     ocrmypdf tambien lo busca en Windows."""
     base = os.environ.get("ProgramFiles")
     if not base:

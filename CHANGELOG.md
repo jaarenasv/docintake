@@ -13,7 +13,8 @@
 - `diagnosticar_ocr()`, `Diagnostico` and `Componente` (exported): the same diagnosis from code. On
   Windows only `gswin64c` counts as Ghostscript (in `PATH` or the newest `%ProgramFiles%\gs\gs*\bin`).
 - `scripts/instalar-ocr.sh` (Linux with apt, macOS with Homebrew) and `scripts/instalar-ocr.ps1`
-  (Windows: winget for Tesseract and Ghostscript, `ocrmypdf` with pip, `spa.traineddata` pinned to a
+  (Windows: winget for Tesseract, the official Ghostscript 64-bit installer pinned to a version and
+  verified with SHA-256 (Ghostscript is not in winget), `ocrmypdf` with pip, `spa.traineddata` pinned to a
   commit and verified with SHA-256, the `configs` folder and `pdf.ttf` copied next to the languages,
   user `PATH` and `TESSDATA_PREFIX` only). Both are idempotent and end by running `doctor`; they exit
   with 3 when they cannot install or prepare something. They are not part of the wheel.

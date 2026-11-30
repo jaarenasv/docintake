@@ -93,7 +93,7 @@ def test_comando_windows_tiene_equivalente_manual(bin_falso):
     c = _por_nombre(diagnosticar_ocr(sistema="windows"))
     assert "winget install UB-Mannheim.TesseractOCR" in c["tesseract"].comando
     assert "pip install --user ocrmypdf" in c["ocrmypdf"].comando
-    assert "winget install ArtifexSoftware.GhostScript" in c["ghostscript"].comando
+    assert "https://ghostscript.com/releases/gsdnld.html" in c["ghostscript"].comando
     assert all("instalar-ocr.ps1" in c[n].comando for n in ("tesseract", "ocrmypdf", "ghostscript"))
 
 
