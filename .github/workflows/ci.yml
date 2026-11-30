@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"] # Las etiquetas las prueba release.yml (via workflow_call), no dos veces.
+  pull_request:
+  workflow_call: # Lo reutiliza release.yml como puerta de pruebas antes de publicar.
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    name: Pruebas (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar OCR (solo ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-spa tesseract-ocr-eng \
+            tesseract-ocr-osd ocrmypdf
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Instalar dependencias
+        run: uv sync --extra dev --locked
+
+      - name: Pruebas
+        env:
+          # Solo en ubuntu, que instala el OCR: alli faltar tesseract es un fallo, no un salto.
+          DOCINTAKE_OCR_OBLIGATORIO: ${{ runner.os == 'Linux' && '1' || '' }}
+          PYTHONUTF8: "1"
+        run: uv run --no-sync pytest -q
+
+      - name: Lint (ruff)
+        run: uvx ruff@0.15.20 check .
+
+      - name: Auditoria de dependencias (pip-audit)
+        run: |
+          uv export --extra dev --no-emit-project -o "$RUNNER_TEMP/requisitos.txt" --quiet
+          uvx pip-audit -r "$RUNNER_TEMP/requisitos.txt" --no-deps --disable-pip
+        shell: bash
+
+      - name: Referencias al origen privado
+        run: bash scripts/revisar_fuga.sh
+        shell: bash
+
+      - name: Construir paquete
+        run: uv build
+
+  secretos:
+    name: Secretos (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

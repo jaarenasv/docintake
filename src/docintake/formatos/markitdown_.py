@@ -1,0 +1,112 @@
+"""DOCX, HTML y CSV con markitdown, siempre desde bytes (`convert_stream`).
+
+`enable_plugins=False`, sin `llm_client`, sin rutas ni URL: markitdown no abre red. `markitdown`
+se importa dentro del conversor (es pesado) para no encarecer `import docintake` en el
+padre; solo el hijo lo carga.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+import zipfile
+
+from docintake.registro import Conversion, registrar
+from docintake.tipos import Limites, Tramo
+from docintake.zipguard import revisar_zip
+
+_SEPARADORES = (",", ";", "\t", "|")
+_MIN_ALNUM = 20
+_IMAGEN_DATOS = re.compile(r"!\[[^\]]*\]\(\s*data:[^)]*\)", re.IGNORECASE)
+_IMAGEN_MD = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+PLACEHOLDER = "[imagen]"
+_EXT_IMAGEN = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".emf", ".wmf", ".svg", ".webp")
+
+
+def _crear(extension: str):
+    """MarkItDown con UN solo conversor: sin ZipConverter ni el resto, para que no haya
+    caida a otro conversor que se salte la guarda de zip y los topes."""
+    from markitdown import MarkItDown
+    from markitdown.converters import CsvConverter, DocxConverter, HtmlConverter
+
+    clase = {".docx": DocxConverter, ".html": HtmlConverter, ".csv": CsvConverter}[extension]
+    md = MarkItDown(enable_builtins=False, enable_plugins=False)
+    md.register_converter(clase())
+    return md
+
+
+def _a_markdown(datos: bytes, extension: str, charset: str | None = None) -> str:
+    from markitdown import StreamInfo
+
+    md = _crear(extension)
+    info = StreamInfo(extension=extension, charset=charset)
+    return md.convert_stream(io.BytesIO(datos), stream_info=info).markdown
+
+
+def _una_seccion(texto: str, estado="ok", avisos: list[str] | None = None) -> Conversion:
+    return (estado, [Tramo("seccion:1", texto)], avisos or [], None, None)
+
+
+def _con_imagenes(md: str, embebidas: int = 0) -> Conversion:
+    """Las imagenes con data: URI se cambian por `[imagen]` (nunca se vuelca base64) y se
+    cuentan. Solo imagenes (menos de 20 alfanumericos de texto): `requiere_ocr`; texto mas
+    imagenes: `parcial` con `imagenes_no_extraidas:<n>`."""
+    md, n = _IMAGEN_DATOS.subn(PLACEHOLDER, md)
+    n = max(n, embebidas)
+    texto = _IMAGEN_MD.sub("", md).replace(PLACEHOLDER, "")
+    hay_imagen = n > 0 or _IMAGEN_MD.search(md) is not None
+    solo_imagenes = sum(c.isalnum() for c in texto) < _MIN_ALNUM
+    if n > 0 and solo_imagenes:
+        return ("requiere_ocr", [], [f"imagenes_no_extraidas:{n}"], None, None)
+    if hay_imagen and solo_imagenes:
+        return ("requiere_ocr", [], [], None, None)
+    if n > 0:
+        return _una_seccion(md, "parcial", [f"imagenes_no_extraidas:{n}"])
+    return _una_seccion(md)
+
+
+def convertir_docx(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
+    aviso = revisar_zip(datos, limites.zip_bytes)
+    if aviso is not None:
+        return ("rechazado" if aviso == "zip_grande" else "no_soportado", [], [aviso], None, None)
+    with zipfile.ZipFile(io.BytesIO(datos)) as z:
+        medios = sum(
+            1 for e in z.namelist()
+            if e.startswith("word/media/") and e.lower().endswith(_EXT_IMAGEN)
+        )  # fmt: skip
+    return _con_imagenes(_a_markdown(datos, ".docx"), medios)
+
+
+def convertir_html(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
+    return _con_imagenes(_a_markdown(datos, ".html"))
+
+
+def _decodificar(datos: bytes) -> str:
+    try:
+        return datos.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return datos.decode("cp1252", errors="replace")
+
+
+def convertir_csv(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
+    # El convertidor de markitdown solo entiende coma y adivina el charset: decodificamos
+    # nosotros y le entregamos CSV con coma en UTF-8.
+    texto = _decodificar(datos)
+    muestra = texto[: 64 * 1024]
+    sep = max(_SEPARADORES, key=muestra.count)
+    filas = list(csv.reader(io.StringIO(texto), delimiter=sep))
+    # El tope de filas de hoja (spec 3) aplica tambien al CSV: encabezado + filas_hoja datos.
+    truncado = len(filas) > limites.filas_hoja + 1
+    filas = filas[: limites.filas_hoja + 1]
+    salida = io.StringIO()
+    csv.writer(salida, lineterminator="\n").writerows(filas)
+    md = _a_markdown(salida.getvalue().encode("utf-8"), ".csv", "utf-8")
+    if truncado:
+        return _una_seccion(md, "parcial", ["filas_truncadas:csv"])
+    return _una_seccion(md)
+
+
+registrar("docx", convertir_docx)
+registrar("html", convertir_html)
+registrar("csv", convertir_csv)

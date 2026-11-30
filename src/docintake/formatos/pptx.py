@@ -1,0 +1,136 @@
+"""PPTX con python-pptx: un tramo `seccion:<n>` por diapositiva.
+
+Titulo primero, luego el resto de las formas en el orden de la diapositiva (grupos de forma
+recorridos de forma recursiva), tablas en Markdown y las notas bajo `Notas:`. No sigue enlaces
+ni relaciones externas: python-pptx solo lee el paquete local y nunca las descarga.
+Corre en el hijo aislado; nunca registra texto del documento.
+"""
+
+from __future__ import annotations
+
+import io
+
+from docintake.formatos.tablas import tabla_markdown
+from docintake.registro import Conversion, registrar
+from docintake.tipos import Limites, Tramo
+from docintake.zipguard import revisar_zip
+
+
+def _formas(formas):
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+    for f in formas:
+        if f.shape_type == MSO_SHAPE_TYPE.GROUP:
+            yield from _formas(f.shapes)
+        else:
+            yield f
+
+
+def _es_imagen(forma) -> bool:
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+    return forma.shape_type in (MSO_SHAPE_TYPE.PICTURE, MSO_SHAPE_TYPE.LINKED_PICTURE) or (
+        forma.is_placeholder and forma.__class__.__name__ == "PlaceholderPicture"
+    )
+
+
+def _texto(forma) -> str:
+    if not forma.has_text_frame:
+        return ""
+    return "\n".join(p.text.strip() for p in forma.text_frame.paragraphs if p.text.strip())
+
+
+def _num(v: object) -> str:
+    if v is None:
+        return ""
+    return str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
+
+
+def _grafico(chart) -> str:
+    """Datos del grafico como tabla Markdown (con su titulo); lanza si no se pueden leer."""
+    titulo = ""
+    if chart.has_title and chart.chart_title.has_text_frame:
+        titulo = chart.chart_title.text_frame.text.strip()
+    plots = list(chart.plots)
+    categorias = [str(c) for c in plots[0].categories]
+    series = [(str(s.name), list(s.values)) for p in plots for s in p.series]
+    if not series:
+        raise ValueError("grafico sin series")
+    filas: list[list[str | None]] = [["", *(n for n, _ in series)]]
+    for i, cat in enumerate(categorias):
+        filas.append([cat, *(_num(v[i]) if i < len(v) else "" for _, v in series)])
+    tabla = tabla_markdown(filas)[0]
+    return f"{titulo}\n\n{tabla}" if titulo else tabla
+
+
+def _diapositiva(slide, area: float = 0.0) -> tuple[str, bool, bool]:
+    """(Markdown de la diapositiva, tiene_imagen, tiene_contenido_no_extraido). Imagenes que
+    cubren >= 50 % de la lamina junto a texto cuentan como contenido no extraido."""
+    from pptx.shapes.graphfrm import GraphicFrame
+
+    titulo = slide.shapes.title
+    formas = list(_formas(slide.shapes))
+    if titulo is not None:
+        formas.sort(key=lambda f: f.shape_id != titulo.shape_id)  # estable: titulo primero
+    partes: list[str] = []
+    imagen = False
+    no_extraido = False
+    cubierto = 0.0
+    for f in formas:
+        if _es_imagen(f):
+            imagen = True
+            cubierto += max(f.width or 0, 0) * max(f.height or 0, 0)
+        if f.has_table:
+            filas = [[c.text for c in fila.cells] for fila in f.table.rows]
+            if any(any(c.strip() for c in fila) for fila in filas):
+                partes.append(tabla_markdown(filas)[0])
+        elif f.has_chart:
+            try:
+                partes.append(_grafico(f.chart))
+            except Exception:  # noqa: BLE001
+                no_extraido = True
+        elif isinstance(f, GraphicFrame):  # SmartArt, objeto OLE u otro marco grafico
+            no_extraido = True
+        elif (t := _texto(f)):
+            partes.append(t)
+    if slide.has_notes_slide:
+        marco = slide.notes_slide.notes_text_frame
+        notas = (marco.text or "").strip() if marco is not None else ""
+        if notas:
+            partes.append("Notas:\n" + notas)
+    if partes and area > 0 and cubierto / area >= 0.5:
+        no_extraido = True
+    return "\n\n".join(partes), imagen, no_extraido
+
+
+def convertir_pptx(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
+    aviso = revisar_zip(datos, limites.zip_bytes)
+    if aviso is not None:
+        return ("rechazado" if aviso == "zip_grande" else "no_soportado", [], [aviso], None, None)
+    from pptx import Presentation
+
+    prs = Presentation(io.BytesIO(datos))
+    tramos: list[Tramo] = []
+    sin_texto: list[int] = []
+    no_extraido: list[int] = []
+    total = len(prs.slides)
+    area = float(prs.slide_width or 0) * float(prs.slide_height or 0)
+    for n, slide in enumerate(prs.slides, start=1):
+        md, imagen, perdido = _diapositiva(slide, area)
+        if perdido:
+            no_extraido.append(n)
+        if md:
+            tramos.append(Tramo(f"seccion:{n}", md))
+        elif imagen:
+            sin_texto.append(n)
+    avisos = []
+    if sin_texto:
+        avisos.append("diapositivas_sin_texto:[" + ",".join(map(str, sin_texto)) + "]")
+    if no_extraido:
+        avisos.append("contenido_no_extraido:[" + ",".join(map(str, no_extraido)) + "]")
+    if not tramos and not no_extraido:
+        return ("requiere_ocr", [], avisos, total, None)
+    return ("parcial" if avisos else "ok", tramos, avisos, total, None)
+
+
+registrar("pptx", convertir_pptx)

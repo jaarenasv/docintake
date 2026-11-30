@@ -1,0 +1,184 @@
+"""OCR de paginas de PDF con OCRmyPDF y Tesseract (binarios del sistema, detectados al ejecutar).
+
+Se llaman por subprocess con lista de argumentos (sin shell). Trabaja sobre una copia en un
+directorio temporal: el original nunca se modifica. No registra ni devuelve stdout/stderr de las
+herramientas (se descartan) ni texto del documento.
+
+Si el proceso actual ya es lider de su grupo (el hijo aislado lo es), ocrmypdf corre dentro de ese
+grupo y el padre mata el grupo entero al vencer; si no, ocrmypdf recibe su propio grupo y aqui se
+mata completo.
+
+PDF con contrasena de apertura: se descifra en memoria (pypdfium2, FPDF_REMOVE_SECURITY) y solo la
+copia descifrada, escrita 0600 en un directorio 0700, llega a OCRmyPDF. La contrasena nunca sale de
+este modulo: ni argv, ni entorno, ni archivos, ni logs. Si el padre pasa `trabajo` (directorio
+privado que el borra aunque el hijo muera a SIGKILL), las copias van ahi; ademas se borran al
+terminar.
+"""
+
+from __future__ import annotations
+
+import functools
+import io
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+from collections.abc import Sequence
+from pathlib import Path
+
+from docintake.aislamiento import _TASKKILL
+
+IDIOMAS = "spa+eng"
+
+
+@functools.lru_cache(maxsize=8)
+def _idiomas(ruta_path: str) -> frozenset[str] | None:
+    """Idiomas de Tesseract para ese PATH (una sola consulta por proceso y PATH), o None si
+    no se pueden listar."""
+    try:
+        r = subprocess.run(
+            [shutil.which("tesseract") or "tesseract", "--list-langs"],
+            capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL,
+        )  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    return frozenset(linea.strip() for linea in (r.stdout + r.stderr).splitlines())
+
+
+def _consultar() -> frozenset[str] | None:
+    if shutil.which("ocrmypdf") is None or shutil.which("tesseract") is None:
+        return None
+    return _idiomas(os.environ.get("PATH", ""))
+
+
+def ocr_disponible() -> bool:
+    """`ocrmypdf` y `tesseract` en el PATH actual y `tesseract --list-langs` incluye spa y eng.
+    Pensada tambien para comprobaciones de salud del servicio. `osd` es opcional: sin el, el OCR
+    corre sin enderezar paginas."""
+    idiomas = _consultar()
+    return idiomas is not None and {"spa", "eng"} <= idiomas
+
+
+def _matar(proc: subprocess.Popen, grupo_propio: bool) -> None:
+    try:
+        if grupo_propio:
+            os.killpg(proc.pid, signal.SIGKILL)
+        elif os.name == "nt":  # sin grupos POSIX: taskkill /T baja tambien a los nietos
+            subprocess.run(
+                [_TASKKILL, "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True, timeout=10, stdin=subprocess.DEVNULL,
+            )  # fmt: skip
+            proc.kill()
+        else:
+            proc.kill()
+    except (ProcessLookupError, PermissionError, OSError, subprocess.TimeoutExpired):
+        pass
+    try:
+        proc.wait(5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _descifrar(datos: bytes, contrasena: str) -> bytes | None:
+    """PDF sin cifrado, en memoria. None si no se puede (contrasena mala o PDF roto)."""
+    try:
+        import pypdfium2 as pdfium
+
+        doc = pdfium.PdfDocument(datos, password=contrasena or None)
+        try:
+            salida = io.BytesIO()
+            doc.save(salida, flags=pdfium.raw.FPDF_REMOVE_SECURITY)
+            return salida.getvalue()
+        finally:
+            doc.close()
+    except Exception:  # noqa: BLE001 - sin detalle del documento ni de la contrasena
+        return None
+
+
+def _escribir_privado(ruta: Path, datos: bytes) -> None:
+    fd = os.open(ruta, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(datos)
+
+
+def ocr_pdf(
+    datos: bytes,
+    paginas: Sequence[int],
+    *,
+    segundos: float,
+    contrasena: str | None = None,
+    trabajo: str | None = None,
+) -> dict[int, str] | str:
+    """Texto por pagina (1-indexada) o un codigo de falla: ocr_no_disponible | tiempo | ocr_fallido.
+
+    `contrasena` (no None) = el PDF esta cifrado: se descifra en memoria antes de escribir nada.
+    `trabajo`: directorio privado donde crear el temporal (por defecto, el temporal del sistema)."""
+    paginas = sorted(set(paginas))
+    if not paginas:
+        return {}
+    if not ocr_disponible():
+        return "ocr_no_disponible"
+    if segundos <= 0:
+        return "tiempo"
+    posix = hasattr(os, "killpg") and hasattr(os, "getpgrp")
+    # Dentro del hijo aislado (lider de su grupo) no se crea otra sesion: el padre mata el grupo.
+    grupo_propio = posix and os.getpgrp() != os.getpid()
+    if contrasena is not None:
+        datos = _descifrar(datos, contrasena)  # type: ignore[assignment]
+        if datos is None:
+            return "ocr_fallido"
+    with tempfile.TemporaryDirectory(prefix="docintake-ocr-", dir=trabajo) as tmp:
+        os.chmod(tmp, 0o700)
+        # ocrmypdf, tesseract y ghostscript crean sus intermedios (origin.pdf, PNG, hOCR) en TMPDIR
+        # y, muertos a SIGKILL, no los limpian: su TMPDIR es este directorio privado, que borra
+        # el padre aunque todo muera.
+        env = {**os.environ, "OMP_THREAD_LIMIT": "1", "TMPDIR": tmp, "TEMP": tmp, "TMP": tmp}
+        entrada, salida = Path(tmp) / "entrada.pdf", Path(tmp) / "salida.pdf"
+        _escribir_privado(entrada, datos)
+        # --rotate-pages: endereza paginas escaneadas de lado (usa el idioma osd de Tesseract;
+        # sin osd se omite en vez de fallar).
+        # --invalidate-digital-signatures: OCRmyPDF se niega a tocar un PDF firmado; solo
+        # procesamos una copia privada, asi que la firma de esa copia no importa.
+        # --force-ocr: las paginas enviadas no tienen texto real (a lo sumo un numero de pagina);
+        # --skip-text se las saltaria por tener "algo" de texto.
+        rotar = ["--rotate-pages"] if "osd" in (_consultar() or ()) else []
+        args = [
+            shutil.which("ocrmypdf") or "ocrmypdf", "--force-ocr", *rotar, "--invalidate-digital-signatures",
+            "--jobs", "1", "-l", IDIOMAS,
+            "--pages", ",".join(map(str, paginas)), "--output-type", "pdf",
+            str(entrada), str(salida),
+        ]  # fmt: skip
+        try:
+            proc = subprocess.Popen(
+                args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=grupo_propio,
+            )  # fmt: skip
+        except OSError:
+            return "ocr_fallido"
+        try:
+            codigo = proc.wait(timeout=segundos)
+        except subprocess.TimeoutExpired:
+            _matar(proc, grupo_propio)
+            return "tiempo"
+        except BaseException:
+            _matar(proc, grupo_propio)
+            raise
+        if grupo_propio:
+            _matar(proc, True)  # sin tesseract huerfanos tras un exito o un fallo
+        if codigo != 0 or not salida.exists():
+            return "ocr_fallido"
+        try:
+            import pdfplumber
+
+            textos: dict[int, str] = {}
+            with pdfplumber.open(salida) as pdf:
+                for n in paginas:
+                    pag = pdf.pages[n - 1]
+                    textos[n] = (pag.extract_text() or "").strip()
+                    pag.close()
+            return textos
+        except Exception:  # noqa: BLE001 - nunca se propaga texto del documento
+            return "ocr_fallido"

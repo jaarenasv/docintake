@@ -1,0 +1,115 @@
+"""Deteccion del tipo de documento por contenido (firma), nunca por extension."""
+
+from __future__ import annotations
+
+import codecs
+import csv
+import io
+import re
+import zipfile
+
+_IMAGEN = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"II*\x00", b"MM\x00*")
+_OLE = b"\xd0\xcf\x11\xe0"
+_CABECERA = re.compile(rb"^[A-Za-z][A-Za-z0-9-]*:[ \t]")
+_CABECERAS_CORREO = {
+    b"from", b"to", b"subject", b"date", b"received", b"mime-version", b"message-id",
+}  # fmt: skip
+_SEPARADORES = (",", ";", "\t", "|")
+_MUESTRA = 64 * 1024
+
+
+def detectar_tipo(datos: bytes) -> str:
+    """Devuelve pdf|docx|xlsx|pptx|eml|html|csv|imagen|ole|desconocido. Nunca lanza: un
+    documento mutado o raro es `desconocido`."""
+    try:
+        return _detectar(datos)
+    except Exception:  # noqa: BLE001 - el padre llama esto fuera de cualquier try
+        return "desconocido"
+
+
+def _detectar(datos: bytes) -> str:
+    if datos[:1024].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-"):
+        return "pdf"
+    if datos.startswith(_OLE):
+        return "ole"
+    if datos.startswith(_IMAGEN):
+        return "imagen"
+    if datos.startswith(b"PK"):
+        return _tipo_zip(datos)
+    texto = _decodificar(datos[:_MUESTRA])
+    if texto is None or not texto.strip():
+        return "desconocido"
+    if _es_correo(texto):
+        return "eml"
+    if _es_html(texto):
+        return "html"
+    if _es_csv(texto, cortado=len(datos) > _MUESTRA):
+        return "csv"
+    return "desconocido"
+
+
+def _tipo_zip(datos: bytes) -> str:
+    try:
+        with zipfile.ZipFile(io.BytesIO(datos)) as z:
+            nombres = z.namelist()
+    except (zipfile.BadZipFile, OSError):
+        return "desconocido"
+    for prefijo, tipo in (("word/", "docx"), ("xl/", "xlsx"), ("ppt/", "pptx")):
+        if any(n.startswith(prefijo) for n in nombres):
+            return tipo
+    return "desconocido"
+
+
+def _decodificar(muestra: bytes) -> str | None:
+    if b"\x00" in muestra:
+        return None
+    try:
+        # Incremental: una muestra cortada en mitad de un caracter multibyte no es un fallo.
+        return codecs.getincrementaldecoder("utf-8-sig")().decode(muestra, final=False)
+    except UnicodeDecodeError:
+        pass
+    try:
+        return muestra.decode("cp1252")
+    except UnicodeDecodeError:
+        return None
+
+
+def _es_html(texto: str) -> bool:
+    # Solo si el documento EMPIEZA como html; "<html" en medio de otro texto no cuenta.
+    inicio = texto.lstrip()[:32].lower()
+    return inicio.startswith(("<!doctype html", "<html"))
+
+
+def _es_correo(texto: str) -> bool:
+    cabeceras: set[bytes] = set()
+    for linea in texto.splitlines():
+        if not linea.strip():
+            break
+        if linea[0] in " \t":  # continuacion de una cabecera
+            continue
+        bruta = linea.encode("utf-8", "replace")
+        if not _CABECERA.match(bruta) and not bruta.rstrip().endswith(b":"):
+            return False
+        cabeceras.add(bruta.split(b":", 1)[0].strip().lower())
+    return bool(cabeceras & _CABECERAS_CORREO) and len(cabeceras) >= 2
+
+
+def _es_csv(texto: str, *, cortado: bool = False) -> bool:
+    lineas = texto.splitlines(keepends=True)
+    if cortado and lineas:
+        lineas = lineas[:-1]  # la ultima linea puede estar cortada por la muestra
+    for sep in _SEPARADORES:
+        try:
+            filas = [f for f in csv.reader(lineas, delimiter=sep) if f][:50]
+        except csv.Error:
+            continue
+        if len(filas) < 2:
+            continue
+        campos = {len(f) for f in filas}
+        if len(campos) != 1 or campos.pop() < 2:
+            continue
+        # Prosa ("Hola, mundo"): coma o punto y coma seguidos de espacio en todas las filas.
+        if sep in ",;" and all(c.startswith(" ") for f in filas for c in f[1:]):
+            continue
+        return True
+    return False

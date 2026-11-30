@@ -1,0 +1,183 @@
+"""Correos .eml con adjuntos, con la biblioteca estandar `email`.
+
+Corre dentro del hijo aislado. Cada adjunto se convierte en el MISMO proceso llamando directo al
+conversor de su tipo (detectado por contenido). Los conversores se buscan en la copia del
+registro que `convertir` pasa en `opciones["registro"]` (con spawn el hijo no ve los registros
+hechos en el padre); si se llama directo se usa el registro del modulo.
+
+Refs: cuerpo `seccion:cuerpo`; adjunto `adjunto:<n>/<nombre saneado>` y sus refs internos
+`adjunto:<n>/<nombre>#<ref interno>`. `n` es 1-based, en orden de aparicion DENTRO de cada
+mensaje; en un correo adjunto la numeracion reinicia y las refs se encadenan:
+`adjunto:1/fw.eml#adjunto:1/x.pdf#pagina:1`. El tope `adjuntos` cuenta todo el arbol. Los avisos
+internos de un adjunto llevan el prefijo `adjunto:<n>:`.
+"""
+
+from __future__ import annotations
+
+import email
+import email.policy
+import time
+from email.message import Message
+
+from docintake import registro
+from docintake.deteccion import detectar_tipo
+from docintake.registro import Conversion, registrar
+from docintake.tipos import Limites, Tramo
+
+_MAX_NOMBRE = 100
+_ENCABEZADOS = (("De", "From"), ("Para", "To"), ("Fecha", "Date"), ("Asunto", "Subject"))
+
+
+def _nombre_saneado(nombre: str | None, n: int) -> str:
+    base = (nombre or "").replace("\\", "/").rsplit("/", 1)[-1]
+    base = "".join(c for c in base if c.isprintable()).strip()[:_MAX_NOMBRE].strip()
+    return base or f"adjunto-{n}"
+
+
+def _linea(valor: object) -> str:
+    return " ".join(str(valor).split())
+
+
+def _hojas(msg: Message):
+    """Partes hoja en orden, entrando solo en multipart/* (un message/rfc822 es una hoja)."""
+    if msg.is_multipart() and msg.get_content_maintype() == "multipart":
+        for p in msg.get_payload():
+            yield from _hojas(p)
+    else:
+        yield msg
+
+
+def _es_cuerpo(parte: Message) -> bool:
+    if parte.get_content_type() not in ("text/plain", "text/html"):
+        return False
+    return parte.get_filename() is None and parte.get_content_disposition() != "attachment"
+
+
+def _texto(parte: Message) -> str:
+    try:
+        return parte.get_content()
+    except (LookupError, UnicodeError):
+        return (parte.get_payload(decode=True) or b"").decode("utf-8", "replace")
+
+
+def _cuerpo(msg: Message, registro_: dict, limites: Limites) -> tuple[str, list[str]]:
+    partes = [p for p in _hojas(msg) if _es_cuerpo(p)]
+    planos = [p for p in partes if p.get_content_type() == "text/plain" and _texto(p).strip()]
+    if planos:
+        return "\n\n".join(_texto(p).strip() for p in planos), []
+    htmls = [p for p in partes if p.get_content_type() == "text/html"]
+    if not htmls:
+        return "", []
+    fn = registro_.get("html") or registro.obtener("html")
+    textos: list[str] = []
+    avisos: list[str] = []
+    for p in htmls:
+        html = '<meta charset="utf-8">' + _texto(p)
+        try:
+            _, tramos, _, _, _ = fn(html.encode("utf-8"), limites, {})
+            textos.append("\n\n".join(t.texto.strip() for t in tramos if t.texto.strip()))
+        except Exception:  # noqa: BLE001 - nunca se propaga texto del documento
+            avisos.append("cuerpo_html_fallido")
+    return "\n\n".join(t for t in textos if t), avisos
+
+
+def _convertir_adjunto(
+    datos: bytes, forzar_eml: bool, limites: Limites, registro_: dict, ctx: dict, profundidad: int
+) -> tuple[str, list[Tramo], list[str]]:
+    """(estado, tramos, avisos) de un adjunto. Estado: ok|parcial|requiere_ocr|no_soportado|
+    rechazado."""
+    if len(datos) > limites.archivo_bytes:
+        return "rechazado", [], []
+    tipo = "eml" if forzar_eml else detectar_tipo(datos)
+    if tipo == "imagen" and registro_.get("imagen") is None:
+        return "requiere_ocr", [], []
+    if tipo == "eml":
+        estado, tramos, avisos = _mensaje(datos, limites, registro_, ctx, profundidad + 1)
+        return estado, tramos, avisos
+    fn = registro_.get(tipo)
+    if fn is None:
+        return "no_soportado", [], []
+    try:
+        # Sin contrasena: la del consumidor es del documento principal, no de sus adjuntos.
+        estado, tramos, avisos, _, _ = fn(
+            datos, limites, {"contrasena": None, "registro": registro_, "fin": ctx["fin"],
+             "trabajo": ctx["trabajo"]}
+        )
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001
+        return "no_soportado", [], ["conversion_fallida"]
+    if estado in ("ok", "parcial") and not any(t.texto.strip() for t in tramos):
+        return "no_soportado", [], [*avisos, "sin_texto"]
+    return estado, tramos, avisos
+
+
+def _mensaje(
+    datos: bytes, limites: Limites, registro_: dict, ctx: dict, profundidad: int
+) -> tuple[str, list[Tramo], list[str]]:
+    msg = email.message_from_bytes(datos, policy=email.policy.default)
+    cabecera = [f"**{es}:** {_linea(msg[en])}" for es, en in _ENCABEZADOS if msg[en] is not None]
+    cuerpo, avisos = _cuerpo(msg, registro_, limites)
+    texto = "\n".join(cabecera) + ("\n\n" + cuerpo if cuerpo else "")
+    tramos = [Tramo("seccion:cuerpo", texto)]
+    parcial = bool(avisos)
+    n = 0
+    for parte in _hojas(msg):
+        if _es_cuerpo(parte):
+            continue
+        n += 1
+        if parte.get_content_type() == "message/rfc822":
+            interno = parte.get_payload()
+            contenido = interno[0].as_bytes() if interno else b""
+            es_eml = True
+        else:
+            contenido = parte.get_payload(decode=True) or b""
+            es_eml = False
+        if (es_eml or detectar_tipo(contenido) == "eml") and profundidad + 1 > limites.anidacion:
+            ctx["anidacion"] = True
+            parcial = True
+            continue
+        if ctx["vistos"] >= limites.adjuntos:
+            ctx["omitidos"] += 1
+            parcial = True
+            continue
+        ctx["vistos"] += 1
+        nombre = _nombre_saneado(parte.get_filename(), n)
+        ref = f"adjunto:{n}/{nombre}"
+        # Texto plano adjunto: su texto va en el propio bloque del adjunto (sin conversor).
+        es_texto = not es_eml and parte.get_content_type() == "text/plain"
+        if es_texto:
+            estado, internos, av_internos = (
+                ("rechazado", [], []) if len(contenido) > limites.archivo_bytes
+                else ("ok", [], [])
+            )  # fmt: skip
+        else:
+            estado, internos, av_internos = _convertir_adjunto(
+                contenido, es_eml, limites, registro_, ctx, profundidad
+            )
+        if es_texto and estado == "ok":
+            tramos.append(Tramo(ref, f"Adjunto {n}: {nombre}\n\n{_texto(parte).strip()}"))
+        else:
+            tramos.append(Tramo(ref, f"Adjunto {n}: {nombre}"))
+        tramos.extend(Tramo(f"{ref}#{t.ref}", t.texto) for t in internos)
+        avisos.extend(f"adjunto:{n}:{a}" for a in av_internos)
+        if estado != "ok":
+            parcial = True
+            avisos.append(f"adjunto_{estado}:{n}")
+    return ("parcial" if parcial else "ok"), tramos, avisos
+
+
+def convertir_eml(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
+    registro_ = opciones.get("registro") or dict(registro._CONVERSORES)
+    ctx = {"vistos": 0, "omitidos": 0, "anidacion": False,
+           "fin": opciones.get("fin", time.monotonic() + limites.segundos),
+           "trabajo": opciones.get("trabajo")}  # fmt: skip
+    estado, tramos, avisos = _mensaje(datos, limites, registro_, ctx, 1)
+    if ctx["omitidos"]:
+        avisos.append(f"adjuntos_omitidos:{ctx['omitidos']}")
+    if ctx["anidacion"]:
+        avisos.append("anidacion")
+    return (estado, tramos, avisos, None, None)  # type: ignore[return-value]
+
+
+registrar("eml", convertir_eml)
