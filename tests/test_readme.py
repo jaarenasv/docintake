@@ -42,3 +42,24 @@ def test_readme_ejemplo(tmp_path):
 
 def test_readme_es_igual_codigo():
     assert _primer_bloque("README.es.md") == _primer_bloque("README.md")
+
+
+def _bloques_instalacion(nombre: str) -> list[str]:
+    """Bloques de codigo sin lenguaje de la seccion de instalacion (todo lo anterior al ejemplo)."""
+    texto = (RAIZ / nombre).read_text(encoding="utf-8")
+    antes = texto[: texto.index("```python")]
+    return re.findall(r"```\n(.*?)```", antes, re.DOTALL)
+
+
+def test_readme_ocr_bloques_identicos():
+    en = _bloques_instalacion("README.md")
+    assert len(en) >= 4, "faltan bloques de la seccion OCR setup"
+    assert _bloques_instalacion("README.es.md") == en
+
+
+def test_readme_scripts_apuntan_a_la_version():
+    from docintake import __version__
+
+    texto = "".join(_bloques_instalacion("README.md"))
+    for script in ("instalar-ocr.sh", "instalar-ocr.ps1"):
+        assert f"/v{__version__}/scripts/{script}" in texto

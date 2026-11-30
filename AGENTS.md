@@ -5,7 +5,9 @@ Instructions for AI coding agents working on this repository. Humans: see `READM
 
 ## Reglas de dominio
 
-- Librería sin red y sin base de datos. Nunca añadir acceso a red.
+- Librería sin red y sin base de datos. Nunca añadir acceso a red. Los scripts de `scripts/`
+  (instaladores de OCR) son lo único con acceso a red y no forman parte del paquete importable ni
+  del wheel.
 - Solo dependencias con wheels de PyPI. `markitdown` con `enable_plugins=False`, sin `llm_client`,
   solo desde bytes; nunca desde una URL.
 - Topes en `Limites`: el consumidor puede bajarlos, nunca subirlos.

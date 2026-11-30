@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.2.0 - unreleased
+
+(The date is set at publication.)
+
+### Added
+
+- `python -m docintake doctor [--json]`: checks the OCR components (`tesseract` with `spa` and `eng`,
+  `ocrmypdf`, Ghostscript, optional `osd`) and shows how to install what is missing. Exit code 0 =
+  ok, 1 = something required is missing, 2 = only `osd` is missing, 64 = wrong usage.
+- `diagnosticar_ocr()`, `Diagnostico` and `Componente` (exported): the same diagnosis from code. On
+  Windows only `gswin64c` counts as Ghostscript (in `PATH` or the newest `%ProgramFiles%\gs\gs*\bin`).
+- `scripts/instalar-ocr.sh` (Linux with apt, macOS with Homebrew) and `scripts/instalar-ocr.ps1`
+  (Windows: winget for Tesseract and Ghostscript, `ocrmypdf` with pip, `spa.traineddata` pinned to a
+  commit and verified with SHA-256, user `PATH` and `TESSDATA_PREFIX` only). Both are idempotent and
+  end by running `doctor`. They are not part of the wheel.
+- CI: the installers are tested on macOS and Windows (weekly and on changes).
+
+### Changed
+
+- `ocr_disponible()` now also requires Ghostscript: it returns false where `ocrmypdf` and `tesseract`
+  were present but Ghostscript was not (before, OCR failed later with `ocr_fallido`).
+- README: new "OCR setup" section.
+
 ## 0.1.0 - 2026-11-29
 
 First public release.

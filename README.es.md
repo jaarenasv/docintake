@@ -22,23 +22,89 @@ pip install docintake
 ```
 
 Python 3.12 o superior. La extracción de texto funciona sin más. Para leer páginas escaneadas e
-imágenes hace falta además OCR (opcional):
+imágenes hace falta además OCR (opcional). Sin OCR nada se rompe: las páginas sin texto salen con un
+aviso (ver [OCR](#ocr)).
+
+### Configurar el OCR
+
+Compruebe qué tiene. Imprime una línea por componente y cómo instalar lo que falte:
+
+```
+python -m docintake doctor
+python -m docintake doctor --json
+```
+
+El código de salida de `doctor` es:
+
+| Código | Significado |
+|---|---|
+| 0 | Está todo lo necesario: `tesseract` con `spa` y `eng`, `ocrmypdf` y Ghostscript. |
+| 1 | Falta algo obligatorio (`tesseract`, el idioma `spa` o `eng`, `ocrmypdf` o Ghostscript). |
+| 2 | Solo falta `osd` (detección de orientación, opcional): el OCR funciona, sin `--rotate-pages`. |
+| 64 | Uso incorrecto del comando. |
+
+En código, `diagnosticar_ocr()` devuelve el mismo diagnóstico como un `Diagnostico` (`codigo`,
+`sistema`, `componentes` y `to_json()`), con un `Componente` por pieza. Ambos tipos están exportados,
+igual que `ocr_disponible()`. En Windows solo cuenta `gswin64c` como Ghostscript: se busca en el
+`PATH` y en el `%ProgramFiles%\gs\gs*\bin` más reciente.
+
+Scripts instaladores (no forman parte del paquete de `pip`; viven en la carpeta `scripts/` del
+repositorio). Ambos son idempotentes: lo ya instalado no se vuelve a instalar. Cada uno termina
+ejecutando `python -m docintake doctor` y sale con su código.
+
+- Linux (Debian/Ubuntu, con `apt`) y macOS (Homebrew): `scripts/instalar-ocr.sh`.
+- Windows: `scripts/instalar-ocr.ps1`.
+
+Si instaló desde PyPI no tiene `scripts/`: descargue el script de la versión que usa, léalo y luego
+ejecútelo. No encadene una descarga directamente a un intérprete de comandos.
+
+Linux y macOS:
+
+```
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.0/scripts/instalar-ocr.sh
+bash instalar-ocr.sh
+```
+
+Windows (PowerShell):
+
+```
+Invoke-WebRequest -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
+```
+
+Desde un clon del repositorio: `bash scripts/instalar-ocr.sh` o
+`powershell -ExecutionPolicy Bypass -File scripts\instalar-ocr.ps1`.
+
+Qué hacen:
+
+- Linux instala con `apt` `tesseract-ocr`, sus datos `spa`, `eng` y `osd` y `ocrmypdf` (Ghostscript
+  viene como dependencia); usa `sudo` si no es root. macOS instala con Homebrew `tesseract`,
+  `tesseract-lang`, `ocrmypdf` y `ghostscript`.
+- Windows instala Tesseract (UB-Mannheim) y Ghostscript con `winget` (por usuario cuando el paquete lo
+  permite) y `ocrmypdf` con `pip`. `spa.traineddata` se descarga de un commit fijo de
+  `tesseract-ocr/tessdata` y se verifica su SHA-256 antes de usarlo. Cambia solo configuración de
+  usuario (`PATH` de usuario y `TESSDATA_PREFIX`), nunca la de la máquina; abra una terminal nueva
+  después.
+- Windows usa el Python que tiene docintake (`py -3` o `python`); elija otro con
+  `-Python <ruta a python.exe>`. Si ese Python es un entorno virtual, `ocrmypdf` se instala dentro y
+  no se toca el `PATH` persistente: active el venv antes de usar el OCR. Fuera de un venv se instala
+  con `pip --user` y su carpeta de scripts se añade al `PATH` de usuario.
+- Efecto secundario en Windows: `eng`, `osd` y `spa` se colocan en `%LOCALAPPDATA%\docintake\tessdata`
+  y `TESSDATA_PREFIX` (de usuario) apunta ahí. Tesseract entonces ve solo esos tres idiomas: cualquier
+  otro idioma de su propia instalación queda oculto salvo que copie su archivo `.traineddata` a esa
+  carpeta.
+- Los scripts de `scripts/` son lo único del proyecto que usa la red; el paquete importable nunca.
+
+Instalación manual, si lo prefiere:
 
 | Sistema | Comando |
 |---|---|
 | Linux (Debian/Ubuntu) | `sudo apt install tesseract-ocr tesseract-ocr-spa tesseract-ocr-eng ocrmypdf` |
 | macOS | `brew install tesseract tesseract-lang ocrmypdf` |
-| Windows | `winget install UB-Mannheim.TesseractOCR`, luego `pip install ocrmypdf` e instalar Ghostscript (`winget install ArtifexSoftware.GhostScript`); con Chocolatey: `choco install tesseract ghostscript` |
+| Windows | `winget install UB-Mannheim.TesseractOCR` y `winget install ArtifexSoftware.GhostScript`, luego `pip install ocrmypdf`; al paquete de Tesseract le falta `spa` (vea el script de arriba) |
 
-**Notas para Windows.** El paquete de Tesseract trae solo los datos de idioma `eng` y `osd`, así que
-falta `spa` y `ocr_disponible()` seguirá en falso hasta que lo añada: descargue `spa.traineddata`
-del repositorio `tesseract-ocr/tessdata` de GitHub a la carpeta `tessdata` de Tesseract (por ejemplo
-`C:\Program Files\Tesseract-OCR\tessdata`). El instalador puede no añadir Tesseract al `PATH`:
-añada usted su carpeta de instalación. `ocrmypdf` instalado con `pip` no trae Ghostscript en Windows;
-instálelo aparte, como en la tabla.
-
-El OCR busca los idiomas `spa` y `eng`. `ocr_disponible()` dice si todo está en su sitio. Sin OCR
-nada se rompe: las páginas sin texto salen con un aviso (ver [OCR](#ocr)).
+El OCR busca los idiomas `spa` y `eng`. `ocr_disponible()` dice si todo está en su sitio, Ghostscript
+incluido.
 
 ## Primer ejemplo
 
@@ -201,10 +267,10 @@ ya lo hace).
 El OCR es opcional y usa binarios del sistema, detectados al ejecutar (no al importar):
 
 - `tesseract` con los idiomas `spa` y `eng` (`spa+eng`) y `ocrmypdf` (que necesita Ghostscript;
-  en Linux y macOS los paquetes de arriba lo traen, en Windows instálelo aparte). `tesseract-ocr-osd` (detección de orientación, en algunas distribuciones viene
+  en Linux y macOS los paquetes lo traen, en Windows instálelo aparte: vea [Configurar el OCR](#configurar-el-ocr)). `tesseract-ocr-osd` (detección de orientación, en algunas distribuciones viene
   aparte) permite enderezar páginas escaneadas de lado; es opcional: si falta, el OCR corre sin
   `--rotate-pages`.
-- `ocr_disponible()` (exportada) dice si hay `ocrmypdf` y `tesseract` con `spa` y `eng`; úsela en
+- `ocr_disponible()` (exportada) dice si hay `ocrmypdf`, Ghostscript y `tesseract` con `spa` y `eng` (`python -m docintake doctor` dice qué falta); úsela en
   las comprobaciones de salud. La consulta de idiomas se hace una vez por proceso y `PATH`.
 - Los PDF firmados digitalmente se OCR-ean con `--invalidate-digital-signatures` (solo se toca una
   copia privada; el original y su firma no cambian).
