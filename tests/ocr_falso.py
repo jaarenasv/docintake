@@ -1,5 +1,6 @@
-"""Binarios falsos de ocrmypdf y tesseract (generados en un directorio temporal y puestos en el
-PATH) para probar la orquestacion del OCR sin Tesseract real. Compartido por test_ocr e test_imagen."""
+"""Binarios falsos de ocrmypdf, tesseract y Ghostscript (generados en un directorio temporal y puestos
+en el PATH) para probar la orquestacion del OCR sin binarios reales. Compartido por test_ocr,
+test_imagen y test_doctor."""
 
 import json
 import os
@@ -8,6 +9,9 @@ import sys
 
 _OCRMYPDF = '''#!{py}
 import json, os, subprocess, sys, time
+if "--version" in sys.argv:
+    print("16.0.0")
+    sys.exit(0)
 import pypdfium2
 from fpdf import FPDF
 
@@ -36,27 +40,70 @@ for i in range(1, n + 1):
 open(salida, "wb").write(bytes(pdf.output()))
 '''
 _TESSERACT = '''#!{py}
-import os, sys
+import os, sys, time
+if "--version" in sys.argv:
+    print("tesseract 5.3.0")
+    sys.exit(0)
 if "--list-langs" in sys.argv:
     if os.environ.get("FALSO_CONTEO"):
         with open(os.environ["FALSO_CONTEO"], "a") as f:
             f.write("x")
+    if os.environ.get("FALSO_DORMIR_LANGS"):
+        time.sleep(60)
+    if os.environ.get("FALSO_BASURA_LANGS"):
+        print("basura sin cabecera")
+        sys.exit(0)
     langs = os.environ.get("FALSO_IDIOMAS", "eng,osd,spa").split(",")
-    print("List of available languages (%d):\\n" % len(langs) + "\\n".join(langs))
+    carpeta = os.environ.get("FALSO_CARPETA")
+    donde = ' in "%s"' % carpeta if carpeta else ""
+    print("List of available languages%s (%d):\\n" % (donde, len(langs)) + "\\n".join(langs))
 '''
+_GS = '''#!{py}
+import sys
+if "--version" in sys.argv:
+    print("10.04.0")
+'''
+
+
+def _instalar(d, nombre, plantilla):
+    p = d / nombre
+    p.write_text(plantilla.format(py=sys.executable))
+    p.chmod(p.stat().st_mode | stat.S_IXUSR)
+    if os.name == "nt":  # sin shebang: un .cmd lanza el script con el Python actual
+        (d / f"{nombre}.cmd").write_text(f'@"{sys.executable}" "%~dp0{nombre}" %*\r\n')
 
 
 def instalar_falsos(tmp_path, monkeypatch):
     d = tmp_path / "bin"
     d.mkdir()
-    for nombre, plantilla in (("ocrmypdf", _OCRMYPDF), ("tesseract", _TESSERACT)):
-        p = d / nombre
-        p.write_text(plantilla.format(py=sys.executable))
-        p.chmod(p.stat().st_mode | stat.S_IXUSR)
-        if os.name == "nt":  # sin shebang: un .cmd lanza el script con el Python actual
-            (d / f"{nombre}.cmd").write_text(f'@"{sys.executable}" "%~dp0{nombre}" %*\r\n')
+    falsos = [("ocrmypdf", _OCRMYPDF), ("tesseract", _TESSERACT), ("gs", _GS)]
+    if os.name == "nt":  # el Ghostscript de consola de Windows se llama asi
+        falsos.append(("gswin64c", _GS))
+    for nombre, plantilla in falsos:
+        _instalar(d, nombre, plantilla)
     monkeypatch.setenv("PATH", f"{d}{os.pathsep}{os.environ['PATH']}")
     return d
+
+
+def quitar(d, nombre):
+    """Quita el falso `nombre` (y su .cmd en Windows)."""
+    for p in (d / nombre, d / f"{nombre}.cmd"):
+        p.unlink(missing_ok=True)
+
+
+def quitar_ghostscript(d):
+    quitar(d, "gs")
+    quitar(d, "gswin64c")
+
+
+def aislar(d, tmp_path, monkeypatch):
+    """PATH solo con los falsos y `ProgramFiles` en una carpeta vacia: los binarios reales de la
+    maquina (Tesseract, Ghostscript) no se ven. Sin `TESSDATA_PREFIX` heredado."""
+    vacio = tmp_path / "programfiles"
+    vacio.mkdir(exist_ok=True)
+    monkeypatch.setenv("PATH", str(d))
+    monkeypatch.setenv("ProgramFiles", str(vacio))
+    monkeypatch.delenv("TESSDATA_PREFIX", raising=False)
 
 
 def textos(monkeypatch, **por_pagina):

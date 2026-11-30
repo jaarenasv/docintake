@@ -27,6 +27,7 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
+from docintake import doctor
 from docintake.aislamiento import _TASKKILL
 
 IDIOMAS = "spa+eng"
@@ -36,28 +37,22 @@ IDIOMAS = "spa+eng"
 def _idiomas(ruta_path: str) -> frozenset[str] | None:
     """Idiomas de Tesseract para ese PATH (una sola consulta por proceso y PATH), o None si
     no se pueden listar."""
-    try:
-        r = subprocess.run(
-            [shutil.which("tesseract") or "tesseract", "--list-langs"],
-            capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL,
-        )  # fmt: skip
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if r.returncode != 0:
-        return None
-    return frozenset(linea.strip() for linea in (r.stdout + r.stderr).splitlines())
+    return doctor._listar_idiomas(15)
 
 
 def _consultar() -> frozenset[str] | None:
     if shutil.which("ocrmypdf") is None or shutil.which("tesseract") is None:
         return None
+    if doctor._ghostscript() is None:
+        return None
     return _idiomas(os.environ.get("PATH", ""))
 
 
 def ocr_disponible() -> bool:
-    """`ocrmypdf` y `tesseract` en el PATH actual y `tesseract --list-langs` incluye spa y eng.
-    Pensada tambien para comprobaciones de salud del servicio. `osd` es opcional: sin el, el OCR
-    corre sin enderezar paginas."""
+    """`ocrmypdf` y `tesseract` en el PATH actual, Ghostscript presente (buscado como en
+    `diagnosticar_ocr`) y `tesseract --list-langs` incluye spa y eng. Pensada tambien para
+    comprobaciones de salud del servicio. `osd` es opcional: sin el, el OCR corre sin enderezar
+    paginas. Para saber que falta y como instalarlo: `diagnosticar_ocr()`."""
     idiomas = _consultar()
     return idiomas is not None and {"spa", "eng"} <= idiomas
 

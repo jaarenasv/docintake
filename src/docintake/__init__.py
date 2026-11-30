@@ -6,6 +6,7 @@ from docintake import formatos  # noqa: F401  (los formatos se registran al impo
 from docintake.carpeta import Manifiesto, convertir_carpeta
 from docintake.dato import como_dato
 from docintake.deteccion import detectar_tipo
+from docintake.doctor import Componente, Diagnostico, diagnosticar_ocr
 from docintake.nucleo import convertir
 from docintake.ocr import ocr_disponible
 from docintake.render import RenderFallido, renderizar_paginas
@@ -14,6 +15,8 @@ from docintake.tipos import Bloque, Estado, Limites, Procedencia, Resultado, Tra
 
 __all__ = [
     "Bloque",
+    "Componente",
+    "Diagnostico",
     "Estado",
     "Limites",
     "Manifiesto",
@@ -26,6 +29,7 @@ __all__ = [
     "convertir",
     "convertir_carpeta",
     "detectar_tipo",
+    "diagnosticar_ocr",
     "ocr_disponible",
     "renderizar_paginas",
 ]
