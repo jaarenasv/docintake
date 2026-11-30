@@ -95,9 +95,14 @@ def pdf_con_clave(texto: str = "contenido cifrado", clave: str = "clave-secreta-
 def _fuente_ocr():
     from PIL import ImageFont
 
+    # Una fuente TrueType real en cada sistema: con la de respaldo de Pillow, Tesseract no detecta la
+    # orientacion de una pagina girada (fallaba en macOS).
     for ruta in (
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/Library/Fonts/Arial.ttf",
+        "C:/Windows/Fonts/arial.ttf",
     ):
         try:
             return ImageFont.truetype(ruta, 48)
