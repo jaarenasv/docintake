@@ -2,7 +2,8 @@
 # Instala los componentes de OCR de docintake (Tesseract con spa/eng/osd, OCRmyPDF, Ghostscript)
 # en Linux (apt) y macOS (Homebrew). Es idempotente: lo ya instalado no se vuelve a instalar.
 # Termina ejecutando `python -m docintake doctor` (o con $PYTHON) y sale con su codigo.
-# Codigos propios: 3 = sistema no soportado, sin gestor de paquetes o sin permisos.
+# Codigos propios: 3 = sistema no soportado, sin gestor de paquetes, sin permisos o sin un Python
+# ($PYTHON, por defecto python3) que importe docintake.
 set -euo pipefail
 
 aviso() { printf '%s\n' "$*"; }
@@ -70,6 +71,11 @@ instalar_macos() {
   brew install "${faltan[@]}"
 }
 
+py="${PYTHON:-python3}"
+# Antes de instalar nada: sin un Python con docintake el doctor final fallaria como si faltara algo.
+"$py" -c 'import docintake' >/dev/null 2>&1 ||
+  fallo "$py cannot import docintake; install it there first (pip install docintake) or set PYTHON=/path/to/python"
+
 case "$(uname -s)" in
   Linux) instalar_linux ;;
   Darwin) instalar_macos ;;
@@ -77,5 +83,5 @@ case "$(uname -s)" in
 esac
 
 codigo=0
-"${PYTHON:-python3}" -m docintake doctor || codigo=$?
+"$py" -m docintake doctor || codigo=$?
 exit "$codigo"
