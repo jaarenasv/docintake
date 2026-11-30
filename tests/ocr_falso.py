@@ -85,6 +85,11 @@ def instalar_falsos(tmp_path, monkeypatch):
     return d
 
 
+def instalar_gs(d, nombre):
+    """Un Ghostscript falso con otro nombre (p. ej. `gswin32c`)."""
+    _instalar(d, nombre, _GS)
+
+
 def quitar(d, nombre):
     """Quita el falso `nombre` (y su .cmd en Windows)."""
     for p in (d / nombre, d / f"{nombre}.cmd"):

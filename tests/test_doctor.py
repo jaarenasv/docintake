@@ -10,9 +10,9 @@ import time
 import pytest
 
 import docintake
-from docintake import Componente, Diagnostico, diagnosticar_ocr
+from docintake import Componente, Diagnostico, diagnosticar_ocr, ocr_disponible
 from docintake import doctor
-from ocr_falso import aislar, instalar_falsos, quitar, quitar_ghostscript
+from ocr_falso import aislar, instalar_falsos, instalar_gs, quitar, quitar_ghostscript
 
 windows = pytest.mark.skipif(os.name != "nt", reason="solo Windows")
 
@@ -110,6 +110,20 @@ def test_ghostscript_windows_nombres(bin_falso):
     d = diagnosticar_ocr()
     assert _por_nombre(d)["ghostscript"].estado == "ok"
     assert d.codigo == 0
+
+
+@windows
+@pytest.mark.parametrize("nombre", ["gswin32c", "gs"])
+def test_ghostscript_windows_sin_gswin64c_falta(bin_falso, nombre):
+    # ocrmypdf en Windows solo ejecuta gswin64c: gswin32c o gs no le sirven.
+    quitar_ghostscript(bin_falso)
+    instalar_gs(bin_falso, nombre)
+    assert doctor._ghostscript() is None
+    assert ocr_disponible() is False
+    d = diagnosticar_ocr()
+    gs = _por_nombre(d)["ghostscript"]
+    assert gs.estado == "falta" and "gswin64c" in gs.detalle and nombre in gs.detalle
+    assert d.codigo == 1
 
 
 @windows

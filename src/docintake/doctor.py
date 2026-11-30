@@ -153,12 +153,16 @@ def _clave_version(carpeta: Path) -> tuple[int, ...]:
 
 
 def _ghostscript_en_path() -> str | None:
-    nombres = ("gswin64c", "gswin32c", "gs") if _en_windows() else ("gs",)
-    for nombre in nombres:
-        ruta = shutil.which(nombre)
-        if ruta:
-            return ruta
-    return None
+    """En Windows solo `gswin64c`: es el unico nombre que ejecuta ocrmypdf ("gswin32c is not
+    supported"); fuera de Windows, `gs`."""
+    return shutil.which("gswin64c" if _en_windows() else "gs")
+
+
+def _ghostscript_no_usable() -> str | None:
+    """En Windows, un Ghostscript en el PATH que ocrmypdf no ejecuta (`gswin32c` o `gs`)."""
+    if not _en_windows():
+        return None
+    return shutil.which("gswin32c") or shutil.which("gs")
 
 
 def _ghostscript_program_files() -> str | None:
@@ -179,8 +183,8 @@ def _ghostscript_program_files() -> str | None:
 
 
 def _ghostscript() -> str | None:
-    """Ruta del binario de Ghostscript: `gs` en el PATH; en Windows `gswin64c`, `gswin32c` o `gs` en
-    el PATH y, si no, el mas nuevo de `%ProgramFiles%\\gs`."""
+    """Ruta del Ghostscript que ocrmypdf ejecutara: `gs` en el PATH; en Windows solo `gswin64c`, en
+    el PATH o, si no, el mas nuevo de `%ProgramFiles%\\gs` (ocrmypdf tambien lo busca ahi)."""
     ruta = _ghostscript_en_path()
     if ruta is None and _en_windows():
         ruta = _ghostscript_program_files()
@@ -246,7 +250,14 @@ def diagnosticar_ocr(*, sistema: str | None = None) -> Diagnostico:
     estados["ocrmypdf"] = _binario("ocrmypdf", shutil.which("ocrmypdf"))
 
     ruta_gs = _ghostscript()
-    ok, detalle = _binario("ghostscript (gs, gswin64c, gswin32c)" if _en_windows() else "gs", ruta_gs)
+    if ruta_gs is None and _en_windows():
+        otro = _ghostscript_no_usable()
+        if otro:
+            ok, detalle = False, f"found {otro}, but ocrmypdf only runs the 64-bit gswin64c"
+        else:
+            ok, detalle = False, "gswin64c not found in PATH nor in %ProgramFiles%\\gs"
+    else:
+        ok, detalle = _binario("gs", ruta_gs)
     if ok and ruta_gs is not None and _ghostscript_en_path() is None:
         detalle += f"; not in PATH, found in {Path(ruta_gs).parent} (ocrmypdf looks there too)"
     estados["ghostscript"] = (ok, detalle)

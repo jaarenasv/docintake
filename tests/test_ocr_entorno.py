@@ -47,6 +47,22 @@ def test_idiomas_se_consultan_una_vez_por_path(falsos, monkeypatch, tmp_path):
     assert conteo.read_text() == "x"
 
 
+def test_idiomas_se_reconsultan_si_cambia_tessdata_prefix(falsos, monkeypatch, tmp_path):
+    # El instalador cambia TESSDATA_PREFIX: la cache no debe ocultar los idiomas nuevos.
+    conteo = tmp_path / "conteo"
+    monkeypatch.setenv("FALSO_CONTEO", str(conteo))
+    monkeypatch.delenv("TESSDATA_PREFIX", raising=False)
+    modocr._idiomas.cache_clear()
+    monkeypatch.setenv("FALSO_IDIOMAS", "eng,osd")
+    assert not ocr_disponible()
+    assert not ocr_disponible()
+    assert conteo.read_text() == "x"
+    monkeypatch.setenv("TESSDATA_PREFIX", str(tmp_path / "td"))
+    monkeypatch.setenv("FALSO_IDIOMAS", "eng,osd,spa")
+    assert ocr_disponible()
+    assert conteo.read_text() == "xx"
+
+
 def test_marca_ocr_real():
     assert marca_ocr_real(obligatorio=False, disponible=False).name == "skip"
     m = marca_ocr_real(obligatorio=True, disponible=False)

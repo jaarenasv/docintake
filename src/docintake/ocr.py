@@ -34,9 +34,10 @@ IDIOMAS = "spa+eng"
 
 
 @functools.lru_cache(maxsize=8)
-def _idiomas(ruta_path: str) -> frozenset[str] | None:
-    """Idiomas de Tesseract para ese PATH (una sola consulta por proceso y PATH), o None si
-    no se pueden listar."""
+def _idiomas(ruta_path: str, tessdata_prefix: str | None = None) -> frozenset[str] | None:
+    """Idiomas de Tesseract para ese PATH y ese TESSDATA_PREFIX (una sola consulta por proceso y
+    combinacion: si el instalador cambia TESSDATA_PREFIX, se vuelve a consultar), o None si no se
+    pueden listar."""
     return doctor._listar_idiomas(15)
 
 
@@ -45,7 +46,7 @@ def _consultar() -> frozenset[str] | None:
         return None
     if doctor._ghostscript() is None:
         return None
-    return _idiomas(os.environ.get("PATH", ""))
+    return _idiomas(os.environ.get("PATH", ""), os.environ.get("TESSDATA_PREFIX"))
 
 
 def ocr_disponible() -> bool:
