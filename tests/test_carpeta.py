@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import stat
+import sys
 import time
 from pathlib import Path
 
@@ -27,7 +28,11 @@ def _enlaces_posibles() -> bool:
 requiere_enlaces = pytest.mark.skipif(
     not _enlaces_posibles(), reason="sin privilegio para crear enlaces simbolicos"
 )
-solo_posix = pytest.mark.skipif(os.name == "nt", reason="nombres de archivo solo POSIX")
+# APFS (macOS) rechaza nombres que no son UTF-8 valido con EILSEQ.
+nombres_bytes_libres = pytest.mark.skipif(
+    os.name == "nt" or sys.platform == "darwin",
+    reason="el sistema de archivos solo admite nombres UTF-8 o UTF-16",
+)
 
 
 def _huella(raiz: Path) -> dict[str, tuple[str, int]]:
@@ -287,7 +292,7 @@ def test_nunca_escribe_ni_borra_dentro_de_origen_via_enlace(tmp_path):
     assert m["archivos"]["via/n.csv"]["md"] is None
 
 
-@solo_posix
+@nombres_bytes_libres
 def test_nombre_no_utf8_no_aborta_y_es_idempotente(tmp_path):
     o, d = _origen(tmp_path), tmp_path / "destino"
     with open(os.path.join(os.fsencode(o), b"caf\xe9.csv"), "wb") as f:
@@ -339,7 +344,7 @@ def test_leer_archivo_no_sigue_enlaces(tmp_path):
     from docintake.carpeta import _leer_archivo
 
     real = tmp_path / "real.csv"
-    real.write_text("x,y\n1,2\n", encoding="utf-8")
+    real.write_bytes(b"x,y\n1,2\n")  # bytes: write_text traduciria a CRLF en Windows
     enlace = tmp_path / "e.csv"
     enlace.symlink_to(real)
     assert _leer_archivo(str(real), Limites()) == (b"x,y\n1,2\n", None)
