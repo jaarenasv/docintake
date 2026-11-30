@@ -120,6 +120,8 @@ jobs:
       # --- Ambos ---------------------------------------------------------------------------------
       - name: "Diagnostico de OCR (debe terminar con 0)"
         shell: bash
+        env:
+          PYTHONUTF8: "1"
         run: uv run --no-sync python -m docintake doctor
 
       - name: Pruebas

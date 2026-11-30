@@ -5,8 +5,10 @@
 #
 # - Programas con winget, primero con --scope user; sin el solo si el paquete no tiene instalador de
 #   usuario (entonces el instalador puede pedir elevacion).
-# - OCRmyPDF con `<python> -m pip install --user ocrmypdf`, con el Python que tiene docintake
-#   (`py -3` o `python`, o el indicado con -Python).
+# - OCRmyPDF con el Python que tiene docintake (`py -3` o `python`, o el indicado con -Python):
+#   fuera de un entorno virtual, `<python> -m pip install --user ocrmypdf` y su carpeta de scripts de
+#   usuario al PATH de usuario; dentro de un venv, en el venv (pip; si no tiene pip, `uv pip install
+#   --python` o ensurepip) y sin tocar el PATH persistente: hay que activar el venv para usar el OCR.
 # - Idioma spa fijado a un commit de tesseract-ocr/tessdata y verificado con SHA-256; eng y osd se
 #   copian del instalador. Los tres quedan en %LOCALAPPDATA%\docintake\tessdata y TESSDATA_PREFIX
 #   (de usuario) apunta ahi, definido solo al final, con los tres archivos presentes.
@@ -424,29 +426,123 @@ function Resolver-Python([string]$Indicado) {
     throw 'No Python with docintake found (tried py -3 and python). Install docintake, or pass -Python <path to python.exe>.'
 }
 
+function Buscar-Uv {
+    # Ruta de uv si esta en el PATH, o $null.
+    $uv = Get-Command 'uv' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($uv) {
+        return $uv.Source
+    }
+    return $null
+}
+
+function Sondear-Python($Py) {
+    # Si el Python es de un entorno virtual, su prefijo, su ejecutable y su carpeta de scripts.
+    $codigo = "import sys,sysconfig;print(sys.prefix!=sys.base_prefix);print(sys.prefix);print(sys.executable);print(sysconfig.get_path('scripts'))"
+    $r = Invocar-Python $Py @('-c', $codigo) -Silencioso
+    $lineas = @($r.Salida | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($r.Codigo -ne 0 -or $lineas.Count -lt 4) {
+        throw 'Could not inspect the Python environment (sys.prefix / sysconfig).'
+    }
+    [pscustomobject]@{
+        EnVenv = ($lineas[0] -eq 'True')
+        Prefijo = $lineas[1]
+        Ejecutable = $lineas[2]
+        Scripts = $lineas[3]
+    }
+}
+
+function Elegir-MetodoOcrmypdf([bool]$EnVenv, [bool]$TienePip, [bool]$TieneUv) {
+    # Como instalar ocrmypdf: 'user' (pip --user, fuera de un venv; pip rechaza --user dentro),
+    # 'venv-pip', 'venv-uv' (venv sin pip, como los de uv) o 'venv-ensurepip' (sin pip ni uv).
+    if (-not $EnVenv) {
+        return 'user'
+    }
+    if ($TienePip) {
+        return 'venv-pip'
+    }
+    if ($TieneUv) {
+        return 'venv-uv'
+    }
+    return 'venv-ensurepip'
+}
+
+function Comprobar-Codigo($Resultado, [string]$Que) {
+    if ($Resultado.Codigo -ne 0) {
+        throw "$Que failed (exit code $($Resultado.Codigo))."
+    }
+}
+
 function Instalar-Ocrmypdf($Py) {
-    # Instala ocrmypdf con pip --user si falta y devuelve la carpeta que contiene ocrmypdf.exe.
-    $prueba = Invocar-Python $Py @('-c', 'import ocrmypdf') -Silencioso
-    if ($prueba.Codigo -eq 0) {
+    # Instala ocrmypdf si falta. Devuelve { Persistente; Sesion }: la carpeta con ocrmypdf.exe que
+    # se agrega al PATH de usuario (solo fuera de un venv: la de scripts de usuario) y la que basta
+    # agregar al PATH de esta sesion para que doctor lo encuentre (la Scripts del venv).
+    $entorno = Sondear-Python $Py
+    $instalado = (Invocar-Python $Py @('-c', 'import ocrmypdf') -Silencioso).Codigo -eq 0
+
+    if ($entorno.EnVenv) {
+        if ($instalado) {
+            Escribir-Aviso "Already installed: ocrmypdf (virtual environment $($entorno.Prefijo))"
+        }
+        else {
+            $tienePip = (Invocar-Python $Py @('-m', 'pip', '--version') -Silencioso).Codigo -eq 0
+            $uv = $null
+            if (-not $tienePip) {
+                $uv = Buscar-Uv
+            }
+            $metodo = Elegir-MetodoOcrmypdf -EnVenv $true -TienePip $tienePip -TieneUv ([bool]$uv)
+            Escribir-Aviso "Installing ocrmypdf into the virtual environment $($entorno.Prefijo) ($metodo)..."
+            switch ($metodo) {
+                'venv-pip' {
+                    Comprobar-Codigo (Invocar-Python $Py @('-m', 'pip', 'install', 'ocrmypdf')) 'pip install ocrmypdf'
+                }
+                'venv-uv' {
+                    $argumentos = @('pip', 'install', '--python', $entorno.Ejecutable, 'ocrmypdf')
+                    Comprobar-Codigo (Invocar-Nativo $uv $argumentos) 'uv pip install ocrmypdf'
+                }
+                default {
+                    Comprobar-Codigo (Invocar-Python $Py @('-m', 'ensurepip', '--upgrade')) 'python -m ensurepip'
+                    Comprobar-Codigo (Invocar-Python $Py @('-m', 'pip', 'install', 'ocrmypdf')) 'pip install ocrmypdf'
+                }
+            }
+            Comprobar-Codigo (Invocar-Python $Py @('-c', 'import ocrmypdf') -Silencioso) 'import ocrmypdf after installing it'
+        }
+        # La Scripts de un venv no va al PATH persistente: es de ese entorno.
+        Escribir-Aviso "ocrmypdf installed into the virtual environment $($entorno.Prefijo); activate it before using OCR."
+        return [pscustomobject]@{ Persistente = $null; Sesion = $entorno.Scripts }
+    }
+
+    if ($instalado) {
         Escribir-Aviso 'Already installed: ocrmypdf'
     }
     else {
         Escribir-Aviso 'Installing ocrmypdf (pip --user)...'
-        $r = Invocar-Python $Py @('-m', 'pip', 'install', '--user', 'ocrmypdf')
-        if ($r.Codigo -ne 0) {
-            throw "pip could not install ocrmypdf (exit code $($r.Codigo))."
-        }
+        Comprobar-Codigo (Invocar-Python $Py @('-m', 'pip', 'install', '--user', 'ocrmypdf')) 'pip install --user ocrmypdf'
     }
     # Carpeta de scripts de usuario (donde pip --user deja ocrmypdf.exe) y, por si ocrmypdf ya
     # estaba instalado fuera del ambito de usuario, la del propio Python.
     $codigo = "import sysconfig,os;print(sysconfig.get_path('scripts',os.name+'_user'));print(sysconfig.get_path('scripts'))"
     $r = Invocar-Python $Py @('-c', $codigo) -Silencioso
     foreach ($carpeta in @($r.Salida | Where-Object { $_.Trim() })) {
-        if (Test-Path -LiteralPath (Join-Path $carpeta.Trim() 'ocrmypdf.exe') -PathType Leaf) {
-            return $carpeta.Trim()
+        if (Existe-Archivo (Join-Path $carpeta.Trim() 'ocrmypdf.exe')) {
+            return [pscustomobject]@{ Persistente = $carpeta.Trim(); Sesion = $carpeta.Trim() }
         }
     }
     throw 'ocrmypdf.exe not found in the Python scripts folders after installing it.'
+}
+
+function Existe-Archivo([string]$Ruta) {
+    Test-Path -LiteralPath $Ruta -PathType Leaf
+}
+
+function Agregar-RutaSesion([string]$Ruta) {
+    # Antepone $Ruta al PATH de esta sesion si no esta (no persiste).
+    $buscada = Normalizar-Ruta $Ruta
+    foreach ($entrada in @($env:PATH -split ';' | Where-Object { $_.Trim() })) {
+        if ((Normalizar-Ruta $entrada) -eq $buscada) {
+            return
+        }
+    }
+    $env:PATH = "$Ruta;$env:PATH"
 }
 
 # --- Programa principal -------------------------------------------------------------------------
@@ -463,17 +559,21 @@ function Instalar-Ocr([string]$Indicado) {
 
         Instalar-PaqueteWinget $IdTesseract
         Instalar-PaqueteWinget $IdGhostscript
-        $scripts = Instalar-Ocrmypdf $py
+        $ocrmypdf = Instalar-Ocrmypdf $py
 
         $tesseract = Buscar-Tesseract
         $ghostscript = Buscar-Ghostscript
-        foreach ($ruta in @($scripts, $tesseract, $ghostscript)) {
-            Agregar-RutaUsuario -Ruta $ruta | Out-Null
+        foreach ($ruta in @($ocrmypdf.Persistente, $tesseract, $ghostscript)) {
+            if ($ruta) {
+                Agregar-RutaUsuario -Ruta $ruta | Out-Null
+            }
         }
 
         Preparar-Tessdata -Origen (Join-Path $tesseract 'tessdata')
         Anunciar-CambioEntorno
         Actualizar-EntornoSesion
+        # En un venv, doctor solo encuentra ocrmypdf con el venv "activo": se simula en esta sesion.
+        Agregar-RutaSesion $ocrmypdf.Sesion
     }
     catch {
         Write-Host "error: $($_.Exception.Message)" -ForegroundColor Red

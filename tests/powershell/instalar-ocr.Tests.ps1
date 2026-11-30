@@ -134,6 +134,131 @@ Describe 'Resultado-Winget' {
     }
 }
 
+Describe 'Elegir-MetodoOcrmypdf' {
+    It 'venv=<EnVenv> pip=<TienePip> uv=<TieneUv> -> <Esperado>' -ForEach @(
+        @{ EnVenv = $false; TienePip = $true; TieneUv = $false; Esperado = 'user' }
+        @{ EnVenv = $true; TienePip = $true; TieneUv = $true; Esperado = 'venv-pip' }
+        @{ EnVenv = $true; TienePip = $false; TieneUv = $true; Esperado = 'venv-uv' }
+        @{ EnVenv = $true; TienePip = $false; TieneUv = $false; Esperado = 'venv-ensurepip' }
+    ) {
+        Elegir-MetodoOcrmypdf -EnVenv $EnVenv -TienePip $TienePip -TieneUv $TieneUv | Should -Be $Esperado
+    }
+}
+
+Describe 'Instalar-Ocrmypdf' {
+    # Simula el Python con sondas: nada se instala. $script:E describe el entorno simulado.
+    BeforeEach {
+        $script:Llamadas = @()
+        $script:Py = [pscustomobject]@{ Programa = 'python'; Prefijo = @() }
+        Mock Escribir-Aviso { }
+        Mock Buscar-Uv { $script:E.Uv }
+        Mock Existe-Archivo { $Ruta -eq 'C:\usuario\Scripts\ocrmypdf.exe' }
+        Mock Invocar-Nativo {
+            $script:Llamadas += "$Programa $($Argumentos -join ' ')"
+            $script:E.Instalado = $true
+            [pscustomobject]@{ Codigo = 0; Salida = @() }
+        }
+        Mock Invocar-Python {
+            $linea = $Argumentos -join ' '
+            $script:Llamadas += $linea
+            $codigo = 0
+            $salida = @()
+            if ($linea -like '-c import sys,sysconfig*') {
+                $salida = @("$($script:E.EnVenv)", 'C:\venv', 'C:\venv\Scripts\python.exe', 'C:\venv\Scripts')
+            }
+            elseif ($linea -like '-c import sysconfig,os*') {
+                $salida = @('C:\usuario\Scripts', 'C:\py\Scripts')
+            }
+            elseif ($linea -eq '-c import ocrmypdf') {
+                if (-not $script:E.Instalado) { $codigo = 1 }
+            }
+            elseif ($linea -eq '-m pip --version') {
+                if (-not $script:E.TienePip) { $codigo = 1 }
+            }
+            elseif ($linea -eq '-m ensurepip --upgrade') {
+                $script:E.TienePip = $true
+            }
+            elseif ($linea -like '-m pip install*') {
+                # pip rechaza --user dentro de un venv; sin pip no hay nada que ejecutar.
+                if (-not $script:E.TienePip -or ($script:E.EnVenv -and $linea -like '*--user*')) {
+                    $codigo = 1
+                }
+                else {
+                    $script:E.Instalado = $true
+                }
+            }
+            [pscustomobject]@{ Codigo = $codigo; Salida = $salida }
+        }
+    }
+
+    It 'fuera de un venv instala con --user y devuelve la carpeta de scripts de usuario' {
+        $script:E = @{ EnVenv = $false; TienePip = $true; Uv = $null; Instalado = $false }
+
+        $r = Instalar-Ocrmypdf $script:Py
+
+        $script:Llamadas | Should -Contain '-m pip install --user ocrmypdf'
+        $r.Persistente | Should -Be 'C:\usuario\Scripts'
+    }
+
+    It 'en un venv con pip instala sin --user y no toca el PATH persistente' {
+        $script:E = @{ EnVenv = $true; TienePip = $true; Uv = 'C:\uv\uv.exe'; Instalado = $false }
+
+        $r = Instalar-Ocrmypdf $script:Py
+
+        $script:Llamadas | Should -Contain '-m pip install ocrmypdf'
+        @($script:Llamadas | Where-Object { $_ -like '*--user*' }).Count | Should -Be 0
+        Should -Invoke Invocar-Nativo -Times 0 -Exactly
+        $r.Persistente | Should -BeNullOrEmpty
+        $r.Sesion | Should -Be 'C:\venv\Scripts'
+        Should -Invoke Escribir-Aviso -Times 1 -Exactly -ParameterFilter {
+            $Mensaje -like 'ocrmypdf installed into the virtual environment C:\venv; activate it before using OCR*'
+        }
+    }
+
+    It 'en un venv sin pip y con uv usa uv pip install --python' {
+        $script:E = @{ EnVenv = $true; TienePip = $false; Uv = 'C:\uv\uv.exe'; Instalado = $false }
+
+        $r = Instalar-Ocrmypdf $script:Py
+
+        $script:Llamadas | Should -Contain 'C:\uv\uv.exe pip install --python C:\venv\Scripts\python.exe ocrmypdf'
+        @($script:Llamadas | Where-Object { $_ -like '-m pip install*' -or $_ -like '*ensurepip*' }).Count | Should -Be 0
+        $r.Persistente | Should -BeNullOrEmpty
+    }
+
+    It 'en un venv sin pip ni uv usa ensurepip y luego pip' {
+        $script:E = @{ EnVenv = $true; TienePip = $false; Uv = $null; Instalado = $false }
+
+        $r = Instalar-Ocrmypdf $script:Py
+
+        $i = [array]::IndexOf($script:Llamadas, '-m ensurepip --upgrade')
+        $i | Should -BeGreaterOrEqual 0
+        [array]::IndexOf($script:Llamadas, '-m pip install ocrmypdf') | Should -BeGreaterThan $i
+        Should -Invoke Invocar-Nativo -Times 0 -Exactly
+        $r.Persistente | Should -BeNullOrEmpty
+    }
+
+    It 'en un venv con ocrmypdf ya instalado no instala nada' {
+        $script:E = @{ EnVenv = $true; TienePip = $false; Uv = $null; Instalado = $true }
+
+        Instalar-Ocrmypdf $script:Py | Out-Null
+
+        @($script:Llamadas | Where-Object { $_ -like '*install*' -or $_ -like '*ensurepip*' }).Count | Should -Be 0
+        Should -Invoke Invocar-Nativo -Times 0 -Exactly
+    }
+}
+
+Describe 'Agregar-RutaSesion' {
+    BeforeEach { $script:PathSesion = $env:PATH }
+    AfterEach { $env:PATH = $script:PathSesion }
+
+    It 'antepone la ruta una sola vez' {
+        $env:PATH = 'C:\Windows'
+        Agregar-RutaSesion 'C:\venv\Scripts'
+        Agregar-RutaSesion 'c:\venv\scripts\'
+        $env:PATH | Should -Be 'C:\venv\Scripts;C:\Windows'
+    }
+}
+
 
 Describe 'Obtener-Spa' {
     BeforeEach {
