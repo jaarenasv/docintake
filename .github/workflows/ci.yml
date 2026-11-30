@@ -27,19 +27,41 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Instalar OCR (solo ubuntu)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tesseract-ocr tesseract-ocr-spa tesseract-ocr-eng \
-            tesseract-ocr-osd ocrmypdf
-
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ matrix.python }}
 
       - name: Instalar dependencias
         run: uv sync --extra dev --locked
+
+      - name: "Instalar OCR (solo ubuntu; dos veces para comprobar la idempotencia)"
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          PYTHON="$(uv run --no-sync python -c 'import sys; print(sys.executable)')"
+          export PYTHON
+          bash scripts/instalar-ocr.sh
+          echo "--- segunda ejecucion: no debe instalar nada ---"
+          bash scripts/instalar-ocr.sh | tee "$RUNNER_TEMP/segunda.txt"
+          grep -q "No hay nada que instalar" "$RUNNER_TEMP/segunda.txt"
+
+      - name: "Diagnostico de OCR (ubuntu: todo instalado)"
+        if: runner.os == 'Linux'
+        run: uv run --no-sync python -m docintake doctor
+
+      - name: "Diagnostico de OCR (windows y macos: sin OCR, debe faltar tesseract)"
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          codigo=0
+          salida="$(uv run --no-sync python -m docintake doctor)" || codigo=$?
+          echo "$salida"
+          test "$codigo" -eq 1
+          echo "$salida" | grep -q tesseract
+
+      - name: shellcheck (solo ubuntu)
+        if: runner.os == 'Linux'
+        run: shellcheck scripts/*.sh
 
       - name: Pruebas
         env:
