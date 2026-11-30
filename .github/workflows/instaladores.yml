@@ -1,0 +1,130 @@
+name: Instaladores
+
+# Prueba los instaladores de OCR en macOS y Windows. Va aparte de ci.yml a proposito: release.yml
+# reutiliza ci.yml (workflow_call) como puerta de publicacion y no debe heredar estas pruebas, que
+# dependen de winget/brew y de la red.
+
+on:
+  push:
+    paths:
+      - "scripts/**"
+      - ".github/workflows/instaladores.yml"
+      - "tests/powershell/**"
+  pull_request:
+    paths:
+      - "scripts/**"
+      - ".github/workflows/instaladores.yml"
+      - "tests/powershell/**"
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: instaladores-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  instaladores:
+    name: Instalador (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias
+        run: uv sync --extra dev --locked
+
+      - name: Resolver el interprete del entorno
+        shell: bash
+        run: echo "DOCINTAKE_PY=$(uv run --no-sync python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
+
+      # --- macOS ---------------------------------------------------------------------------------
+      - name: "Instalar OCR (macOS; dos veces para comprobar la idempotencia)"
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          export PYTHON="$DOCINTAKE_PY"
+          bash scripts/instalar-ocr.sh
+          echo "--- second run: must install nothing ---"
+          bash scripts/instalar-ocr.sh | tee "$RUNNER_TEMP/segunda.txt"
+          grep -q "Nothing to install" "$RUNNER_TEMP/segunda.txt"
+
+      # --- Windows (Windows PowerShell 5.1, lo que tiene la mayoria de los usuarios) ---------------
+      - name: "Comprobar winget (Windows)"
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+              Write-Host "::error::winget not available on this runner"
+              exit 1
+          }
+          winget --version
+
+      - name: "Instalar OCR (Windows)"
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\instalar-ocr.ps1 -Python "$env:DOCINTAKE_PY"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: "Pasar el PATH y TESSDATA_PREFIX de usuario a los pasos siguientes (Windows)"
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          # El instalador solo cambia el entorno de usuario del registro; los pasos siguientes
+          # arrancan con el entorno anterior. Se leen de vuelta y se exportan al runner.
+          $sinBom = New-Object System.Text.UTF8Encoding($false)
+          $rutas = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';' |
+              Where-Object { $_ -ne '' }
+          [IO.File]::AppendAllText($env:GITHUB_PATH, (($rutas -join "`n") + "`n"), $sinBom)
+          $tessdata = [Environment]::GetEnvironmentVariable('TESSDATA_PREFIX', 'User')
+          if (-not $tessdata) {
+              Write-Host "::error::TESSDATA_PREFIX was not set by the installer"
+              exit 1
+          }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "TESSDATA_PREFIX=$tessdata`n", $sinBom)
+
+      - name: "Instalador de Windows por segunda vez: idempotente (Windows)"
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\instalar-ocr.ps1 -Python "$env:DOCINTAKE_PY" |
+              Tee-Object -FilePath "$env:RUNNER_TEMP\segunda.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Path "$env:RUNNER_TEMP\segunda.txt" -SimpleMatch "already present and verified" -Quiet)) {
+              Write-Host "::error::second run downloaded spa.traineddata again"
+              exit 1
+          }
+
+      - name: "Pruebas Pester (Windows)"
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Install-Module Pester -MinimumVersion 5.5 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -MinimumVersion 5.5
+          Invoke-Pester tests/powershell -CI
+
+      # --- Ambos ---------------------------------------------------------------------------------
+      - name: "Diagnostico de OCR (debe terminar con 0)"
+        shell: bash
+        run: uv run --no-sync python -m docintake doctor
+
+      - name: Pruebas
+        shell: bash
+        env:
+          DOCINTAKE_OCR_OBLIGATORIO: "1"
+          PYTHONUTF8: "1"
+        run: uv run --no-sync pytest -q
