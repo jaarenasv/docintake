@@ -6,8 +6,9 @@
 # - Tesseract con winget, primero con --scope user; sin el solo si el paquete no tiene instalador de
 #   usuario (entonces el instalador puede pedir elevacion).
 # - Ghostscript no esta en winget: se descarga el instalador oficial de 64 bits de una version fija
-#   (releases de ArtifexSoftware/ghostpdl-downloads), se verifica su SHA-256 y se ejecuta en modo
-#   silencioso para todos los usuarios (pide elevacion si la consola no la tiene).
+#   (releases de ArtifexSoftware/ghostpdl-downloads), se verifica su SHA-256 y se abre su asistente
+#   (desde la 10.01 Artifex no permite instalarlo en silencio): el usuario acepta la licencia AGPL y
+#   termina el asistente. Se instala para todos los usuarios (pide elevacion si la consola no la tiene).
 # - OCRmyPDF con el Python que tiene docintake (`py -3` o `python`, o el indicado con -Python):
 #   fuera de un entorno virtual, `<python> -m pip install --user ocrmypdf` y su carpeta de scripts de
 #   usuario al PATH de usuario; dentro de un venv, en el venv (pip; si no tiene pip, `uv pip install
@@ -481,11 +482,14 @@ function Es-Administrador {
     ([Security.Principal.WindowsPrincipal]$identidad).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-function Ejecutar-Instalador([string]$Archivo, [string[]]$Argumentos, [int]$Minutos = 10) {
+function Ejecutar-Instalador([string]$Archivo, [string[]]$Argumentos = @(), [int]$Minutos = 60) {
     # Ejecuta un instalador y devuelve su codigo de salida; sin elevacion la pide (UAC). Si el usuario
     # la rechaza, Start-Process lanza. Se espera solo al proceso del instalador, no con -Wait: en
     # Windows PowerShell, -Wait espera tambien a todo proceso hijo que quede vivo y se colgaba (CI).
-    $opciones = @{ FilePath = $Archivo; ArgumentList = $Argumentos; PassThru = $true }
+    $opciones = @{ FilePath = $Archivo; PassThru = $true }
+    if ($Argumentos.Count -gt 0) {
+        $opciones['ArgumentList'] = $Argumentos
+    }
     if (-not (Es-Administrador)) {
         $opciones['Verb'] = 'RunAs'
     }
@@ -500,7 +504,8 @@ function Ejecutar-Instalador([string]$Archivo, [string[]]$Argumentos, [int]$Minu
 }
 
 function Instalar-Ghostscript {
-    # Ghostscript no esta en winget: instalador oficial fijado, verificado y en modo silencioso (/S).
+    # Ghostscript no esta en winget: instalador oficial fijado y verificado. Desde la 10.01 ignora /S
+    # (Artifex lo quito a proposito), asi que se abre su asistente y el usuario lo completa.
     # Devuelve la carpeta bin de gswin64c.
     $bin = Buscar-Ghostscript
     if ($bin) {
@@ -513,10 +518,10 @@ function Instalar-Ghostscript {
         $instalador = Join-Path $carpeta ($GsUrl.Split('/')[-1])
         Escribir-Aviso "Downloading the Ghostscript $GsVersion installer..."
         Descargar-Verificado -Url $GsUrl -Destino $instalador -Sha256 $GsSha256 -Nombre "the Ghostscript $GsVersion installer"
-        Escribir-Aviso "Installing Ghostscript $GsVersion for all users (it may ask for elevation)..."
-        $codigo = Ejecutar-Instalador $instalador @('/S')
+        Escribir-Aviso "Opening the Ghostscript $GsVersion installer (it may ask for elevation). Accept the license and click through to Finish; this script waits for it."
+        $codigo = Ejecutar-Instalador $instalador
         if ($codigo -ne 0) {
-            throw "the Ghostscript installer failed (exit code $codigo). Install it manually from $GsPaginaManual (64-bit)."
+            throw "the Ghostscript installer did not finish (exit code $codigo; cancelled?). Run this script again, or install it manually from $GsPaginaManual (64-bit)."
         }
     }
     finally {

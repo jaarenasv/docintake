@@ -73,6 +73,18 @@ jobs:
           }
           winget --version
 
+      # El instalador oficial de Ghostscript (>= 10.01) ya no admite instalacion silenciosa: el script
+      # abre su asistente y alguien hace clic. En la CI se instala antes con Chocolatey (que lo maneja
+      # con AutoHotkey) y el script lo encuentra ya instalado; la descarga se prueba con Pester.
+      - name: "Ghostscript con Chocolatey (Windows)"
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        shell: powershell
+        run: |
+          choco install ghostscript.app --version 10.8.0 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem "$env:ProgramFiles\gs\gs*\bin\gswin64c.exe"
+
       - name: "Instalar OCR (Windows)"
         if: runner.os == 'Windows'
         shell: powershell
@@ -163,6 +175,15 @@ jobs:
               exit 1
           }
           winget --version
+
+      # Como en el job anterior: el asistente de Ghostscript no se puede automatizar sin Chocolatey.
+      - name: Ghostscript con Chocolatey
+        timeout-minutes: 10
+        shell: powershell
+        run: |
+          choco install ghostscript.app --version 10.8.0 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem "$env:ProgramFiles\gs\gs*\bin\gswin64c.exe"
 
       - name: Instalar OCR con el Python del sistema
         shell: powershell

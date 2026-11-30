@@ -341,7 +341,7 @@ Describe 'Instalar-Ghostscript' {
         Instalar-Ghostscript | Should -Be 'C:\gs\bin'
     }
 
-    It 'descarga el instalador fijado, lo ejecuta con /S y borra la carpeta temporal' {
+    It 'descarga el instalador fijado, abre su asistente sin /S y borra la carpeta temporal' {
         $script:Llamadas = 0
         Mock Buscar-Ghostscript { $script:Llamadas++; if ($script:Llamadas -gt 1) { 'C:\gs\bin' } }
         Mock Descargar-Verificado {
@@ -352,7 +352,7 @@ Describe 'Instalar-Ghostscript' {
         }
         Mock Ejecutar-Instalador {
             $Archivo | Should -Be $script:Descargado
-            $Argumentos | Should -Be @('/S')
+            $Argumentos | Should -BeNullOrEmpty  # Ghostscript >= 10.01 ignora /S: asistente
             0
         }
 

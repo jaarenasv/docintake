@@ -91,8 +91,9 @@ What they do:
   another: `PYTHON=.venv/bin/python bash instalar-ocr.sh`.
 - Windows installs Tesseract (UB-Mannheim) with `winget` (per user when the package allows it) and
   `ocrmypdf` with `pip`. Ghostscript is not in `winget`: the script downloads the official 64-bit
-  installer of a fixed version, verifies its SHA-256 and runs it silently for all users (it asks for
-  elevation). `spa.traineddata` is downloaded from a fixed commit of
+  installer of a fixed version, verifies its SHA-256 and opens it: accept the AGPL license and click
+  through to Finish (since 10.01 Artifex does not allow a silent install). It installs for all users
+  and asks for elevation. `spa.traineddata` is downloaded from a fixed commit of
   `tesseract-ocr/tessdata` and its SHA-256 is verified before use. It changes only user settings
   (user `PATH` and `TESSDATA_PREFIX`), never machine ones; open a new terminal afterwards.
 - Windows uses the Python that has docintake (`py -3` or `python`); choose another with
