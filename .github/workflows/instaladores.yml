@@ -130,3 +130,84 @@ jobs:
           DOCINTAKE_OCR_OBLIGATORIO: "1"
           PYTHONUTF8: "1"
         run: uv run --no-sync pytest -q
+
+  # El camino por defecto de un usuario de PyPI en Windows: un Python del sistema (sin venv), donde el
+  # instalador usa `pip install --user ocrmypdf` y agrega la carpeta de scripts de usuario al PATH de
+  # usuario. El job de arriba usa el venv de uv y no lo recorre.
+  instalador-windows-sin-venv:
+    name: Instalador (windows-latest, Python sin venv)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Instalar docintake desde el checkout (pip --user, sin venv)
+        shell: powershell
+        run: |
+          python -m pip install --user ".[dev]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import sys; assert sys.prefix == sys.base_prefix, 'expected a Python outside a venv'"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Comprobar winget
+        shell: powershell
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+              Write-Host "::error::winget not available on this runner"
+              exit 1
+          }
+          winget --version
+
+      - name: Instalar OCR con el Python del sistema
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\instalar-ocr.ps1 -Python (Get-Command python).Source
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Pasar el PATH y TESSDATA_PREFIX de usuario a los pasos siguientes
+        shell: powershell
+        run: |
+          $sinBom = New-Object System.Text.UTF8Encoding($false)
+          $rutas = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';' |
+              Where-Object { $_ -ne '' }
+          [IO.File]::AppendAllText($env:GITHUB_PATH, (($rutas -join "`n") + "`n"), $sinBom)
+          $tessdata = [Environment]::GetEnvironmentVariable('TESSDATA_PREFIX', 'User')
+          if (-not $tessdata) {
+              Write-Host "::error::TESSDATA_PREFIX was not set by the installer"
+              exit 1
+          }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "TESSDATA_PREFIX=$tessdata`n", $sinBom)
+
+      - name: ocrmypdf viene de la carpeta de scripts de usuario
+        shell: powershell
+        run: |
+          $usuario = (python -c "import os, sysconfig; print(sysconfig.get_path('scripts', os.name + '_user'))").Trim()
+          $ocrmypdf = (Get-Command ocrmypdf -CommandType Application | Select-Object -First 1).Source
+          Write-Host "ocrmypdf: $ocrmypdf (user scripts: $usuario)"
+          if (-not $ocrmypdf -or -not $ocrmypdf.StartsWith($usuario, [StringComparison]::OrdinalIgnoreCase)) {
+              Write-Host "::error::ocrmypdf is not the one in the user scripts folder"
+              exit 1
+          }
+
+      - name: "Diagnostico de OCR (debe terminar con 0)"
+        shell: powershell
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          python -X utf8 -m docintake doctor
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Pruebas de OCR
+        shell: powershell
+        env:
+          DOCINTAKE_OCR_OBLIGATORIO: "1"
+          PYTHONUTF8: "1"
+        run: |
+          python -m pytest -q tests/test_ocr.py tests/test_ocr_entorno.py tests/test_imagen.py tests/test_doctor.py tests/test_cli.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
