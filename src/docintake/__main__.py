@@ -8,10 +8,10 @@ import argparse
 import json
 import sys
 
-from docintake.doctor import Diagnostico, diagnosticar_ocr
+from docintake.doctor import SCRIPT_WINDOWS, Diagnostico, diagnosticar_ocr
 
 _EX_USAGE = 64
-_ETIQUETA = {"ok": "[ok]", "falta": "[falta]", "opcional_falta": "[opcional]"}
+_ETIQUETA = {"ok": "[ok]", "falta": "[missing]", "opcional_falta": "[optional]"}
 
 
 class _Parser(argparse.ArgumentParser):
@@ -25,7 +25,20 @@ def _texto(d: Diagnostico) -> str:
     lineas = [f"{_ETIQUETA[c.estado]:<10} {c.nombre:<{ancho}}  {c.detalle}" for c in d.componentes]
     comandos = list(dict.fromkeys(c.comando for c in d.componentes if c.comando))
     if comandos:
-        lineas += ["", "To install:", *(f"  {cmd}" for cmd in comandos)]
+        # En Windows cada comando es "<script>  (or manually: <manual>)": el script se muestra una vez.
+        manuales: list[str] = []
+        sueltos: list[str] = []
+        for cmd in comandos:
+            cabeza, sep, resto = cmd.partition("  (or manually: ")
+            if cabeza == SCRIPT_WINDOWS and sep:
+                manuales.append(resto.removesuffix(")"))
+            else:
+                sueltos.append(cmd)
+        manuales = list(dict.fromkeys(manuales))
+        lineas += ["", "To install:"]
+        if manuales:
+            lineas += [f"  {SCRIPT_WINDOWS}", "Or manually:", *(f"  {m}" for m in manuales)]
+        lineas += [f"  {cmd}" for cmd in sueltos]
     return "\n".join(lineas)
 
 

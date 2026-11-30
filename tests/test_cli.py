@@ -8,7 +8,9 @@ import sys
 
 import pytest
 
-from ocr_falso import aislar, instalar_falsos, quitar_ghostscript
+from docintake import diagnosticar_ocr
+from docintake.__main__ import _texto
+from ocr_falso import aislar, instalar_falsos, quitar, quitar_ghostscript
 
 
 @pytest.fixture
@@ -40,7 +42,7 @@ def test_doctor_falta_sale_1_y_muestra_comando(bin_falso):
     quitar_ghostscript(bin_falso)
     r = _correr("doctor")
     assert r.returncode == 1, r.stderr
-    assert any(ln.startswith("[falta]") and "ghostscript" in ln for ln in r.stdout.splitlines())
+    assert any(ln.startswith("[missing]") and "ghostscript" in ln for ln in r.stdout.splitlines())
     assert "To install:" in r.stdout
     assert ("apt-get install" in r.stdout) or ("brew install" in r.stdout) or ("instalar-ocr.ps1" in r.stdout)
 
@@ -49,7 +51,7 @@ def test_doctor_osd_opcional_sale_2(bin_falso, monkeypatch):
     monkeypatch.setenv("FALSO_IDIOMAS", "eng,spa")
     r = _correr("doctor")
     assert r.returncode == 2, r.stderr
-    assert any(ln.startswith("[opcional]") and "osd" in ln for ln in r.stdout.splitlines())
+    assert any(ln.startswith("[optional]") and "osd" in ln for ln in r.stdout.splitlines())
 
 
 def test_doctor_json(bin_falso, monkeypatch):
@@ -70,3 +72,24 @@ def test_subcomando_desconocido_sale_64(bin_falso):
     r = _correr("nada")
     assert r.returncode == 64
     assert "usage" in r.stderr.lower()
+
+
+def test_texto_windows_script_una_sola_vez(bin_falso):
+    quitar(bin_falso, "tesseract")
+    quitar(bin_falso, "ocrmypdf")
+    quitar_ghostscript(bin_falso)
+    texto = _texto(diagnosticar_ocr(sistema="windows"))
+    assert texto.count("instalar-ocr.ps1") == 1
+    assert "Or manually:" in texto
+    assert texto.count("winget install UB-Mannheim.TesseractOCR") == 1
+    assert "pip install --user ocrmypdf" in texto
+    assert "winget install ArtifexSoftware.GhostScript" in texto
+    assert "(or manually" not in texto
+
+
+def test_texto_linux_comandos_unicos(bin_falso):
+    quitar(bin_falso, "tesseract")
+    quitar(bin_falso, "ocrmypdf")
+    texto = _texto(diagnosticar_ocr(sistema="linux"))
+    assert texto.count("apt-get install") == 1
+    assert "Or manually" not in texto
