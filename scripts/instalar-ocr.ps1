@@ -1,0 +1,386 @@
+# Instala los componentes de OCR de docintake en Windows: Tesseract (UB Mannheim) con spa/eng/osd,
+# Ghostscript (gswin64c) y OCRmyPDF. Es idempotente: lo ya instalado no se vuelve a instalar.
+#
+#   powershell -ExecutionPolicy Bypass -File scripts\instalar-ocr.ps1 [-Python <ruta a python.exe>]
+#
+# - Programas con winget, primero con --scope user; sin el solo si el paquete no tiene instalador de
+#   usuario (entonces el instalador puede pedir elevacion).
+# - OCRmyPDF con `<python> -m pip install --user ocrmypdf`, con el Python que tiene docintake
+#   (`py -3` o `python`, o el indicado con -Python).
+# - Idioma spa fijado a un commit de tesseract-ocr/tessdata y verificado con SHA-256; eng y osd se
+#   copian del instalador. Los tres quedan en %LOCALAPPDATA%\docintake\tessdata y TESSDATA_PREFIX
+#   (de usuario) apunta ahi, definido solo al final, con los tres archivos presentes.
+# - Solo variables de usuario (PATH y TESSDATA_PREFIX), nunca de maquina.
+# Termina ejecutando `<python> -m docintake doctor` y sale con su codigo (0, 1 o 2).
+# Codigo propio: 3 = no se pudo instalar o preparar algo (sin winget, sin Python con docintake,
+# descarga corrupta...).
+#
+# Compatible con Windows PowerShell 5.1 y PowerShell 7. Archivo en ASCII puro a proposito: 5.1 lee
+# mal el UTF-8 sin BOM.
+#
+# Con -SoloFunciones solo define las funciones (para las pruebas Pester) y no hace nada mas.
+
+# Los nombres de las funciones (Agregar-RutaUsuario, Obtener-Spa...) estan fijados por la
+# especificacion y las pruebas, en espanol como el resto del proyecto; no usan verbos aprobados.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '',
+    Justification = 'Function names are mandated by the spec and tests (Spanish verbs).')]
+# Es un instalador interactivo: los mensajes son para la consola, no datos del pipeline.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '',
+    Justification = 'Interactive installer: messages are for the console, not pipeline data.')]
+param(
+    [switch]$SoloFunciones,
+    [string]$Python
+)
+
+# --- Constantes -------------------------------------------------------------------------------
+
+$IdTesseract = 'UB-Mannheim.TesseractOCR'
+$IdGhostscript = 'ArtifexSoftware.GhostScript'
+
+# spa.traineddata fijado a un commit de tesseract-ocr/tessdata (18256019 bytes).
+$SpaCommit = 'ced78752cc61322fb554c280d13360b35b8684e4'
+$SpaUrl = "https://raw.githubusercontent.com/tesseract-ocr/tessdata/$SpaCommit/spa.traineddata"
+$SpaSha256 = '0b0fcbb4665189e01ab8019e591f014dd7260460de072543edd4b2cb4ede7c96'
+
+# Codigos de winget (HRESULT como entero con signo, como los devuelve $LASTEXITCODE).
+$WingetSinInstaladorAplicable = -1978335216  # 0x8A150010: no hay instalador para el ambito pedido
+$WingetYaInstalado = -1978335189             # 0x8A15002B: el paquete ya esta instalado
+
+# --- Envoltorios (simulables en las pruebas) ----------------------------------------------------
+
+function Escribir-Aviso([string]$Mensaje) {
+    Write-Host $Mensaje
+}
+
+function Leer-VariableUsuario([string]$Nombre) {
+    [Environment]::GetEnvironmentVariable($Nombre, 'User')
+}
+
+function Escribir-VariableUsuario([string]$Nombre, [string]$Valor) {
+    [Environment]::SetEnvironmentVariable($Nombre, $Valor, 'User')
+}
+
+function Invocar-Nativo {
+    # Ejecuta un programa externo mostrando su salida y devuelve su codigo y sus lineas. En 5.1, con
+    # ErrorActionPreference=Stop, redirigir el stderr de un programa nativo lanza: aqui se relaja.
+    param([string]$Programa, [string[]]$Argumentos, [switch]$Silencioso)
+    $ErrorActionPreference = 'Continue'
+    $lineas = @()
+    if ($Silencioso) {
+        $lineas = @(& $Programa @Argumentos 2>&1 | ForEach-Object { "$_" })
+    }
+    else {
+        & $Programa @Argumentos 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable lineas | Out-Host
+    }
+    [pscustomobject]@{ Codigo = $LASTEXITCODE; Salida = @($lineas) }
+}
+
+# --- PATH y variables de usuario ----------------------------------------------------------------
+
+function Normalizar-Ruta([string]$Ruta) {
+    [Environment]::ExpandEnvironmentVariables($Ruta.Trim()).TrimEnd('\')
+}
+
+function Agregar-RutaUsuario {
+    # Agrega $Ruta al final del PATH de usuario si no esta ya (sin distinguir mayusculas ni la barra
+    # final). Devuelve $true si lo cambio.
+    param([Parameter(Mandatory = $true)][string]$Ruta)
+    $actual = Leer-VariableUsuario 'Path'
+    $entradas = @()
+    if ($actual) {
+        $entradas = @($actual -split ';' | Where-Object { $_.Trim() })
+    }
+    $buscada = Normalizar-Ruta $Ruta
+    foreach ($entrada in $entradas) {
+        if ((Normalizar-Ruta $entrada) -eq $buscada) {
+            return $false
+        }
+    }
+    Escribir-VariableUsuario 'Path' (($entradas + $Ruta.TrimEnd('\')) -join ';')
+    Escribir-Aviso "Added to user PATH: $Ruta"
+    return $true
+}
+
+function Actualizar-EntornoSesion {
+    # Refleja en la sesion actual el PATH de usuario y TESSDATA_PREFIX: agrega al $env:PATH las
+    # entradas de usuario que le falten, sin quitar las propias de la sesion (p. ej. un venv activo).
+    $sesion = @($env:PATH -split ';' | Where-Object { $_.Trim() })
+    $normalizadas = @($sesion | ForEach-Object { Normalizar-Ruta $_ })
+    $usuario = Leer-VariableUsuario 'Path'
+    if ($usuario) {
+        foreach ($entrada in @($usuario -split ';' | Where-Object { $_.Trim() })) {
+            if ($normalizadas -notcontains (Normalizar-Ruta $entrada)) {
+                $sesion += $entrada
+                $normalizadas += Normalizar-Ruta $entrada
+            }
+        }
+    }
+    $env:PATH = $sesion -join ';'
+    $prefijo = Leer-VariableUsuario 'TESSDATA_PREFIX'
+    if ($prefijo) {
+        $env:TESSDATA_PREFIX = $prefijo
+    }
+}
+
+# --- Idiomas ------------------------------------------------------------------------------------
+
+function Calcular-Sha256([string]$Archivo) {
+    (Get-FileHash -LiteralPath $Archivo -Algorithm SHA256 -ErrorAction Stop).Hash
+}
+
+function Obtener-Spa {
+    # Deja en $Destino el spa.traineddata fijado. Si ya existe con el hash correcto no descarga.
+    # Descarga a "$Destino.part", verifica el SHA-256 y renombra; si no coincide, borra y lanza.
+    param(
+        [Parameter(Mandatory = $true)][string]$Destino,
+        [string]$Sha256 = $SpaSha256,
+        [string]$Url = $SpaUrl
+    )
+    if (Test-Path -LiteralPath $Destino -PathType Leaf) {
+        if ((Calcular-Sha256 $Destino) -eq $Sha256) {
+            Escribir-Aviso "spa.traineddata already present and verified: $Destino"
+            return
+        }
+        Escribir-Aviso "spa.traineddata at $Destino does not match the pinned version; downloading it again."
+        Remove-Item -LiteralPath $Destino -Force -ErrorAction Stop
+    }
+
+    $parte = "$Destino.part"
+    if (Test-Path -LiteralPath $parte) {
+        Remove-Item -LiteralPath $parte -Force -ErrorAction Stop
+    }
+    Escribir-Aviso "Downloading spa.traineddata (tessdata $($SpaCommit.Substring(0, 7)))..."
+    # 5.1 no negocia TLS 1.2 por defecto; sin barra de progreso Invoke-WebRequest es mucho mas rapido.
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor
+        [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+        Invoke-WebRequest -Uri $Url -OutFile $parte -UseBasicParsing -ErrorAction Stop
+        $obtenido = Calcular-Sha256 $parte
+    }
+    catch {
+        Remove-Item -LiteralPath $parte -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    if ($obtenido -ne $Sha256) {
+        Remove-Item -LiteralPath $parte -Force -ErrorAction SilentlyContinue
+        throw "SHA-256 mismatch for spa.traineddata: expected $Sha256, got $obtenido. The download was deleted."
+    }
+    Move-Item -LiteralPath $parte -Destination $Destino -Force -ErrorAction Stop
+    Escribir-Aviso "spa.traineddata verified: $Destino"
+}
+
+function Carpeta-TessdataUsuario {
+    Join-Path $env:LOCALAPPDATA 'docintake\tessdata'
+}
+
+function Preparar-Tessdata {
+    # Copia eng y osd desde la tessdata del instalador si faltan en $Destino, obtiene spa y, solo
+    # con los tres presentes, define TESSDATA_PREFIX de usuario apuntando a $Destino.
+    param(
+        [Parameter(Mandatory = $true)][string]$Origen,
+        [string]$Destino = (Carpeta-TessdataUsuario)
+    )
+    if (-not (Test-Path -LiteralPath $Destino -PathType Container)) {
+        New-Item -ItemType Directory -Path $Destino -Force -ErrorAction Stop | Out-Null
+    }
+    foreach ($idioma in 'eng', 'osd') {
+        $archivo = "$idioma.traineddata"
+        $copia = Join-Path $Destino $archivo
+        if (Test-Path -LiteralPath $copia -PathType Leaf) {
+            continue
+        }
+        $fuente = Join-Path $Origen $archivo
+        if (-not (Test-Path -LiteralPath $fuente -PathType Leaf)) {
+            throw "$archivo not found in the Tesseract installation ($Origen); reinstall $IdTesseract."
+        }
+        Copy-Item -LiteralPath $fuente -Destination $copia -ErrorAction Stop
+        Escribir-Aviso "Copied $archivo to $Destino"
+    }
+    Obtener-Spa -Destino (Join-Path $Destino 'spa.traineddata')
+
+    foreach ($idioma in 'spa', 'eng', 'osd') {
+        if (-not (Test-Path -LiteralPath (Join-Path $Destino "$idioma.traineddata") -PathType Leaf)) {
+            throw "$idioma.traineddata is missing in $Destino; TESSDATA_PREFIX was not changed."
+        }
+    }
+    if ((Leer-VariableUsuario 'TESSDATA_PREFIX') -ne $Destino) {
+        Escribir-VariableUsuario 'TESSDATA_PREFIX' $Destino
+        Escribir-Aviso "Set user TESSDATA_PREFIX=$Destino"
+    }
+}
+
+# --- winget -------------------------------------------------------------------------------------
+
+function Es-RechazoDeAmbito {
+    # Verdadero si winget fallo porque el paquete no tiene instalador para el ambito pedido.
+    param([int]$Codigo, [string[]]$Salida)
+    if ($Codigo -eq $WingetSinInstaladorAplicable) {
+        return $true
+    }
+    return [bool](@($Salida) -match 'No applicable installer')
+}
+
+function Instalar-PaqueteWinget([string]$Id) {
+    $lista = Invocar-Nativo 'winget' @('list', '--id', $Id, '-e', '--accept-source-agreements') -Silencioso
+    if ($lista.Codigo -eq 0) {
+        Escribir-Aviso "Already installed: $Id"
+        return
+    }
+    $base = @('install', '--id', $Id, '-e', '--source', 'winget',
+        '--accept-package-agreements', '--accept-source-agreements', '--silent')
+    Escribir-Aviso "Installing $Id (user scope)..."
+    $r = Invocar-Nativo 'winget' ($base + @('--scope', 'user'))
+    if ($r.Codigo -eq 0 -or $r.Codigo -eq $WingetYaInstalado) {
+        return
+    }
+    if (Es-RechazoDeAmbito -Codigo $r.Codigo -Salida $r.Salida) {
+        Escribir-Aviso "$Id has no per-user installer; installing it for all users (it may ask for elevation)..."
+        $r = Invocar-Nativo 'winget' $base
+        if ($r.Codigo -eq 0 -or $r.Codigo -eq $WingetYaInstalado) {
+            return
+        }
+    }
+    throw "winget could not install $Id (exit code $($r.Codigo)). Install it manually: winget install $Id"
+}
+
+# --- Ubicaciones --------------------------------------------------------------------------------
+
+function Buscar-Tesseract {
+    # Carpeta que contiene tesseract.exe: la del PATH o las de instalacion habituales de UB Mannheim.
+    $comando = Get-Command 'tesseract.exe' -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    $candidatas = @()
+    if ($comando) {
+        $candidatas += Split-Path -Parent $comando.Source
+    }
+    foreach ($base in @($env:ProgramFiles, (Join-Path $env:LOCALAPPDATA 'Programs'), ${env:ProgramFiles(x86)})) {
+        if ($base) {
+            $candidatas += Join-Path $base 'Tesseract-OCR'
+        }
+    }
+    foreach ($carpeta in $candidatas) {
+        if (Test-Path -LiteralPath (Join-Path $carpeta 'tesseract.exe') -PathType Leaf) {
+            return $carpeta
+        }
+    }
+    throw "tesseract.exe not found after installing $IdTesseract."
+}
+
+function Clave-Version([string]$Nombre) {
+    # gs10.05.1 -> 000010.000005.000001, para ordenar por version y no alfabeticamente.
+    (@([regex]::Matches($Nombre, '\d+') | ForEach-Object { '{0:D6}' -f [int]$_.Value })) -join '.'
+}
+
+function Buscar-Ghostscript {
+    # La carpeta bin del gswin64c.exe mas nuevo bajo %ProgramFiles%\gs (donde lo deja winget).
+    $raiz = Join-Path $env:ProgramFiles 'gs'
+    $versiones = @(Get-ChildItem -LiteralPath $raiz -Directory -Filter 'gs*' -ErrorAction SilentlyContinue |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'bin\gswin64c.exe') -PathType Leaf } |
+            Sort-Object -Property @{ Expression = { Clave-Version $_.Name } } -Descending)
+    if ($versiones.Count -eq 0) {
+        throw "gswin64c.exe not found under $raiz after installing $IdGhostscript."
+    }
+    Join-Path $versiones[0].FullName 'bin'
+}
+
+# --- Python -------------------------------------------------------------------------------------
+
+function Invocar-Python($Py, [string[]]$Argumentos, [switch]$Silencioso) {
+    Invocar-Nativo $Py.Programa (@($Py.Prefijo) + $Argumentos) -Silencioso:$Silencioso
+}
+
+function Resolver-Python([string]$Indicado) {
+    # El Python que tiene docintake: el indicado con -Python o, si no, `py -3` o `python`.
+    $candidatos = @()
+    if ($Indicado) {
+        $candidatos += [pscustomobject]@{ Programa = $Indicado; Prefijo = @() }
+    }
+    else {
+        if (Get-Command 'py' -CommandType Application -ErrorAction SilentlyContinue) {
+            $candidatos += [pscustomobject]@{ Programa = 'py'; Prefijo = @('-3') }
+        }
+        # Ruta absoluta: el python que se probo es el mismo que ejecuta doctor al final.
+        $python = Get-Command 'python' -CommandType Application -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($python) {
+            $candidatos += [pscustomobject]@{ Programa = $python.Source; Prefijo = @() }
+        }
+    }
+    foreach ($py in $candidatos) {
+        $prueba = Invocar-Python $py @('-c', 'import docintake') -Silencioso
+        if ($prueba.Codigo -eq 0) {
+            return $py
+        }
+    }
+    if ($Indicado) {
+        throw "$Indicado cannot import docintake; install it there first (pip install docintake)."
+    }
+    throw 'No Python with docintake found (tried py -3 and python). Install docintake, or pass -Python <path to python.exe>.'
+}
+
+function Instalar-Ocrmypdf($Py) {
+    # Instala ocrmypdf con pip --user si falta y devuelve la carpeta que contiene ocrmypdf.exe.
+    $prueba = Invocar-Python $Py @('-c', 'import ocrmypdf') -Silencioso
+    if ($prueba.Codigo -eq 0) {
+        Escribir-Aviso 'Already installed: ocrmypdf'
+    }
+    else {
+        Escribir-Aviso 'Installing ocrmypdf (pip --user)...'
+        $r = Invocar-Python $Py @('-m', 'pip', 'install', '--user', 'ocrmypdf')
+        if ($r.Codigo -ne 0) {
+            throw "pip could not install ocrmypdf (exit code $($r.Codigo))."
+        }
+    }
+    # Carpeta de scripts de usuario (donde pip --user deja ocrmypdf.exe) y, por si ocrmypdf ya
+    # estaba instalado fuera del ambito de usuario, la del propio Python.
+    $codigo = "import sysconfig,os;print(sysconfig.get_path('scripts',os.name+'_user'));print(sysconfig.get_path('scripts'))"
+    $r = Invocar-Python $Py @('-c', $codigo) -Silencioso
+    foreach ($carpeta in @($r.Salida | Where-Object { $_.Trim() })) {
+        if (Test-Path -LiteralPath (Join-Path $carpeta.Trim() 'ocrmypdf.exe') -PathType Leaf) {
+            return $carpeta.Trim()
+        }
+    }
+    throw 'ocrmypdf.exe not found in the Python scripts folders after installing it.'
+}
+
+# --- Programa principal -------------------------------------------------------------------------
+
+function Instalar-Ocr([string]$Indicado) {
+    $ErrorActionPreference = 'Stop'
+    try {
+        if (-not (Get-Command 'winget' -CommandType Application -ErrorAction SilentlyContinue)) {
+            throw "winget not found. Install 'App Installer' from the Microsoft Store, or install manually: winget install $IdTesseract; winget install $IdGhostscript; pip install --user ocrmypdf"
+        }
+        $py = Resolver-Python $Indicado
+        Escribir-Aviso "Using Python: $($py.Programa) $($py.Prefijo -join ' ')"
+
+        Instalar-PaqueteWinget $IdTesseract
+        Instalar-PaqueteWinget $IdGhostscript
+        $scripts = Instalar-Ocrmypdf $py
+
+        $tesseract = Buscar-Tesseract
+        $ghostscript = Buscar-Ghostscript
+        foreach ($ruta in @($scripts, $tesseract, $ghostscript)) {
+            Agregar-RutaUsuario -Ruta $ruta | Out-Null
+        }
+
+        Preparar-Tessdata -Origen (Join-Path $tesseract 'tessdata')
+        Actualizar-EntornoSesion
+    }
+    catch {
+        Write-Host "error: $($_.Exception.Message)" -ForegroundColor Red
+        return 3
+    }
+
+    Escribir-Aviso ''
+    $doctor = Invocar-Python $py @('-m', 'docintake', 'doctor')
+    Escribir-Aviso 'Open a new terminal so it picks up the updated PATH and TESSDATA_PREFIX.'
+    return $doctor.Codigo
+}
+
+if ($SoloFunciones) {
+    return
+}
+
+exit (Instalar-Ocr $Python)
