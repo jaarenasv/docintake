@@ -1,6 +1,6 @@
 """docintake: documentos a Markdown con procedencia."""
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 from docintake import formatos  # noqa: F401  (los formatos se registran al importarse)
 from docintake.carpeta import Manifiesto, convertir_carpeta
