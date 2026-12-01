@@ -2,8 +2,6 @@
 
 ## 0.2.0 - 2026-11-30
 
-(The date is set at publication.)
-
 ### Added
 
 - `python -m docintake doctor [--json]`: checks the OCR components (`tesseract` with `spa` and `eng`,
