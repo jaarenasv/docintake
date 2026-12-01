@@ -105,9 +105,9 @@ Qué hacen:
   con `pip --user` y su carpeta de scripts se añade al `PATH` de usuario.
 - Efecto secundario en Windows: `eng`, `osd` y `spa` se colocan en `%LOCALAPPDATA%\docintake\tessdata`,
   junto con la carpeta `configs` y `pdf.ttf` que necesita OCRmyPDF (copiados de la instalación de
-  Tesseract), y `TESSDATA_PREFIX` (de usuario) apunta ahí. Tesseract entonces ve solo esos tres idiomas: cualquier
-  otro idioma de su propia instalación queda oculto salvo que copie su archivo `.traineddata` a esa
-  carpeta.
+  Tesseract), y `TESSDATA_PREFIX` (de usuario) apunta ahí. Tesseract entonces ve solo esos tres
+  idiomas: cualquier otro idioma de su propia instalación queda oculto salvo que copie su archivo
+  `.traineddata` a esa carpeta.
 - Los scripts de `scripts/` son lo único del proyecto que usa la red; el paquete importable nunca.
 
 Instalación manual, si lo prefiere:

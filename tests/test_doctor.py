@@ -196,6 +196,17 @@ def test_tessdata_con_configs_codigo_0(bin_falso, tmp_path, monkeypatch):
     assert ocr_disponible() is True
 
 
+def test_tessdata_acepta_configs_en_tessconfigs(bin_falso, tmp_path, monkeypatch):
+    # Tesseract busca cada config en configs/ y, si no esta, en tessconfigs/.
+    td = _tessdata(tmp_path, "hocr")
+    (td / "tessconfigs").mkdir()
+    (td / "tessconfigs" / "txt").write_text("tessedit_create_txt 1\n")
+    monkeypatch.setenv("FALSO_CARPETA", str(td))
+    d = diagnosticar_ocr()
+    assert d.codigo == 0, d
+    assert ocr_disponible() is True
+
+
 def test_tessdata_prefix_sin_configs_si_la_cabecera_no_trae_ruta(bin_falso, tmp_path, monkeypatch):
     td = _tessdata(tmp_path)
     monkeypatch.setenv("TESSDATA_PREFIX", str(td))

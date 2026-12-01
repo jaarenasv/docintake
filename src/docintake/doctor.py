@@ -220,15 +220,20 @@ def _carpeta_tessdata(idiomas: frozenset[str]) -> str | None:
 
 
 def _falta_configs(idiomas: frozenset[str]) -> str | None:
-    """Detalle si la carpeta tessdata en uso no tiene `configs/hocr` o `configs/txt`; None si los
-    tiene o si la carpeta no se conoce (sin ruta en la cabecera ni TESSDATA_PREFIX: Tesseract usa
+    """Detalle si la carpeta tessdata en uso no tiene `configs/hocr` o `configs/txt` (o su
+    equivalente en `tessconfigs/`); None si los tiene o si la carpeta no se conoce (sin ruta en la cabecera ni TESSDATA_PREFIX: Tesseract usa
     la suya de compilacion). OCRmyPDF ejecuta Tesseract con esos configs; sin ellos Tesseract no
     produce nada y todo OCR termina en `ocr_fallido`. Lo comparten `diagnosticar_ocr()` y
     `ocr_disponible()`."""
     carpeta = _carpeta_tessdata(idiomas)
     if not carpeta:
         return None
-    faltan = [f"configs/{n}" for n in _CONFIGS_OCRMYPDF if not (Path(carpeta) / "configs" / n).is_file()]
+    # Tesseract busca cada config en <tessdata>/configs y, si no esta, en <tessdata>/tessconfigs.
+    faltan = [
+        f"configs/{n}"
+        for n in _CONFIGS_OCRMYPDF
+        if not any((Path(carpeta) / sub / n).is_file() for sub in ("configs", "tessconfigs"))
+    ]
     if not faltan:
         return None
     return (

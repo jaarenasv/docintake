@@ -102,8 +102,9 @@ What they do:
   Outside a venv it is installed with `pip --user` and its scripts folder is added to the user `PATH`.
 - Windows side effect: `eng`, `osd` and `spa` are placed in `%LOCALAPPDATA%\docintake\tessdata`,
   together with the `configs` folder and `pdf.ttf` that OCRmyPDF needs (copied from the Tesseract
-  install), and `TESSDATA_PREFIX` (user) points there. Tesseract then sees only those three languages: any other
-  language from its own install is hidden unless you copy its `.traineddata` file to that folder.
+  install), and `TESSDATA_PREFIX` (user) points there. Tesseract then sees only those three
+  languages: any other language from its own install is hidden unless you copy its `.traineddata`
+  file to that folder.
 - Scripts in `scripts/` are the only code in the project that uses the network; the importable
   package never does.
 

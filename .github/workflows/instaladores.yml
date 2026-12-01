@@ -8,11 +8,13 @@ on:
   push:
     paths:
       - "scripts/**"
+      - "src/docintake/**"
       - ".github/workflows/instaladores.yml"
       - "tests/powershell/**"
   pull_request:
     paths:
       - "scripts/**"
+      - "src/docintake/**"
       - ".github/workflows/instaladores.yml"
       - "tests/powershell/**"
   schedule:
@@ -189,7 +191,8 @@ jobs:
       - name: Instalar OCR con el Python del sistema
         shell: powershell
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\instalar-ocr.ps1 -Python (Get-Command python).Source
+          # Sin -Python: el script descubre por si mismo el Python con docintake (`py -3` o `python`).
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\instalar-ocr.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Pasar el PATH y TESSDATA_PREFIX de usuario a los pasos siguientes
@@ -207,6 +210,17 @@ jobs:
               exit 1
           }
           [IO.File]::AppendAllText($env:GITHUB_ENV, "TESSDATA_PREFIX=$tessdata`n", $sinBom)
+
+      - name: Instalador por segunda vez sin venv (idempotente)
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\instalar-ocr.ps1 |
+              Tee-Object -FilePath "$env:RUNNER_TEMP\segunda.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Path "$env:RUNNER_TEMP\segunda.txt" -SimpleMatch "already present and verified" -Quiet)) {
+              Write-Host "::error::second run downloaded spa.traineddata again"
+              exit 1
+          }
 
       - name: ocrmypdf viene de la carpeta de scripts de usuario
         shell: powershell

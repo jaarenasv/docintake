@@ -488,6 +488,16 @@ Describe 'Preparar-Tessdata' {
         Should -Invoke Escribir-VariableUsuario -Times 0 -Exactly
     }
 
+    It 'sin configs\pdf en el instalador sigue: doctor no lo exige' {
+        Remove-Item -LiteralPath (Join-Path $script:Origen 'configs\pdf')
+        Mock Obtener-Spa { 'spa' | Set-Content -LiteralPath $Destino }
+
+        Preparar-Tessdata -Origen $script:Origen -Destino $script:Destino
+
+        Test-Path -LiteralPath (Join-Path $script:Destino 'configs\pdf') | Should -BeFalse
+        $script:Variables['TESSDATA_PREFIX'] | Should -Be $script:Destino
+    }
+
     It 'sin pdf.ttf en el instalador lanza y no define TESSDATA_PREFIX' {
         Remove-Item -LiteralPath (Join-Path $script:Origen 'pdf.ttf')
         Mock Obtener-Spa { 'spa' | Set-Content -LiteralPath $Destino }

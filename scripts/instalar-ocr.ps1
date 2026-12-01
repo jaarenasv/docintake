@@ -14,8 +14,8 @@
 #   usuario al PATH de usuario; dentro de un venv, en el venv (pip; si no tiene pip, `uv pip install
 #   --python` o ensurepip) y sin tocar el PATH persistente: hay que activar el venv para usar el OCR.
 # - Idioma spa fijado a un commit de tesseract-ocr/tessdata y verificado con SHA-256; eng y osd se
-#   copian del instalador, junto con la carpeta configs (hocr, txt, pdf: OCRmyPDF ejecuta Tesseract
-#   con ellos) y pdf.ttf. Todo queda en %LOCALAPPDATA%\docintake\tessdata y TESSDATA_PREFIX (de
+#   copian del instalador, junto con la carpeta configs (OCRmyPDF ejecuta Tesseract con hocr y txt)
+#   y pdf.ttf. Todo queda en %LOCALAPPDATA%\docintake\tessdata y TESSDATA_PREFIX (de
 #   usuario) apunta ahi, definido solo al final, con todos los archivos presentes.
 # - Solo variables de usuario (PATH y TESSDATA_PREFIX), nunca de maquina. El PATH de usuario se lee
 #   y se escribe crudo en HKCU\Environment (REG_EXPAND_SZ): las entradas con %VARIABLES% se conservan
@@ -302,9 +302,11 @@ function Carpeta-TessdataUsuario {
 }
 
 # Ademas de los idiomas, OCRmyPDF necesita de la tessdata en uso los configs con que ejecuta
-# Tesseract (`hocr txt`, o `pdf txt` con el renderizador sandwich) y la fuente pdf.ttf. Tesseract los
-# busca en $TESSDATA_PREFIX\configs: sin ellos no produce nada y todo OCR falla.
-$ConfigsRequeridos = @('hocr', 'txt', 'pdf')
+# Tesseract (`hocr txt`) y la fuente pdf.ttf. Tesseract los busca en $TESSDATA_PREFIX\configs (o
+# tessconfigs): sin ellos no produce nada y todo OCR falla. Son los mismos que exige doctor.
+$ConfigsRequeridos = @('hocr', 'txt')
+# `pdf` solo lo usa el renderizador sandwich, que docintake no pide: se copia si esta, no se exige.
+$ConfigsOpcionales = @('pdf')
 
 function Copiar-SiFalta([string]$Fuente, [string]$Copia, [switch]$Carpeta) {
     # Copia $Fuente a $Copia (atomico) si $Copia no existe y $Fuente si; devuelve $true si copio.
@@ -351,10 +353,10 @@ function Preparar-Tessdata {
             Escribir-Aviso "Copied the $carpeta folder to $Destino"
         }
     }
-    # Una carpeta configs que ya estaba pero incompleta: se completan solo los archivos requeridos.
+    # Una carpeta configs que ya estaba pero incompleta: se completan solo los archivos que usa OCRmyPDF.
     $configsDestino = Join-Path $Destino 'configs'
     if (Test-Path -LiteralPath $configsDestino -PathType Container) {
-        foreach ($nombre in $ConfigsRequeridos) {
+        foreach ($nombre in @($ConfigsRequeridos) + @($ConfigsOpcionales)) {
             if (Copiar-SiFalta (Join-Path $Origen "configs\$nombre") (Join-Path $configsDestino $nombre)) {
                 Escribir-Aviso "Copied configs\$nombre to $Destino"
             }

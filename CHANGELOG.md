@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `doctor` and `ocr_disponible()` also accept the `hocr` and `txt` configs in `tessdata/tessconfigs/`,
+  where Tesseract looks when they are not in `tessdata/configs/`.
+- `scripts/instalar-ocr.ps1` requires only the `hocr` and `txt` configs, the same ones `doctor`
+  checks; `configs/pdf` is copied when the Tesseract install has it.
+- CI: the installer workflow also runs on changes to `src/docintake/`; the Windows job without a
+  virtual environment lets the script find Python on its own and checks that a second run is
+  idempotent.
+
 ## 0.2.0 - 2026-11-30
 
 ### Added
