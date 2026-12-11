@@ -19,9 +19,12 @@ _CABECERAS_CORREO = {
 _SEPARADORES = (",", ";", "\t", "|")
 _MUESTRA = 64 * 1024
 
+COMPRIMIDOS = frozenset({"zip", "rar", "7z"})
+
 
 def detectar_tipo(datos: bytes, extension: str = "") -> str:
-    """Devuelve pdf|docx|xlsx|pptx|eml|html|csv|imagen|ole|desconocido. Nunca lanza: un
+    """Devuelve pdf|docx|xlsx|pptx|eml|html|csv|imagen|ole|zip|rar|7z|zip_volumenes|desconocido.
+    Nunca lanza: un
     documento mutado o raro es `desconocido`.
 
     Orden de deteccion:
@@ -59,6 +62,10 @@ def _detectar_interno(datos: bytes) -> str:
         return "ole"
     if datos.startswith(_IMAGEN):
         return "imagen"
+    if datos.startswith(b"Rar!\x1a\x07\x00") or datos.startswith(b"Rar!\x1a\x07\x01\x00"):
+        return "rar"
+    if datos.startswith(b"7z\xbc\xaf\x27\x1c"):
+        return "7z"
     if datos.startswith(b"PK"):
         return _tipo_zip(datos)
     texto = _decodificar(datos[:_MUESTRA])
@@ -74,6 +81,8 @@ def _detectar_interno(datos: bytes) -> str:
 
 
 def _tipo_zip(datos: bytes) -> str:
+    if datos.startswith(b"PK\x07\x08"):
+        return "zip_volumenes"
     try:
         with zipfile.ZipFile(io.BytesIO(datos)) as z:
             nombres = z.namelist()
@@ -82,7 +91,7 @@ def _tipo_zip(datos: bytes) -> str:
     for prefijo, tipo in (("word/", "docx"), ("xl/", "xlsx"), ("ppt/", "pptx")):
         if any(n.startswith(prefijo) for n in nombres):
             return tipo
-    return "desconocido"
+    return "zip"
 
 
 def _decodificar(muestra: bytes) -> str | None:
@@ -136,5 +145,16 @@ def _es_csv(texto: str, *, cortado: bool = False) -> bool:
         # Prosa ("Hola, mundo"): coma o punto y coma seguidos de espacio en todas las filas.
         if sep in ",;" and all(c.startswith(" ") for f in filas for c in f[1:]):
             continue
+        return True
+    return False
+
+
+def es_comprimido_por_firma(cabecera: bytes) -> bool:
+    """True si la cabecera (primeros 8 bytes) corresponde a un comprimido conocido."""
+    if cabecera.startswith(b"Rar!\x1a\x07\x00") or cabecera.startswith(b"Rar!\x1a\x07\x01\x00"):
+        return True
+    if cabecera.startswith(b"7z\xbc\xaf\x27\x1c"):
+        return True
+    if cabecera.startswith(b"PK\x03\x04") or cabecera.startswith(b"PK\x05\x06") or cabecera.startswith(b"PK\x07\x08"):
         return True
     return False

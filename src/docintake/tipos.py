@@ -21,6 +21,9 @@ class Limites:
     adjuntos: int = 20
     anidacion: int = 2
     segundos: int = 120
+    comprimido_entrada_bytes: int = 500 * 2**20  # tamano del propio comprimido (.zip/.rar/.7z)
+    comprimido_bytes: int = 2 * 2**30  # total descomprimido
+    comprimido_archivos: int = 5_000  # numero de entradas
 
     def __post_init__(self) -> None:
         for campo in fields(self):

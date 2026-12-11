@@ -136,7 +136,7 @@ def test_path_grande_rechazado_sin_leerlo(tmp_path, monkeypatch):
         raise AssertionError("el archivo no debia leerse")
 
     monkeypatch.setattr(type(p), "read_bytes", prohibido)
-    monkeypatch.setattr(type(p), "open", prohibido)
+    # open si: solo se leen los 8 bytes de la firma para elegir el tope (comprimido o no)
     r = convertir(p, "grande.csv", limites=Limites(archivo_bytes=10))
     assert r.estado == "rechazado"
     assert "archivo_grande" in r.avisos

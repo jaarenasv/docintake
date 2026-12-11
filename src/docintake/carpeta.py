@@ -35,6 +35,7 @@ from typing import Any
 
 from docintake import registro
 from docintake.nucleo import convertir
+from docintake.deteccion import es_comprimido_por_firma
 from docintake.tipos import Limites
 
 _log = logging.getLogger("docintake")
@@ -173,10 +174,15 @@ def _leer_archivo(ruta: str, limites: Limites) -> tuple[bytes | None, str | None
             return None, "enlace_simbolico"  # cambiado entre el lstat y el open
         if not stat.S_ISREG(st.st_mode):
             return None, "no_regular"
-        if st.st_size > limites.archivo_bytes:
-            return None, "archivo_grande"  # sin leerlo
         with os.fdopen(fd, "rb", closefd=False) as f:
-            return f.read(limites.archivo_bytes + 1), None
+            # Un comprimido tiene su propio tope de entrada: basta la firma para elegirlo.
+            cabecera = f.read(8)
+            tope = (limites.comprimido_entrada_bytes if es_comprimido_por_firma(cabecera)
+                    else limites.archivo_bytes)  # fmt: skip
+            if st.st_size > tope:
+                return None, "archivo_grande"  # sin leer el resto
+            f.seek(0)
+            return f.read(tope + 1), None
     except OSError:
         return None, "no_legible"
     finally:
