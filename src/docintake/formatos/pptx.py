@@ -11,8 +11,8 @@ from __future__ import annotations
 import io
 
 from docintake.formatos.tablas import tabla_markdown
-from docintake.registro import Conversion, registrar
-from docintake.tipos import Limites, Tramo
+from docintake.registro import Contexto, Conversion, registrar
+from docintake.tipos import Tramo
 from docintake.zipguard import revisar_zip
 
 
@@ -103,10 +103,11 @@ def _diapositiva(slide, area: float = 0.0) -> tuple[str, bool, bool]:
     return "\n\n".join(partes), imagen, no_extraido
 
 
-def convertir_pptx(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
-    aviso = revisar_zip(datos, limites.zip_bytes)
+def convertir_pptx(datos: bytes, contexto: Contexto) -> Conversion:
+    aviso = revisar_zip(datos, contexto.limites.zip_bytes)
     if aviso is not None:
-        return ("rechazado" if aviso == "zip_grande" else "no_soportado", [], [aviso], None, None)
+        estado = "rechazado" if aviso == "zip_grande" else "no_soportado"
+        return Conversion(estado=estado, tramos=[], avisos=[aviso], paginas=None, hojas=None)
     from pptx import Presentation
 
     prs = Presentation(io.BytesIO(datos))
@@ -129,8 +130,8 @@ def convertir_pptx(datos: bytes, limites: Limites, opciones: dict) -> Conversion
     if no_extraido:
         avisos.append("contenido_no_extraido:[" + ",".join(map(str, no_extraido)) + "]")
     if not tramos and not no_extraido:
-        return ("requiere_ocr", [], avisos, total, None)
-    return ("parcial" if avisos else "ok", tramos, avisos, total, None)
+        return Conversion(estado="requiere_ocr", tramos=[], avisos=avisos, paginas=total, hojas=None)
+    return Conversion(estado="parcial" if avisos else "ok", tramos=tramos, avisos=avisos, paginas=total, hojas=None)
 
 
 registrar("pptx", convertir_pptx)

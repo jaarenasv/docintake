@@ -2,7 +2,7 @@
 
 Corre dentro del hijo aislado. Cada adjunto se convierte en el MISMO proceso llamando directo al
 conversor de su tipo (detectado por contenido). Los conversores se buscan en la copia del
-registro que `convertir` pasa en `opciones["registro"]` (con spawn el hijo no ve los registros
+registro que `convertir` pasa en `contexto._registro` (con spawn el hijo no ve los registros
 hechos en el padre); si se llama directo se usa el registro del modulo.
 
 Refs: cuerpo `seccion:cuerpo`; adjunto `adjunto:<n>/<nombre saneado>` y sus refs internos
@@ -15,8 +15,9 @@ internos de un adjunto llevan el prefijo `adjunto:<n>:`.
 from __future__ import annotations
 
 import email
-import email.policy
+import math
 import time
+import email.policy
 from email.message import Message
 
 from docintake import registro
@@ -74,7 +75,7 @@ def _cuerpo(msg: Message, registro_: dict, limites: Limites) -> tuple[str, list[
     for p in htmls:
         html = '<meta charset="utf-8">' + _texto(p)
         try:
-            _, tramos, _, _, _ = fn(html.encode("utf-8"), limites, {})
+            tramos = fn(html.encode("utf-8"), registro.Contexto(limites)).tramos
             textos.append("\n\n".join(t.texto.strip() for t in tramos if t.texto.strip()))
         except Exception:  # noqa: BLE001 - nunca se propaga texto del documento
             avisos.append("cuerpo_html_fallido")
@@ -99,14 +100,20 @@ def _convertir_adjunto(
         return "no_soportado", [], []
     try:
         # Sin contrasena: la del consumidor es del documento principal, no de sus adjuntos.
-        estado, tramos, avisos, _, _ = fn(
-            datos, limites, {"contrasena": None, "registro": registro_, "fin": ctx["fin"],
-             "trabajo": ctx["trabajo"]}
+        contexto_hijo = registro.Contexto(
+            limites=limites,
+            extension="",
+            contrasena=None,
+            trabajo=ctx["trabajo"],
+            _fin=ctx["fin"],
+            _registro=registro_,
         )
+        salida = fn(datos, contexto_hijo)
     except MemoryError:
         raise
     except Exception:  # noqa: BLE001
         return "no_soportado", [], ["conversion_fallida"]
+    estado, tramos, avisos = salida.estado, salida.tramos, salida.avisos
     if estado in ("ok", "parcial") and not any(t.texto.strip() for t in tramos):
         return "no_soportado", [], [*avisos, "sin_texto"]
     return estado, tramos, avisos
@@ -167,17 +174,18 @@ def _mensaje(
     return ("parcial" if parcial else "ok"), tramos, avisos
 
 
-def convertir_eml(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
-    registro_ = opciones.get("registro") or dict(registro._CONVERSORES)
+def convertir_eml(datos: bytes, contexto: registro.Contexto) -> Conversion:
+    registro_ = contexto._registro or dict(registro._CONVERSORES)
     ctx = {"vistos": 0, "omitidos": 0, "anidacion": False,
-           "fin": opciones.get("fin", time.monotonic() + limites.segundos),
-           "trabajo": opciones.get("trabajo")}  # fmt: skip
-    estado, tramos, avisos = _mensaje(datos, limites, registro_, ctx, 1)
+           "fin": (contexto._fin if contexto._fin != math.inf
+                   else time.monotonic() + contexto.limites.segundos),
+           "trabajo": contexto.trabajo}  # fmt: skip
+    estado, tramos, avisos = _mensaje(datos, contexto.limites, registro_, ctx, 1)
     if ctx["omitidos"]:
         avisos.append(f"adjuntos_omitidos:{ctx['omitidos']}")
     if ctx["anidacion"]:
         avisos.append("anidacion")
-    return (estado, tramos, avisos, None, None)  # type: ignore[return-value]
+    return Conversion(estado=estado, tramos=tramos, avisos=avisos, paginas=None, hojas=None)
 
 
 registrar("eml", convertir_eml)

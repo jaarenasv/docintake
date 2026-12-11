@@ -128,12 +128,16 @@ def convertir(
         return _final(nombre, sha, tipo, len(contenido), inicio,
                       "rechazado", [*avisos, "sin_espacio_temporal"])  # fmt: skip
     try:
+        contexto = registro.Contexto(
+            limites=limites,
+            extension=os.path.splitext(nombre)[1].lower(),
+            contrasena=contrasena,
+            trabajo=Path(trabajo),
+            _fin=inicio + limites.segundos,
+            _registro=dict(registro._CONVERSORES),
+        )
         salida = ejecutar_aislado(
-            fn, contenido, limites,
-            {"contrasena": contrasena, "registro": dict(registro._CONVERSORES),
-             "extension": os.path.splitext(nombre)[1].lower(),  # el conversor OLE decide el formato por ella
-             "fin": inicio + limites.segundos,  # plazo absoluto (monotonic) para todo el archivo
-             "trabajo": trabajo},
+            fn, contenido, contexto,
             segundos=limites.segundos, memoria_bytes=MEMORIA_POR_DEFECTO,
         )  # fmt: skip
     finally:
@@ -141,14 +145,13 @@ def convertir(
     if isinstance(salida, Falla):
         estado, codigo = _FALLAS.get(salida.codigo, ("no_soportado", "conversion_fallida"))
         return _final(nombre, sha, tipo, len(contenido), inicio, estado, [*avisos, codigo])
-    estado_base, tramos, avisos_conv, paginas, hojas = salida
-    avisos.extend(avisos_conv)
-    markdown, bloques = armar_markdown(tramos)
-    if estado_base in ("ok", "parcial") and not any(t.texto.strip() for t in tramos):
+    avisos.extend(salida.avisos)
+    markdown, bloques = armar_markdown(salida.tramos)
+    if salida.estado in ("ok", "parcial") and not any(t.texto.strip() for t in salida.tramos):
         return _final(nombre, sha, tipo, len(contenido), inicio, "no_soportado",
-                      [*avisos, "sin_texto"], paginas, hojas)  # fmt: skip
-    return _final(nombre, sha, tipo, len(contenido), inicio, estado_base, avisos,
-                  paginas, hojas, markdown, bloques)  # fmt: skip
+                      [*avisos, "sin_texto"], salida.paginas, salida.hojas)  # fmt: skip
+    return _final(nombre, sha, tipo, len(contenido), inicio, salida.estado, avisos,
+                  salida.paginas, salida.hojas, markdown, bloques)  # fmt: skip
 
 
 def _final(

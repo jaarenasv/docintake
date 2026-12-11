@@ -15,8 +15,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from docintake.registro import Conversion, registrar
-from docintake.tipos import Limites
+from docintake.registro import Contexto, Conversion, registrar
 
 DESTINO = {
     ".doc": "docx", ".dot": "docx",
@@ -87,15 +86,17 @@ def perfil_seguro(perfil: Path) -> None:
     )
 
 
-def convertir_ole(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
-    extension = opciones.get("extension", "")
+def convertir_ole(datos: bytes, contexto: Contexto) -> Conversion:
+    extension = contexto.extension
     destino = DESTINO.get(extension)
     if destino is None:
-        return ("no_soportado", [], ["ole_no_reconocido"], None, None)
+        return Conversion(estado="no_soportado", tramos=[], avisos=["ole_no_reconocido"], paginas=None, hojas=None)
     soffice = buscar_soffice()
     if soffice is None:
-        return ("no_soportado", [], ["requiere_libreoffice"], None, None)
-    trabajo = Path(opciones["trabajo"])
+        return Conversion(estado="no_soportado", tramos=[], avisos=["requiere_libreoffice"], paginas=None, hojas=None)
+    trabajo = contexto.trabajo
+    if trabajo is None:
+        return Conversion(estado="no_soportado", tramos=[], avisos=["conversion_fallida"], paginas=None, hojas=None)
     # Nunca el nombre del usuario en la linea de comandos: un nombre fijo evita espacios, tildes y
     # nombres que empiezan con '-'.
     entrada = trabajo / f"entrada{extension}"
@@ -104,7 +105,7 @@ def convertir_ole(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
     # Quien corta a tiempo es el padre, matando el arbol entero (hijo, LibreOffice y sus procesos). Si
     # este timeout venciera antes, en Windows mataria solo el primer proceso y dejaria huerfanos al
     # resto: por eso es solo una red de seguridad, con margen.
-    restante = max(1.0, opciones["fin"] - time.monotonic()) + 60
+    restante = max(1.0, contexto._fin - time.monotonic()) + 60
     subprocess.run(
         [soffice, "--headless", "--norestore", "--nologo",
          f"-env:UserInstallation={(trabajo / 'perfil').as_uri()}",  # perfil propio: no choca con uno abierto
@@ -113,12 +114,13 @@ def convertir_ole(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
     )  # fmt: skip
     salida = trabajo / f"entrada.{destino}"
     if not salida.is_file():
-        return ("no_soportado", [], ["conversion_fallida"], None, None)
-    conversor = opciones["registro"].get(destino)
+        return Conversion(estado="no_soportado", tramos=[], avisos=["conversion_fallida"], paginas=None, hojas=None)
+    conversor = contexto._registro.get(destino)
     if conversor is None:
-        return ("no_soportado", [], ["conversion_fallida"], None, None)
-    estado, tramos, avisos, paginas, hojas = conversor(salida.read_bytes(), limites, opciones)
-    return (estado, tramos, ["convertido_con_libreoffice", *avisos], paginas, hojas)
+        return Conversion(estado="no_soportado", tramos=[], avisos=["conversion_fallida"], paginas=None, hojas=None)
+    resultado = conversor(salida.read_bytes(), contexto)
+    avisos = ["convertido_con_libreoffice", *resultado.avisos]
+    return Conversion(estado=resultado.estado, tramos=resultado.tramos, avisos=avisos, paginas=resultado.paginas, hojas=resultado.hojas)
 
 
 registrar("ole", convertir_ole)

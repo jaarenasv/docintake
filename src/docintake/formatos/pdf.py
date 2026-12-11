@@ -25,9 +25,9 @@ import io
 import time
 
 from docintake.ocr import ocr_pdf
-from docintake.registro import Conversion, registrar
+from docintake.registro import Contexto, Conversion, registrar
 from docintake.formatos.tablas import tabla_markdown as _tabla_markdown
-from docintake.tipos import Limites, Tramo
+from docintake.tipos import Tramo
 
 _MIN_ALNUM = 20  # menos que esto, con imagen o dibujo en la pagina, cuenta como sin texto
 # Objetos vectoriales (lineas, rectangulos, curvas) desde los que una pagina sin texto se
@@ -94,12 +94,12 @@ def _pagina(pagina) -> tuple[str, bool, bool, bool, bool]:
     return "\n\n".join(partes), sin_texto, dudosa, len(pagina.images) > 0, escaneo
 
 
-def convertir_pdf(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
+def convertir_pdf(datos: bytes, contexto: Contexto) -> Conversion:
     import pdfplumber
 
     inicio = time.monotonic()
 
-    clave = opciones.get("contrasena") or ""
+    clave = contexto.contrasena or ""
     # Primero sin contrasena: un PDF solo restringido abre asi aunque el consumidor pase una.
     pdf = None
     restringido = False
@@ -114,7 +114,7 @@ def convertir_pdf(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
             if not _contrasena_mala(exc):
                 raise
     if pdf is None:
-        return ("no_soportado", [], ["requiere_contrasena"], None, None)
+        return Conversion(estado="no_soportado", tramos=[], avisos=["requiere_contrasena"], paginas=None, hojas=None)
     with pdf:
         avisos: list[str] = []
         if restringido and getattr(pdf.doc, "encryption", None) is not None:
@@ -126,7 +126,7 @@ def convertir_pdf(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
         sin_texto: list[int] = []
         escaneos: dict[int, int] = {}  # pagina con texto pero mayormente imagen -> alnum extraidos
         aproximadas = False
-        procesadas = min(total, limites.pdf_paginas)
+        procesadas = min(total, contexto.limites.pdf_paginas)
         for n in range(1, procesadas + 1):
             try:
                 md, vacia, dudosa, con_imagen, escaneo = _pagina(pdf.pages[n - 1])
@@ -149,15 +149,15 @@ def convertir_pdf(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
     if candidatas:
         # `fin`: plazo absoluto (reloj monotonico, compartido entre procesos en Linux) que pone
         # `convertir`; un correo lo reparte entre sus adjuntos. Se respeta el menor de los dos.
-        fin = min(opciones.get("fin", float("inf")), inicio + limites.segundos)
+        fin = min(contexto._fin, inicio + contexto.limites.segundos)
         restante = fin - time.monotonic() - _MARGEN_OCR
         resultado = ocr_pdf(
             datos, candidatas, segundos=restante,
-            contrasena=usada if cifrado else None, trabajo=opciones.get("trabajo"),
+            contrasena=usada if cifrado else None, trabajo=contexto.trabajo,
         )  # fmt: skip
         if isinstance(resultado, str):
             if resultado == "tiempo":
-                return ("rechazado", [], [*avisos, "tiempo"], total, None)
+                return Conversion(estado="rechazado", tramos=[], avisos=[*avisos, "tiempo"], paginas=total, hojas=None)
             avisos.append(resultado)  # ocr_no_disponible | ocr_fallido
             sin_texto.extend(n for n in escaneos if n not in sin_texto)  # no se pudo leer
             sin_texto.sort()
@@ -183,9 +183,9 @@ def convertir_pdf(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
     if aproximadas:
         avisos.append("tablas_aproximadas")
     if procesadas and len(sin_texto) == procesadas:
-        return ("requiere_ocr", [], avisos, total, None)
+        return Conversion(estado="requiere_ocr", tramos=[], avisos=avisos, paginas=total, hojas=None)
     parcial = bool(sin_texto) or total > procesadas
-    return ("parcial" if parcial else "ok", tramos, avisos, total, None)
+    return Conversion(estado="parcial" if parcial else "ok", tramos=tramos, avisos=avisos, paginas=total, hojas=None)
 
 
 registrar("pdf", convertir_pdf)

@@ -14,8 +14,8 @@ import io
 from itertools import zip_longest
 
 from docintake.formatos.tablas import tabla_markdown
-from docintake.registro import Conversion, registrar
-from docintake.tipos import Limites, Tramo
+from docintake.registro import Contexto, Conversion, registrar
+from docintake.tipos import Tramo
 from docintake.zipguard import revisar_zip
 
 
@@ -71,10 +71,11 @@ def _hoja(ws_val, ws_form, tope: int) -> tuple[list[list[str]], bool, bool, bool
     return filas, False, sin_valor, cols_trunc
 
 
-def convertir_xlsx(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
-    aviso = revisar_zip(datos, limites.zip_bytes)
+def convertir_xlsx(datos: bytes, contexto: Contexto) -> Conversion:
+    aviso = revisar_zip(datos, contexto.limites.zip_bytes)
     if aviso is not None:
-        return ("rechazado" if aviso == "zip_grande" else "no_soportado", [], [aviso], None, None)
+        estado = "rechazado" if aviso == "zip_grande" else "no_soportado"
+        return Conversion(estado=estado, tramos=[], avisos=[aviso], paginas=None, hojas=None)
     import openpyxl
 
     wb_val = openpyxl.load_workbook(io.BytesIO(datos), read_only=True, data_only=True)
@@ -87,7 +88,7 @@ def convertir_xlsx(datos: bytes, limites: Limites, opciones: dict) -> Conversion
             if not hasattr(wb_val[nombre], "iter_rows"):  # chartsheet u otra hoja sin celdas
                 avisos.append(f"contenido_no_extraido:{nombre}")
                 continue
-            filas, truncada, sin_valor, cols = _hoja(wb_val[nombre], wb_form[nombre], limites.filas_hoja)
+            filas, truncada, sin_valor, cols = _hoja(wb_val[nombre], wb_form[nombre], contexto.limites.filas_hoja)
             if truncada:
                 avisos.append(f"filas_truncadas:{nombre}")
             if cols:
@@ -99,7 +100,7 @@ def convertir_xlsx(datos: bytes, limites: Limites, opciones: dict) -> Conversion
     finally:
         wb_val.close()
         wb_form.close()
-    return ("parcial" if avisos else "ok", tramos, avisos, None, nombres)
+    return Conversion(estado="parcial" if avisos else "ok", tramos=tramos, avisos=avisos, paginas=None, hojas=nombres)
 
 
 registrar("xlsx", convertir_xlsx)

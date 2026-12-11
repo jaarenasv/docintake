@@ -5,47 +5,50 @@ import subprocess
 import sys
 import time
 
+from docintake.registro import Conversion
 from docintake.tipos import Tramo
 
 
-def dormir_con_nieto(datos, limites, opciones):
+def dormir_con_nieto(datos, contexto):
     """Lanza un nieto dormido, anota ambos PID y se queda dormido: el padre debe matar el arbol."""
     nieto = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-    ruta = opciones["pids"]
+    ruta = contexto._extra["pids"]
     with open(ruta + ".tmp", "w", encoding="utf-8") as f:
         f.write(f"{os.getpid()} {nieto.pid}")
     os.replace(ruta + ".tmp", ruta)
     time.sleep(60)
-    return ("ok", [Tramo("pagina:1", "x")], [], None, None)
+    return Conversion(estado="ok", tramos=[Tramo("pagina:1", "x")], avisos=[], paginas=None, hojas=None)
 
 
-def dormir(datos, limites, opciones):
+def dormir(datos, contexto):
     time.sleep(60)
-    return ("ok", [Tramo("pagina:1", "x")], [], None, None)
+    return Conversion(estado="ok", tramos=[Tramo("pagina:1", "x")], avisos=[], paginas=None, hojas=None)
 
 
-def morir(datos, limites, opciones):
+def morir(datos, contexto):
     os._exit(1)
 
 
-def texto_como_tramo(datos, limites, opciones):
-    return ("ok", [Tramo("hoja:Datos", datos.decode("utf-8"))], [], None, ("Datos",))
+def texto_como_tramo(datos, contexto):
+    return Conversion(estado="ok", tramos=[Tramo("hoja:Datos", datos.decode("utf-8"))], avisos=[], paginas=None, hojas=("Datos",))
 
 
-def explotar(datos, limites, opciones):
+def explotar(datos, contexto):
     raise RuntimeError("SECRETO-XYZ")
 
 
-def llamado(datos, limites, opciones):  # pragma: no cover - no debe correr
+def llamado(datos, contexto):  # pragma: no cover - no debe correr
     raise AssertionError("no debia llamarse")
 
 
-def solo_espacios(datos, limites, opciones):
-    return ("ok", [Tramo("pagina:1", "  \n")], [], 1, None)
+def solo_espacios(datos, contexto):
+    return Conversion(estado="ok", tramos=[Tramo("pagina:1", "  \n")], avisos=[], paginas=1, hojas=None)
 
 
-def dormir_con_trabajo(datos, limites, opciones):
+def dormir_con_trabajo(datos, contexto):
     """Deja un archivo en el directorio de trabajo del padre y se queda dormido (SIGKILL)."""
-    with open(os.path.join(opciones["trabajo"], "secreto.pdf"), "wb") as f:
-        f.write(b"datos descifrados")
+    trabajo = contexto.trabajo
+    if trabajo is not None:
+        with open(os.path.join(trabajo, "secreto.pdf"), "wb") as f:
+            f.write(b"datos descifrados")
     time.sleep(60)

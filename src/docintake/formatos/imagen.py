@@ -27,7 +27,7 @@ import io
 import time
 
 from docintake.ocr import ocr_pdf
-from docintake.registro import Conversion, registrar
+from docintake.registro import Contexto, Conversion, registrar
 from docintake.tipos import Limites, Tramo
 
 _MAX_PIXELES = 40_000_000  # por cuadro; igual que el tope por defecto de renderizar_paginas
@@ -112,22 +112,22 @@ def _a_pdf(datos: bytes, limites: Limites) -> tuple[str, bytes | None, int]:
         Image.MAX_IMAGE_PIXELS = anterior
 
 
-def convertir_imagen(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
+def convertir_imagen(datos: bytes, contexto: Contexto) -> Conversion:
     inicio = time.monotonic()
-    codigo, pdf, total = _a_pdf(datos, limites)
+    codigo, pdf, total = _a_pdf(datos, contexto.limites)
     if pdf is None:
         estado = "rechazado" if codigo == "imagen_grande" else "no_soportado"
-        return (estado, [], [codigo], None, None)
-    procesadas = min(total, limites.pdf_paginas)
+        return Conversion(estado=estado, tramos=[], avisos=[codigo], paginas=None, hojas=None)
+    procesadas = min(total, contexto.limites.pdf_paginas)
     avisos: list[str] = []
-    fin = min(opciones.get("fin", float("inf")), inicio + limites.segundos)
+    fin = min(contexto._fin, inicio + contexto.limites.segundos)
     restante = fin - time.monotonic() - _MARGEN_OCR
     resultado = ocr_pdf(pdf, range(1, procesadas + 1), segundos=restante,
-                       trabajo=opciones.get("trabajo"))
+                       trabajo=contexto.trabajo)
     if isinstance(resultado, str):
         if resultado == "tiempo":
-            return ("rechazado", [], ["tiempo"], total, None)
-        return ("requiere_ocr", [], [resultado], total, None)  # ocr_no_disponible | ocr_fallido
+            return Conversion(estado="rechazado", tramos=[], avisos=["tiempo"], paginas=total, hojas=None)
+        return Conversion(estado="requiere_ocr", tramos=[], avisos=[resultado], paginas=total, hojas=None)  # ocr_no_disponible | ocr_fallido
     tramos: list[Tramo] = []
     leidas: list[int] = []
     for n in range(1, procesadas + 1):
@@ -145,9 +145,9 @@ def convertir_imagen(datos: bytes, limites: Limites, opciones: dict) -> Conversi
     if total > procesadas:
         avisos.append(f"paginas_truncadas:{total}")
     if not leidas:
-        return ("requiere_ocr", [], avisos, total, None)
+        return Conversion(estado="requiere_ocr", tramos=[], avisos=avisos, paginas=total, hojas=None)
     parcial = bool(sin_texto) or total > procesadas
-    return ("parcial" if parcial else "ok", tramos, avisos, total, None)
+    return Conversion(estado="parcial" if parcial else "ok", tramos=tramos, avisos=avisos, paginas=total, hojas=None)
 
 
 registrar("imagen", convertir_imagen)
