@@ -65,7 +65,7 @@ read it, then run it. Do not pipe a download straight into a shell.
 Linux and macOS:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.2/scripts/instalar-ocr.sh
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.0/scripts/instalar-ocr.sh
 bash instalar-ocr.sh
 ```
 
@@ -73,7 +73,7 @@ Windows (PowerShell):
 
 ```
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.2/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
@@ -179,11 +179,74 @@ m = convertir_carpeta(Path("origen"), Path("destino"), procesos=2)
 Writes `destino/<path>.md` for the files that came out `ok` or `parcial`, and
 `destino/manifiesto.json` (version and, per file: `sha256`, `estado`, `avisos`, `md`). It is
 idempotent: it does not reconvert what keeps the same SHA-256 and version, except what depended on
-something missing or failed because of the environment (`requiere_libreoffice`, `ocr_no_disponible`,
+something missing or failed because of the environment (`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`,
 `arranque_fallido`, `sin_espacio_temporal`, `escritura_fallida`), which is retried. Symbolic links and, on
 Windows, junctions and other name-surrogate reparse points are never followed (`enlace_simbolico`).
 It never touches `origen`, and odd names (`../`, 200 characters, accents) always stay inside
 `destino`. The return value is a `Manifiesto` (type alias of that `dict`).
+
+### Archives
+
+```python
+from docintake import convertir_comprimido
+
+m = convertir_comprimido(Path("bases.zip"), Path("out"), procesos=2)
+```
+
+Expands the archive into a private temporary folder and converts its contents like `convertir_carpeta`:
+writes `out/manifiesto.json` (version and, per internal path: `sha256`, `estado`, `avisos`, `md`).
+Keys are the internal paths of the archive. If the archive cannot be opened, the manifest has a single
+entry (the archive name) with its status and warning. Raises `ValueError` if the input is not zip, rar
+or 7z, or if it exceeds `comprimido_entrada_bytes`. Needs the `if __name__ == "__main__":` guard like
+`convertir_carpeta`.
+
+`convertir_carpeta` expands archives it finds: their files appear in the manifest as
+`<archive path>/<internal path>` (e.g. `bases.zip/anexos/a.pdf`); the archive entry itself is `ok` +
+`comprimido_expandido` without `.md`, or with the status and warning of the failure. Nested archives
+expand up to `anidacion` levels (2); beyond that, `rechazado` + `anidacion`. On a new run, an archive
+with the same SHA-256 is not re-extracted and its internal entries are kept; if it changed, internal
+entries that no longer exist are removed and their `.md` files deleted. `requiere_7zip` is retried on
+the next run.
+
+`convertir(archivo)` on an archive does not expand: it returns `no_soportado` + `es_comprimido` (use
+`convertir_comprimido`).
+
+CLI: `python -m docintake convertir bases.zip --salida out` uses `convertir_comprimido`; prints one
+line per file like a folder; `--json` prints the manifest.
+
+.zip uses the Python standard library (`zipfile`), no external program. .rar and .7z need 7-Zip:
+docintake looks for `DOCINTAKE_7Z` (empty turns it off); on Windows `NanaZipC` in `PATH` then
+`7-Zip\7z.exe` in Program Files; then `7zz` and `7z` in the absolute folders of `PATH` (never the
+current folder). Install: Windows `winget install 7zip.7zip`; macOS `brew install sevenzip`; Debian/Ubuntu
+`sudo apt-get install 7zip 7zip-rar` (on Debian `7zip-rar` is in non-free; without it .rar do not open).
+
+Everything runs in the isolated child process, with the time cap. No password is ever asked: an
+encrypted archive comes out `rechazado` + `cifrado`.
+
+Security: before extracting the whole listing is validated; absolute paths, Windows drive letters,
+`..`, `:`, control characters, names ending in dot or space are rejected; symbolic and hard links and
+devices; if the declared total exceeds the cap nothing is extracted. After extraction the disk is
+checked again (no links, nothing outside, real total within the cap); if anything fails everything is
+deleted. Two entries whose names differ only in case: the first wins on all systems and the other
+comes out `no_soportado` + `nombre_duplicado`.
+
+Residual risk: a .rar or .7z whose listing lies about sizes can write more than the cap before the
+post-check; bounded by the time cap, the private temporary folder and that check. Disk cost: up to
+`comprimido_bytes` (2 GiB) of temporary space per archive and per parallel process.
+
+Multi-volume archives (`.part1.rar`, `.7z.001`, split zip) come out `no_soportado` +
+`comprimido_por_volumenes`. `.tar`, `.gz`, `.bz2` are not supported.
+
+| Case | Result |
+|---|---|
+| zip | `ok` + `comprimido_expandido` (or internal statuses). |
+| rar or 7z with 7-Zip | `ok` + `comprimido_expandido` (or internal statuses). |
+| rar or 7z without 7-Zip | `no_soportado` + `requiere_7zip`. |
+| encrypted | `rechazado` + `cifrado`. |
+| unsafe path or link | `rechazado` + `ruta_insegura` or `enlace_en_comprimido`. |
+| too large or too many files | `rechazado` + `comprimido_demasiado_grande` or `demasiados_archivos`. |
+| multi-volume | `no_soportado` + `comprimido_por_volumenes`. |
+| clashing names (case only) | First wins; the other `no_soportado` + `nombre_duplicado`. |
 
 ### Page rendering
 
@@ -217,6 +280,44 @@ working folder and within the same time cap. That profile turns off what a hosti
 | Another extension (e.g. `.msg`) | `no_soportado` + `ole_no_reconocido`. |
 | LibreOffice produced nothing | `no_soportado` + `conversion_fallida`. |
 
+### Custom converters
+
+```python
+from pathlib import Path
+
+from docintake import Contexto, Conversion, Tramo, convertir, registrar
+
+
+def convertir_dwg(datos: bytes, contexto: Contexto) -> Conversion:
+    texto = f"Plano DWG de {len(datos)} bytes"
+    return Conversion("ok", [Tramo("pagina:1", texto)])
+
+
+if __name__ == "__main__":
+    registrar("dwg", convertir_dwg, extensiones=[".dwg"], firma=b"AC10")
+    r = convertir(Path("plano.dwg"), "plano.dwg")
+    print(r.estado)
+```
+
+`registrar(tipo, fn, *, extensiones=(), firma=None, reemplazar=False)`. `tipo` in `[a-z0-9_]+`.
+`fn(datos: bytes, contexto: Contexto) -> Conversion` must be a module-level function (no lambda or
+nested function): it runs in the isolated child with the same caps as internal converters.
+`extensiones` (each starts with "." and has at least 2 characters) and `firma` (2 to 64 bytes from
+the start of the file) are for new types. Detection order: registered signatures, then internal
+detection, then registered extensions. Registering an existing type raises `ValueError` unless
+`reemplazar=True`; replacing an internal type does not accept extensions or signature. Usage errors:
+`ValueError` or `TypeError`.
+
+`Conversion(estado, tramos, avisos=[], paginas=None, hojas=None)`; `Contexto` brings `limites`,
+`extension`, `contrasena`, `trabajo` (child private folder) and `segundos_restantes()`.
+`Tramo(ref, texto)` comes from `docintake.tipos` (exported as `docintake.Tramo`).
+
+Registration done inside the `__main__` guard reaches the `convertir_carpeta` and `convertir_comprimido`
+processes.
+
+Stability: changing the signature of `registrar` or the fields of `Conversion`/`Contexto` will be a
+breaking change (major version).
+
 ## Command line
 
 ```
@@ -236,6 +337,11 @@ manifest (folder).
 | 0 | Every file came out `ok` or `parcial`. |
 | 1 | At least one file came out with another status. |
 | 64 | Wrong usage: the input does not exist, `--salida` is not a folder or is inside the input folder. |
+
+`python -m docintake convertir bases.zip --salida out` expands and converts the archive with
+`convertir_comprimido`; prints one line per internal file; `--json` prints the manifest.
+`python -m docintake doctor` also reports LibreOffice and 7-Zip (`[optional]` if missing, with the
+install command); they do not change the exit code, which still depends only on OCR.
 
 ## Statuses
 
@@ -298,6 +404,18 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 | `convertido_con_libreoffice` | `.doc`/`.xls`/`.ppt` converted to the newer format with LibreOffice before reading it. |
 | `requiere_libreoffice` | `.doc`/`.xls`/`.ppt` and LibreOffice was not found: `no_soportado`. |
 | `ole_no_reconocido` | Old Office binary with an extension other than `.doc`, `.dot`, `.xls`, `.xlt`, `.ppt`, `.pps` or `.pot`: `no_soportado`. |
+| `es_comprimido` | `convertir` on an archive: `no_soportado`. |
+| `comprimido_expandido` | Archive expanded successfully: `ok`. |
+| `requiere_7zip` | .rar or .7z and 7-Zip not found: `no_soportado`. |
+| `cifrado` | Encrypted archive: `rechazado`. |
+| `ruta_insegura` | Unsafe path in archive listing: `rechazado`. |
+| `enlace_en_comprimido` | Symbolic/hard link or device in archive: `rechazado`. |
+| `comprimido_demasiado_grande` | Declared or real total exceeds `comprimido_bytes`, or archive exceeds `comprimido_entrada_bytes`: `rechazado`. |
+| `demasiados_archivos` | More than `comprimido_archivos` entries: `rechazado`. |
+| `comprimido_corrupto` | Corrupt or truncated archive: `rechazado`. |
+| `comprimido_por_volumenes` | Multi-volume archive: `no_soportado`. |
+| `nombre_duplicado` | Internal entry name differs only in case: `no_soportado`. |
+| `no_extraido` | Listed internal entry that 7-Zip did not write: `no_soportado`. |
 
 ## Limits
 
@@ -313,6 +431,9 @@ raise `ValueError`.
 | `adjuntos` (per email) | 20 |
 | `anidacion` (email levels) | 2 |
 | `segundos` (per file; per email with its attachments) | 120 |
+| `comprimido_entrada_bytes` | 500 MiB |
+| `comprimido_bytes` | 2 GiB |
+| `comprimido_archivos` | 5 000 |
 
 If `convertir` receives a `Path` and the file exceeds `archivo_bytes`, it is rejected with a `stat`,
 without reading it: `procedencia.sha256` stays `""`.

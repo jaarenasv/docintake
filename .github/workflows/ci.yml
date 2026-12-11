@@ -49,6 +49,19 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get install -y --no-install-recommends libreoffice-writer-nogui
 
+      - name: "Instalar 7-Zip (ubuntu; 7zip-rar para los .rar)"
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends 7zip 7zip-rar
+
+      - name: "Instalar 7-Zip (macos)"
+        if: runner.os == 'macOS'
+        run: brew install sevenzip
+
+      - name: "7-Zip presente (windows lo trae en Program Files)"
+        if: runner.os == 'Windows'
+        shell: bash
+        run: test -f "$PROGRAMFILES/7-Zip/7z.exe"
+
       - name: "Diagnostico de OCR (ubuntu: todo instalado)"
         if: runner.os == 'Linux'
         run: uv run --no-sync python -m docintake doctor
