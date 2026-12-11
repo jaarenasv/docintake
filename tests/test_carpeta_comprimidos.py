@@ -1,0 +1,229 @@
+"""Pruebas para expansion de comprimidos en convertir_carpeta y convertir_comprimido."""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import zipfile
+
+import pytest
+
+from docintake import convertir_comprimido
+from docintake.carpeta import convertir_carpeta
+
+
+def _zip(entradas: dict[str, bytes]) -> bytes:
+    """Crea un zip en memoria con las entradas dadas."""
+    import io
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for nombre, contenido in entradas.items():
+            zf.writestr(nombre, contenido)
+    return buf.getvalue()
+
+
+def _zip_cifrado(entradas: dict[str, bytes]) -> bytes:
+    """Crea un zip con el bit de cifrado puesto en cabeceras local y central."""
+    import io
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for nombre, contenido in entradas.items():
+            zf.writestr(nombre, contenido)
+    data = bytearray(buf.getvalue())
+    # Poner bit de cifrado (bit 0 del general purpose flag) en cada cabecera local y central
+    # Local file header: PK\003\004, flag en offset +6
+    # Central directory header: PK\001\002, flag en offset +8
+    i = 0
+    while i < len(data) - 4:
+        if data[i:i+4] == b"PK\x03\x04":
+            if i + 8 <= len(data):
+                data[i+6] |= 0x01  # bit 0 = encrypted
+            i += 4
+        elif data[i:i+4] == b"PK\x01\x02":
+            if i + 10 <= len(data):
+                data[i+8] |= 0x01
+            i += 4
+        else:
+            i += 1
+    return bytes(data)
+
+
+def test_convertir_comprimido_zip(tmp_path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    in_dir.mkdir()
+    out_dir.mkdir()
+
+    zip_bytes = _zip({
+        "a.csv": b"x,y\n1,2\n",
+        "sub/b.html": b"<html><body><p>hola</p></body></html>",
+    })
+    zip_path = in_dir / "bases.zip"
+    zip_path.write_bytes(zip_bytes)
+
+    m = convertir_comprimido(zip_path, out_dir)
+
+    assert set(m["archivos"].keys()) == {"a.csv", "sub/b.html"}
+    assert m["archivos"]["a.csv"]["estado"] == "ok"
+    assert m["archivos"]["sub/b.html"]["estado"] == "ok"
+    md_path = out_dir / m["archivos"]["a.csv"]["md"]
+    assert md_path.is_file()
+    assert "| 1 | 2 |" in md_path.read_text(encoding="utf-8")
+
+
+def test_carpeta_expande_zip(tmp_path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    in_dir.mkdir()
+    out_dir.mkdir()
+
+    zip_bytes = _zip({"a.csv": b"x,y\n1,2\n"})
+    zip_path = in_dir / "bases.zip"
+    zip_path.write_bytes(zip_bytes)
+    sha_zip = hashlib.sha256(zip_bytes).hexdigest()
+
+    m = convertir_carpeta(in_dir, out_dir)
+
+    assert m["archivos"]["bases.zip"]["sha256"] == sha_zip
+    assert m["archivos"]["bases.zip"]["estado"] == "ok"
+    assert m["archivos"]["bases.zip"]["avisos"] == ["comprimido_expandido"]
+    assert m["archivos"]["bases.zip"]["md"] is None
+    assert m["archivos"]["bases.zip/a.csv"]["estado"] == "ok"
+
+
+def test_carpeta_zip_cifrado(tmp_path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    in_dir.mkdir()
+    out_dir.mkdir()
+
+    zip_bytes = _zip_cifrado({"a.csv": b"x,y\n1,2\n"})
+    zip_path = in_dir / "bases.zip"
+    zip_path.write_bytes(zip_bytes)
+
+    m = convertir_carpeta(in_dir, out_dir)
+
+    assert m["archivos"]["bases.zip"]["estado"] == "rechazado"
+    assert "cifrado" in m["archivos"]["bases.zip"]["avisos"]
+    # No debe haber claves que empiecen con "bases.zip/"
+    for clave in m["archivos"]:
+        assert not clave.startswith("bases.zip/")
+
+
+def test_anidacion_de_tres_niveles(tmp_path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    in_dir.mkdir()
+    out_dir.mkdir()
+
+    # Nivel 3: z3.zip con c.csv
+    z3 = _zip({"c.csv": b"c\n"})
+    # Nivel 2: z2.zip con z3.zip
+    z2 = _zip({"z3.zip": z3})
+    # Nivel 1: z1.zip con z2.zip y a.csv
+    z1 = _zip({"z2.zip": z2, "a.csv": b"a\n"})
+
+    zip_path = in_dir / "z1.zip"
+    zip_path.write_bytes(z1)
+
+    m = convertir_carpeta(in_dir, out_dir)
+
+    assert m["archivos"]["z1.zip"]["estado"] == "ok"
+    assert m["archivos"]["z1.zip/z2.zip"]["estado"] == "ok"
+    assert m["archivos"]["z1.zip/z2.zip/z3.zip"]["estado"] == "rechazado"
+    assert "anidacion" in m["archivos"]["z1.zip/z2.zip/z3.zip"]["avisos"]
+    # No debe existir la entrada del archivo interno del nivel 3
+    assert "z1.zip/z2.zip/z3.zip/c.csv" not in m["archivos"]
+
+
+def test_omitido_en_manifiesto(tmp_path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    in_dir.mkdir()
+    out_dir.mkdir()
+
+    # Zip con A.csv y a.csv (duplicado case-insensitive en Windows, pero el extractor lo detecta)
+    zip_bytes = _zip({"A.csv": b"x,y\n1,2\n", "a.csv": b"x,y\n3,4\n"})
+    zip_path = in_dir / "bases.zip"
+    zip_path.write_bytes(zip_bytes)
+
+    m = convertir_carpeta(in_dir, out_dir)
+
+    # La primera aparicion gana en todos los sistemas; la segunda no se pierde en silencio.
+    assert m["archivos"]["bases.zip/A.csv"]["estado"] == "ok"
+    assert m["archivos"]["bases.zip/a.csv"] == {
+        "sha256": "", "estado": "no_soportado", "avisos": ["nombre_duplicado"], "md": None,
+    }
+
+
+def test_cli_convertir_zip(tmp_path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    in_dir.mkdir()
+    out_dir.mkdir()
+
+    zip_bytes = _zip({"a.csv": b"x,y\n1,2\n"})
+    zip_path = in_dir / "bases.zip"
+    zip_path.write_bytes(zip_bytes)
+
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    result = subprocess.run(
+        [sys.executable, "-m", "docintake", "convertir", str(zip_path), "--salida", str(out_dir)],
+        capture_output=True, text=True, encoding="utf-8", env=env, stdin=subprocess.DEVNULL, timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    manifiesto_path = out_dir / "manifiesto.json"
+    assert manifiesto_path.is_file()
+    m = json.loads(manifiesto_path.read_text(encoding="utf-8"))
+    assert "a.csv" in m["archivos"]
+
+
+def test_registro_llega_a_convertir_comprimido(tmp_path):
+    script = tmp_path / "script_registro.py"
+    script.write_text("""
+import sys
+from pathlib import Path
+from docintake import convertir_comprimido, registro
+from docintake.registro import Conversion
+from docintake.tipos import Tramo
+
+def conv(datos, contexto):
+    return Conversion("ok", [Tramo("pagina:1", "dwg ok")])
+
+if __name__ == "__main__":
+    registro.registrar("dwg", conv, firma=b"AC10")
+    in_dir = Path(sys.argv[1])
+    out_dir = Path(sys.argv[2])
+    in_dir.mkdir(parents=True, exist_ok=True)
+    # Crear zip con plano.dwg
+    import zipfile, io
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("plano.dwg", b"AC1032" + b"\\x00" * 20)
+    zip_path = in_dir / "planos.zip"
+    zip_path.write_bytes(buf.getvalue())
+    m = convertir_comprimido(zip_path, out_dir)
+    # imprimir estado del archivo plano.dwg
+    print(m["archivos"]["plano.dwg"]["estado"])
+""", encoding="utf-8")
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    result = subprocess.run(
+        [sys.executable, str(script), str(in_dir), str(out_dir)],
+        capture_output=True, text=True, timeout=120, encoding="utf-8"
+    )
+    assert result.stdout.strip() == "ok", result.stderr
+
+
+def test_convertir_comprimido_rechaza_no_comprimido(tmp_path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    in_dir.mkdir()
+    out_dir.mkdir()
+
+    txt_path = in_dir / "archivo.txt"
+    txt_path.write_text("hola", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="origen no es un comprimido zip, rar o 7z"):
+        convertir_comprimido(txt_path, out_dir)

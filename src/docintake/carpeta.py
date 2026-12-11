@@ -1,4 +1,4 @@
-"""`convertir_carpeta`: convierte un arbol de documentos a Markdown, de forma idempotente.
+"""`convertir_carpeta` y `convertir_comprimido`: convierten un arbol de documentos a Markdown, de forma idempotente.
 
 Manifiesto (`destino/manifiesto.json`, UTF-8, claves ordenadas, escritura atomica):
 `{"version": <version_docintake>, "archivos": {ruta_relativa: {sha256, estado, avisos, md}}}`.
@@ -16,6 +16,8 @@ Manifiesto (`destino/manifiesto.json`, UTF-8, claves ordenadas, escritura atomic
   manifiesto previo y su `.md` existe. Un sha-256 vacio (rechazado por tamano sin leerlo)
   se reevalua siempre, porque solo cuesta un `stat`.
 - `origen` solo se lee; nada se escribe, mueve ni renombra alli.
+- Los comprimidos (zip, rar, 7z) se expanden y sus archivos salen como `<ruta del comprimido>/<ruta interna>`;
+  la entrada del comprimido queda `ok` + `comprimido_expandido` sin md, o con el estado de la falla.
 """
 
 from __future__ import annotations
@@ -26,16 +28,20 @@ import json
 import logging
 import multiprocessing
 import os
+import shutil
 import stat
 import tempfile
+import time
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import Any
 
+from docintake import comprimidos
 from docintake import registro
-from docintake.nucleo import convertir
-from docintake.deteccion import es_comprimido_por_firma
+from docintake.aislamiento import MEMORIA_POR_DEFECTO, Falla, ejecutar_aislado
+from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
+from docintake.nucleo import _FALLAS, convertir
 from docintake.tipos import Limites
 
 _log = logging.getLogger("docintake")
@@ -268,6 +274,222 @@ def _escribir_md(destino: Path, origen: Path, md: str, contenido: str) -> bool:
     return True
 
 
+_NO_SOPORTADO = frozenset({"requiere_7zip", "comprimido_por_volumenes", "conversion_fallida"})
+
+
+def _estado_de(aviso: str) -> str:
+    """Estado de la entrada de un comprimido que no se pudo abrir."""
+    return "no_soportado" if aviso in _NO_SOPORTADO else "rechazado"
+
+
+def _extraer(datos: bytes, tipo: str, temporal: Path, limites: Limites) -> comprimidos.Extraccion:
+    """Extrae en `temporal/arbol` dentro de un hijo aislado; una falla del hijo sale como aviso."""
+    arbol, trabajo = temporal / "arbol", temporal / "trabajo"
+    arbol.mkdir()
+    trabajo.mkdir()
+    salida = ejecutar_aislado(
+        comprimidos.extraer, datos, tipo, arbol, trabajo, limites, time.monotonic() + limites.segundos,
+        segundos=limites.segundos, memoria_bytes=MEMORIA_POR_DEFECTO,
+    )  # fmt: skip
+    if isinstance(salida, Falla):
+        return comprimidos.Extraccion([], {}, _FALLAS.get(salida.codigo, ("", "conversion_fallida"))[1])
+    return salida
+
+
+class _Corrida:
+    """Estado compartido de una corrida completa (carpeta o comprimido expandido)."""
+
+    def __init__(
+        self,
+        destino_r: Path,
+        origen_r: Path,
+        limites: Limites,
+        procesos: int,
+        reciclar_cada: int,
+        previos: dict[str, Any],
+        mismo_version: bool,
+    ) -> None:
+        self.destino_r = destino_r
+        self.origen_r = origen_r
+        self.limites = limites
+        self.procesos = procesos
+        self.reciclar_cada = reciclar_cada
+        self.previos = previos
+        self.mismo_version = mismo_version
+        self.reservados: set[str] = {"manifiesto.json"}
+        self.dirs: set[str] = set()
+        self.nuevo: dict[str, dict[str, Any]] = {}
+        self.reconvertidos = 0
+        self.enlaces = 0
+
+    def arbol(self, base: Path, prefijo: str, profundidad: int) -> None:
+        """Procesa el arbol bajo `base` (ya resuelto) con prefijo de clave `prefijo`."""
+        archivos, enlaces, ilegibles = _listar(base)
+        self.enlaces += len(enlaces)
+
+        trabajos: list[tuple[str, str, str]] = []  # (rel, clave, md)
+        sha_previos: dict[str, str | None] = {}
+
+        for rel in archivos:
+            clave = _clave(prefijo + rel)
+            md = _ruta_md(prefijo + rel, self.reservados, self.dirs)
+            e = self.previos.get(clave)
+            sha_previo = None
+            if (
+                self.mismo_version and isinstance(e, dict)
+                and set(e) == {"sha256", "estado", "avisos", "md"}
+                and isinstance(e["sha256"], str) and e["sha256"]
+                and _resultado_final(e, md, self.destino_r, self.origen_r)
+            ):  # fmt: skip
+                sha_previo = e["sha256"]
+            sha_previos[rel] = sha_previo
+            trabajos.append((rel, clave, md))
+
+        for rel in enlaces:
+            self.nuevo[_clave(prefijo + rel)] = {
+                "sha256": "", "estado": "no_soportado", "avisos": ["enlace_simbolico"], "md": None,
+            }  # fmt: skip
+
+        for rel in ilegibles:
+            self.nuevo[_clave(prefijo + rel)] = {
+                "sha256": "", "estado": "no_soportado", "avisos": ["no_legible"], "md": None,
+            }  # fmt: skip
+
+        salidas: dict[str, tuple[dict[str, Any], str | None, bool] | None] = {}
+        sin_arranque = False
+        if trabajos:
+            ctx = multiprocessing.get_context("spawn")
+            with ProcessPoolExecutor(
+                max_workers=self.procesos, mp_context=ctx, max_tasks_per_child=self.reciclar_cada,
+                initializer=registro.restaurar, initargs=(registro.estado(),)
+            ) as pool:
+                futuros = {
+                    rel: pool.submit(
+                        _trabajar, str(base / rel), rel.rsplit("/", 1)[-1], self.limites, sha_previos[rel]
+                    )
+                    for rel, _, _ in trabajos
+                }
+                rotos = 0
+                for rel, fut in futuros.items():
+                    try:
+                        salidas[rel] = fut.result()
+                    except BrokenProcessPool:
+                        salidas[rel] = None
+                        rotos += 1
+                    except Exception:  # un worker caido no tumba la corrida
+                        salidas[rel] = None
+                sin_arranque = rotos == len(trabajos)
+
+        for rel, clave, md in trabajos:
+            out = salidas.get(rel)
+            if out is None:
+                if sin_arranque:
+                    self.nuevo[clave] = {"sha256": "", "estado": "rechazado", "avisos": ["arranque_fallido"], "md": None}
+                else:
+                    self.nuevo[clave] = {"sha256": "", "estado": "no_soportado", "avisos": ["conversion_fallida"], "md": None}
+                continue
+            entrada, markdown, igual = out
+            if igual:
+                self.nuevo[clave] = self.previos[clave]
+                continue
+            self.reconvertidos += 1
+            entrada["md"] = None
+            if markdown is not None:
+                if _escribir_md(self.destino_r, self.origen_r, md, markdown):
+                    entrada["md"] = md
+                else:
+                    entrada["estado"], entrada["avisos"] = "no_soportado", [*entrada["avisos"], "escritura_fallida"]
+            self.nuevo[clave] = entrada
+
+            # Expandir comprimidos marcados por el worker
+            if "es_comprimido" in entrada.get("avisos", []):
+                self._expandir(base / rel, prefijo + rel, clave, profundidad)
+
+    def _expandir(self, ruta: Path, rel: str, clave: str, profundidad: int) -> None:
+        """Expande el comprimido `ruta` (clave `clave`) y convierte su contenido bajo `rel/`."""
+        avisos = [a for a in self.nuevo[clave]["avisos"] if a != "es_comprimido"]
+        sha = self.nuevo[clave]["sha256"]
+        if profundidad + 1 > self.limites.anidacion:
+            self.nuevo[clave] = {"sha256": sha, "estado": "rechazado", "avisos": [*avisos, "anidacion"], "md": None}
+            return
+        datos, aviso = _leer_archivo(str(ruta), self.limites)  # se relee: el worker no devuelve los bytes
+        if datos is None:
+            estado = "rechazado" if aviso == "archivo_grande" else "no_soportado"
+            self.nuevo[clave] = {"sha256": "", "estado": estado, "avisos": [*avisos, aviso], "md": None}
+            return
+        tipo = detectar_tipo(datos, os.path.splitext(ruta.name)[1].lower())
+        if tipo not in COMPRIMIDOS:
+            return  # cambio entre la conversion y la relectura: queda como lo dejo el worker
+        self.desplegar(datos, tipo, clave, avisos, rel + "/", profundidad + 1)
+
+    def desplegar(self, datos: bytes, tipo: str, clave: str, avisos: list[str], prefijo: str,
+                  profundidad: int, *, con_entrada: bool = True) -> None:
+        """Extrae `datos` en una carpeta temporal privada y convierte su arbol con `prefijo`.
+        La entrada del comprimido (`clave`) queda `ok` + `comprimido_expandido` o con la falla;
+        con `con_entrada=False` solo aparece si falla."""
+        sha = hashlib.sha256(datos).hexdigest()
+        try:
+            temporal = Path(tempfile.mkdtemp(prefix="docintake-comprimido-"))
+        except OSError:
+            self.nuevo[clave] = {"sha256": sha, "estado": "rechazado",
+                                 "avisos": [*avisos, "sin_espacio_temporal"], "md": None}  # fmt: skip
+            return
+        try:
+            salida = _extraer(datos, tipo, temporal, self.limites)
+            if salida.aviso is not None:
+                self.nuevo[clave] = {"sha256": sha, "estado": _estado_de(salida.aviso),
+                                     "avisos": [*avisos, salida.aviso], "md": None}  # fmt: skip
+                return
+            if con_entrada:
+                self.nuevo[clave] = {"sha256": sha, "estado": "ok",
+                                     "avisos": [*avisos, "comprimido_expandido"], "md": None}  # fmt: skip
+            for interna, aviso in salida.omitidos.items():
+                self.nuevo[_clave(prefijo + interna)] = {
+                    "sha256": "", "estado": "no_soportado", "avisos": [aviso], "md": None,
+                }  # fmt: skip
+            self.arbol(temporal / "arbol", prefijo, profundidad)
+        finally:
+            shutil.rmtree(temporal, ignore_errors=True)
+
+    def cerrar(self) -> Manifiesto:
+        """Borra .md viejos, escribe manifiesto atomico, loguea y devuelve el manifiesto."""
+        from docintake import __version__
+
+        vigentes = {e["md"] for e in self.nuevo.values() if e["md"]}
+        for e in self.previos.values():
+            md = e.get("md") if isinstance(e, dict) else None
+            if isinstance(md, str) and md not in vigentes:
+                p = _dentro(self.destino_r, self.origen_r, md)
+                if p is not None and p.suffix == ".md" and p.is_file():
+                    p.unlink()
+
+        manifiesto: Manifiesto = {"version": __version__, "archivos": self.nuevo}
+        _escribir_atomico(
+            self.destino_r / "manifiesto.json",
+            json.dumps(manifiesto, sort_keys=True, ensure_ascii=False, indent=2) + "\n",
+        )
+        _log.info(
+            "carpeta archivos=%d reconvertidos=%d enlaces=%d",
+            len(self.nuevo), self.reconvertidos, self.enlaces,
+        )
+        return manifiesto
+
+
+
+
+def _preparar(procesos: int, reciclar_cada: int, destino: Path) -> tuple[Path, dict[str, Any], bool]:
+    """Validaciones comunes; devuelve (destino resuelto, manifiesto previo, misma version)."""
+    from docintake import __version__
+    from docintake.aislamiento import verificar_guarda
+
+    verificar_guarda()
+    if procesos < 1 or reciclar_cada < 1:
+        raise ValueError("procesos y reciclar_cada deben ser >= 1")
+    destino_r = Path(destino).resolve()
+    previo = _cargar_previo(destino_r)
+    return destino_r, previo.get("archivos", {}), previo.get("version") == __version__
+
+
 def convertir_carpeta(
     origen: Path,
     destino: Path,
@@ -276,129 +498,51 @@ def convertir_carpeta(
     procesos: int = 2,
     reciclar_cada: int = 50,
 ) -> Manifiesto:
-    """Convierte cada archivo de `origen` a `destino/<ruta>.md` y devuelve el manifiesto.
+    """Convierte cada archivo de `origen` a `destino/<ruta>.md` y devuelve el manifiesto. Los
+    comprimidos que encuentra se expanden (ver el docstring del modulo).
 
     Usa procesos `spawn`, que vuelven a importar el script principal: el script que llama necesita la
     guarda `if __name__ == "__main__":`. Sin ella, el hijo lanza RuntimeError con ese mensaje (sale por stderr)
     al reimportar el script y cada archivo sale `rechazado` + `arranque_fallido` en el acto."""
-    from docintake import __version__
-    from docintake.aislamiento import verificar_guarda
-
-    verificar_guarda()
-    if procesos < 1 or reciclar_cada < 1:
-        raise ValueError("procesos y reciclar_cada deben ser >= 1")
-    limites = limites or Limites()
+    destino_r, previos, mismo_version = _preparar(procesos, reciclar_cada, destino)
     origen_r = Path(origen).resolve()
-    destino_r = Path(destino).resolve()
     if not origen_r.is_dir():
         raise ValueError("origen debe ser un directorio existente")
-    if (
-        destino_r == origen_r
-        or origen_r in destino_r.parents
-        or destino_r in origen_r.parents
-    ):
+    if destino_r == origen_r or origen_r in destino_r.parents or destino_r in origen_r.parents:
         raise ValueError("origen y destino no pueden solaparse")
     destino_r.mkdir(parents=True, exist_ok=True)
+    corrida = _Corrida(destino_r, origen_r, limites or Limites(), procesos, reciclar_cada, previos, mismo_version)
+    corrida.arbol(origen_r, "", 0)
+    return corrida.cerrar()
 
-    previo = _cargar_previo(destino_r)
-    mismo_version = previo.get("version") == __version__
-    previos: dict[str, Any] = previo.get("archivos", {})
-    archivos, enlaces, ilegibles = _listar(origen_r)
 
-    reservados: set[str] = {"manifiesto.json"}
-    dirs: set[str] = set()
-    nuevo: dict[str, dict[str, Any]] = {}
-    trabajos: list[tuple[str, str, str]] = []  # (rel, clave, md)
-    sha_previos: dict[str, str | None] = {}
-    for rel in archivos:
-        clave = _clave(rel)
-        md = _ruta_md(rel, reservados, dirs)
-        e = previos.get(clave)
-        sha_previo = None
-        if (
-            mismo_version and isinstance(e, dict)
-            and set(e) == {"sha256", "estado", "avisos", "md"}
-            and isinstance(e["sha256"], str) and e["sha256"]
-            and _resultado_final(e, md, destino_r, origen_r)
-        ):  # fmt: skip
-            sha_previo = e["sha256"]
-        sha_previos[rel] = sha_previo
-        trabajos.append((rel, clave, md))
-    for rel in enlaces:
-        nuevo[_clave(rel)] = {
-            "sha256": "", "estado": "no_soportado", "avisos": ["enlace_simbolico"], "md": None,
-        }  # fmt: skip
-
-    for rel in ilegibles:
-        nuevo[_clave(rel)] = {
-            "sha256": "", "estado": "no_soportado", "avisos": ["no_legible"], "md": None,
-        }  # fmt: skip
-
-    salidas: dict[str, tuple[dict[str, Any], str | None, bool] | None] = {}
-    sin_arranque = False
-    if trabajos:
-        ctx = multiprocessing.get_context("spawn")
-        with ProcessPoolExecutor(
-            max_workers=procesos, mp_context=ctx, max_tasks_per_child=reciclar_cada,
-            initializer=registro.restaurar, initargs=(registro.estado(),)
-        ) as pool:
-            futuros = {
-                rel: pool.submit(
-                    _trabajar, str(origen_r / rel), rel.rsplit("/", 1)[-1], limites, sha_previos[rel]
-                )
-                for rel, _, _ in trabajos
-            }
-            rotos = 0
-            for rel, fut in futuros.items():
-                try:
-                    salidas[rel] = fut.result()
-                except BrokenProcessPool:
-                    salidas[rel] = None
-                    rotos += 1
-                except Exception:  # un worker caido no tumba la corrida
-                    salidas[rel] = None
-        # Si ningun worker llego a devolver nada y el pool se rompio, los procesos no pudieron arrancar
-        # (p. ej. el script sin la guarda __main__): es un fallo de arranque, no del documento.
-        sin_arranque = rotos == len(trabajos)
-
-    reconvertidos = 0
-    for rel, clave, md in trabajos:
-        out = salidas.get(rel)
-        if out is None:
-            if sin_arranque:
-                nuevo[clave] = {"sha256": "", "estado": "rechazado", "avisos": ["arranque_fallido"], "md": None}
-            else:
-                nuevo[clave] = {"sha256": "", "estado": "no_soportado", "avisos": ["conversion_fallida"], "md": None}
-            continue
-        entrada, markdown, igual = out
-        if igual:
-            nuevo[clave] = previos[clave]
-            continue
-        reconvertidos += 1
-        entrada["md"] = None
-        if markdown is not None:
-            if _escribir_md(destino_r, origen_r, md, markdown):
-                entrada["md"] = md
-            else:
-                entrada["estado"], entrada["avisos"] = "no_soportado", [*entrada["avisos"], "escritura_fallida"]
-        nuevo[clave] = entrada
-
-    # Borra solo .md que el manifiesto previo dice haber escrito y que ya no corresponden a ninguno vigente.
-    vigentes = {e["md"] for e in nuevo.values() if e["md"]}
-    for e in previos.values():
-        md = e.get("md") if isinstance(e, dict) else None
-        if isinstance(md, str) and md not in vigentes:
-            p = _dentro(destino_r, origen_r, md)
-            if p is not None and p.suffix == ".md" and p.is_file():
-                p.unlink()
-
-    manifiesto: Manifiesto = {"version": __version__, "archivos": nuevo}
-    _escribir_atomico(
-        destino_r / "manifiesto.json",
-        json.dumps(manifiesto, sort_keys=True, ensure_ascii=False, indent=2) + "\n",
-    )
-    _log.info(
-        "carpeta archivos=%d reconvertidos=%d enlaces=%d",
-        len(nuevo), reconvertidos, len(enlaces),
-    )
-    return manifiesto
+def convertir_comprimido(
+    origen: Path,
+    destino: Path,
+    *,
+    limites: Limites | None = None,
+    procesos: int = 2,
+    reciclar_cada: int = 50,
+) -> Manifiesto:
+    """Expande un `.zip`, `.rar` o `.7z` en una carpeta temporal privada y convierte su contenido como
+    `convertir_carpeta`: mismo manifiesto, con las rutas internas del comprimido como claves. Si el
+    comprimido no se puede abrir, el manifiesto trae una sola entrada (su nombre) con el estado y el
+    aviso. Lanza ValueError si `origen` no es un comprimido. Necesita la misma guarda `__main__`."""
+    destino_r, previos, mismo_version = _preparar(procesos, reciclar_cada, destino)
+    limites = limites or Limites()
+    origen_r = Path(origen).resolve()
+    if not origen_r.is_file():
+        raise ValueError("origen debe ser un archivo comprimido existente")
+    if destino_r == origen_r:
+        raise ValueError("origen y destino no pueden solaparse")
+    datos, aviso = _leer_archivo(str(origen_r), limites)
+    if aviso == "archivo_grande":
+        raise ValueError("origen supera comprimido_entrada_bytes")
+    tipo = detectar_tipo(datos, origen_r.suffix.lower()) if datos is not None else ""
+    if datos is None or tipo not in COMPRIMIDOS:
+        raise ValueError("origen no es un comprimido zip, rar o 7z")
+    destino_r.mkdir(parents=True, exist_ok=True)
+    # origen_r es el propio archivo: _dentro nunca deja escribir ni borrar sobre el.
+    corrida = _Corrida(destino_r, origen_r, limites, procesos, reciclar_cada, previos, mismo_version)
+    corrida.desplegar(datos, tipo, _clave(origen_r.name), [], "", 1, con_entrada=False)
+    return corrida.cerrar()

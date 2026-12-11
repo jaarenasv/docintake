@@ -2,7 +2,7 @@
 los usuarios del README). Codigo de salida de `doctor` = `Diagnostico.codigo` (0 ok, 1 falta algo
 obligatorio, 2 solo falta osd); uso incorrecto = 64.
 
-`python -m docintake convertir <archivo|carpeta> --salida <dir> [--json]`: una linea por archivo con
+`python -m docintake convertir <archivo|carpeta|comprimido> --salida <dir> [--json]`: una linea por archivo con
 estado, ruta y avisos. Sale con 0 si todo quedo `ok` o `parcial`, 1 si no, 64 si la entrada o la
 salida no sirven."""
 
@@ -14,7 +14,8 @@ import os
 import sys
 from pathlib import Path
 
-from docintake import __version__, convertir, convertir_carpeta
+from docintake import Limites, __version__, convertir, convertir_carpeta, convertir_comprimido
+from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
 from docintake.doctor import SCRIPT_WINDOWS, URL_SCRIPT_WINDOWS, Diagnostico, diagnosticar_ocr
 
 _EX_USAGE = 64
@@ -72,10 +73,10 @@ def _parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="comando", required=True, metavar="{doctor,convertir}")
     doc = sub.add_parser("doctor", help="check the OCR components and show how to install what is missing")
     doc.add_argument("--json", action="store_true", help="print the diagnosis as JSON")
-    conv = sub.add_parser("convertir", help="convert a file or a folder to Markdown")
-    conv.add_argument("entrada", type=Path, help="file or folder to convert")
+    conv = sub.add_parser("convertir", help="convert a file, archive or folder to Markdown")
+    conv.add_argument("entrada", type=Path, help="file, archive or folder to convert")
     conv.add_argument("--salida", type=Path, required=True, help="output folder for the .md files")
-    conv.add_argument("--json", action="store_true", help="print the result (file) or the manifest (folder) as JSON")
+    conv.add_argument("--json", action="store_true", help="print the result (file) or the manifest (folder/archive) as JSON")
     return p
 
 
@@ -104,12 +105,51 @@ def _escribir(ruta: Path, texto: str) -> None:
         raise
 
 
+def _mostrar_manifiesto(manifiesto: dict, como_json: bool) -> int:
+    """Imprime el manifiesto (JSON o lineas) y devuelve el codigo de salida (0 si todo ok/parcial)."""
+    archivos = manifiesto["archivos"]
+    if como_json:
+        print(json.dumps(manifiesto, indent=2, ensure_ascii=False, sort_keys=True))
+    else:
+        for ruta in sorted(archivos):
+            e = archivos[ruta]
+            print(_linea(e["estado"], ruta, list(e["avisos"])))
+    return 0 if all(e["estado"] in ("ok", "parcial") for e in archivos.values()) else 1
+
+
+def _es_comprimido(ruta: Path) -> bool:
+    """zip, rar o 7z. Un .docx tambien empieza con PK: si la firma coincide se mira el archivo entero
+    (hasta el tope de comprimidos; uno mas grande lo rechaza `convertir_comprimido`)."""
+    with ruta.open("rb") as f:
+        cabecera = f.read(8)
+        if not es_comprimido_por_firma(cabecera):
+            return False
+        if ruta.stat().st_size > Limites().comprimido_entrada_bytes:
+            return True
+        f.seek(0)
+        return detectar_tipo(f.read(), ruta.suffix.lower()) in COMPRIMIDOS
+
+
 def _convertir(args: argparse.Namespace) -> int:
     """0 si todo salio `ok` o `parcial`, 1 si no; 64 si la entrada o la salida no sirven."""
     entrada, salida = args.entrada, args.salida
     if salida.exists() and not salida.is_dir():
         return _error(f"--salida is not a folder: {salida}")
+
     if entrada.is_file():
+        try:
+            comprimido = _es_comprimido(entrada)
+        except OSError as e:
+            print(f"python -m docintake: error: cannot read {_visible(str(entrada))}: {e.strerror}", file=sys.stderr)
+            return 1
+        if comprimido:
+            try:
+                manifiesto = convertir_comprimido(entrada, salida)
+            except ValueError as e:
+                return _error(str(e))
+            except OSError as e:
+                return _error(f"cannot use {salida}: {e.strerror}")
+            return _mostrar_manifiesto(manifiesto, args.json)
         try:
             r = convertir(entrada, entrada.name)
         except OSError as e:
@@ -131,22 +171,18 @@ def _convertir(args: argparse.Namespace) -> int:
         else:
             print(_linea(r.estado, entrada.name, list(r.avisos)))
         return 0 if r.estado in ("ok", "parcial") else 1
+
     if not entrada.is_dir():
-        return _error(f"not a file or folder: {entrada}")
+        return _error(f"not a file, archive or folder: {entrada}")
+
     try:
         manifiesto = convertir_carpeta(entrada, salida)
     except ValueError as e:
         return _error(str(e))
     except OSError as e:
         return _error(f"cannot use {salida}: {e.strerror}")
-    archivos = manifiesto["archivos"]
-    if args.json:
-        print(json.dumps(manifiesto, indent=2, ensure_ascii=False, sort_keys=True))
-    else:
-        for ruta in sorted(archivos):
-            e = archivos[ruta]
-            print(_linea(e["estado"], ruta, list(e["avisos"])))
-    return 0 if all(e["estado"] in ("ok", "parcial") for e in archivos.values()) else 1
+
+    return _mostrar_manifiesto(manifiesto, args.json)
 
 
 def main(argv: list[str] | None = None) -> int:

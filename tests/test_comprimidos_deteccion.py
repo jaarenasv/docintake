@@ -90,13 +90,11 @@ def test_comprimido_grande_no_se_rechaza_por_archivo_bytes(tmp_path):
     limites = Limites(archivo_bytes=1024)
     m = convertir_carpeta(origen, destino, limites=limites)
 
-    # El zip NO debe tener "archivo_grande" (debe tener "es_comprimido")
-    zip_rel = "grande.zip"
-    zip_clave = zip_rel  # _clave no cambia nombres ascii simples
-    entrada_zip = m["archivos"][zip_clave]
-    assert entrada_zip["estado"] == "no_soportado"
-    assert "es_comprimido" in entrada_zip["avisos"]
-    assert "archivo_grande" not in entrada_zip["avisos"]
+    # El zip usa su propio tope de entrada: se abre y se expande, sin "archivo_grande".
+    entrada_zip = m["archivos"]["grande.zip"]
+    assert entrada_zip["estado"] == "ok"
+    assert entrada_zip["avisos"] == ["comprimido_expandido"]
+    assert "grande.zip/data.bin" in m["archivos"]
 
     # El txt SI debe tener "archivo_grande"
     txt_rel = "grande.txt"

@@ -3,7 +3,7 @@
 __version__ = "0.2.2"
 
 from docintake import formatos, registro  # noqa: F401  (los formatos se registran al importarse)
-from docintake.carpeta import Manifiesto, convertir_carpeta
+from docintake.carpeta import Manifiesto, convertir_carpeta, convertir_comprimido
 from docintake.dato import como_dato
 from docintake.deteccion import detectar_tipo
 from docintake.doctor import Componente, Diagnostico, diagnosticar_ocr
@@ -34,6 +34,7 @@ __all__ = [
     "como_dato",
     "convertir",
     "convertir_carpeta",
+    "convertir_comprimido",
     "detectar_tipo",
     "diagnosticar_ocr",
     "ocr_disponible",
