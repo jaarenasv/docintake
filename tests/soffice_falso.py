@@ -15,6 +15,12 @@ if os.environ.get("FALSO_DORMIR"):
     with open(os.environ["FALSO_PIDS"], "w") as f:
         f.write(f"{{os.getpid()}} {{nieto.pid}}")
     time.sleep(60)
+if os.environ.get("FALSO_PERFIL"):
+    from urllib.request import url2pathname
+    from urllib.parse import urlparse
+    uri = next(a for a in args if a.startswith("-env:UserInstallation="))[len("-env:UserInstallation="):]
+    p = urlparse(uri)
+    shutil.copy(os.path.join(url2pathname(p.netloc + p.path), "user", "registrymodifications.xcu"), os.environ["FALSO_PERFIL"])
 formato = args[args.index("--convert-to") + 1]
 salida = args[args.index("--outdir") + 1]
 entrada = args[-1]

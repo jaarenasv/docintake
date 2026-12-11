@@ -73,6 +73,34 @@ def test_soffice_lento_se_corta(tmp_path, monkeypatch):
     assert esperar_muertos(vivos) == [], "quedaron procesos vivos"
 
 
+def _seguridad(xcu) -> dict[str, str]:
+    import xml.etree.ElementTree as ET
+
+    oor = "{http://openoffice.org/2001/registry}"
+    datos = {}
+    for item in ET.parse(xcu).getroot():
+        if item.get(f"{oor}path") == "/org.openoffice.Office.Common/Security/Scripting":
+            for prop in item:
+                datos[prop.get(f"{oor}name")] = prop.find("value").text
+    return datos
+
+
+ESPERADO = {
+    "DisableActiveContent": "true",
+    "BlockUntrustedRefererLinks": "true",
+    "DisableMacrosExecution": "true",
+    "MacroSecurityLevel": "3",
+}
+
+
+def test_soffice_arranca_con_perfil_seguro(tmp_path, monkeypatch):
+    copia = tmp_path / "perfil.xcu"
+    instalar_soffice(tmp_path, monkeypatch, _docx("x"))
+    monkeypatch.setenv("FALSO_PERFIL", str(copia))
+    convertir(OLE, "viejo.doc")
+    assert _seguridad(copia) == ESPERADO
+
+
 def _sin_soffice_en_sistema(tmp_path, monkeypatch, path: str):
     vacia = tmp_path / "vacia"
     vacia.mkdir(exist_ok=True)
@@ -139,6 +167,9 @@ def test_carpeta_reintenta_tras_instalar_libreoffice(tmp_path, monkeypatch):
 def test_doc_real(tmp_path):
     origen = tmp_path / "nuevo.docx"
     origen.write_bytes(_docx("contenido real convertido por LibreOffice"))
+    from docintake.formatos.legado import perfil_seguro
+
+    perfil_seguro(tmp_path / "perfil")
     perfil = (tmp_path / "perfil").as_uri()
     subprocess.run(
         [buscar_soffice(), "--headless", "--norestore", f"-env:UserInstallation={perfil}",
@@ -148,3 +179,5 @@ def test_doc_real(tmp_path):
     r = convertir(tmp_path / "nuevo.doc", "nuevo.doc")
     assert r.estado in ("ok", "parcial"), r.avisos
     assert "contenido real convertido por LibreOffice" in r.markdown
+    # LibreOffice reescribe el perfil al salir: si acepto la configuracion, sigue ahi.
+    assert _seguridad(tmp_path / "perfil" / "user" / "registrymodifications.xcu") == ESPERADO

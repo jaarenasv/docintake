@@ -211,7 +211,7 @@ docintake busca LibreOffice en la carpeta de instalación estándar de Windows y
 `libreoffice` en las carpetas absolutas del `PATH` (nunca en el directorio actual; en Windows solo un
 `.exe`); la variable `DOCINTAKE_SOFFICE` apunta a otro binario (vacía lo desactiva). Un `.doc` con
 contraseña no se abre: sale `no_soportado` + `conversion_fallida`. LibreOffice corre dentro del hijo aislado, con un perfil propio en la
-carpeta privada de trabajo y dentro del mismo tope de tiempo.
+carpeta privada de trabajo y dentro del mismo tope de tiempo. Ese perfil apaga lo que podría usar un documento hostil: el contenido OLE activo y el DDE, los enlaces de documentos sin confianza y las macros.
 
 | Caso | Resultado |
 |---|---|

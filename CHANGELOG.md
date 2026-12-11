@@ -12,7 +12,8 @@
 - `.doc`, `.xls` and `.ppt`, and the templates `.dot`, `.xlt`, `.pps` and `.pot` (`ole`), are
   converted through LibreOffice when it is installed (the standard Windows folder, `soffice` or
   `libreoffice` in the absolute folders of `PATH`, or `DOCINTAKE_SOFFICE`; never the current
-  folder), inside the isolated child and within the same time cap. New warnings:
+  folder), inside the isolated child, within the same time cap and with a private profile that
+  turns off active OLE content, DDE, links from untrusted documents and macros. New warnings:
   `convertido_con_libreoffice`, `requiere_libreoffice` (LibreOffice not found) and
   `ole_no_reconocido` (another extension).
 - README: how to read `parcial` through its warnings.

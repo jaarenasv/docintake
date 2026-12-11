@@ -59,6 +59,34 @@ def buscar_soffice() -> str | None:
     return None
 
 
+# El documento es de un tercero: LibreOffice no debe seguir sus enlaces (red o archivos locales), ni
+# activar OLE/DDE, ni correr macros. Claves de org.openoffice.Office.Common/Security/Scripting.
+_SEGURIDAD = {
+    "DisableActiveContent": "true",  # OLE incrustado activo y DDE
+    "BlockUntrustedRefererLinks": "true",  # enlaces de documentos fuera de las ubicaciones de confianza
+    "DisableMacrosExecution": "true",
+    "MacroSecurityLevel": "3",  # muy alta
+}
+
+
+def perfil_seguro(perfil: Path) -> None:
+    """Siembra el perfil privado de LibreOffice con la configuracion de seguridad antes de arrancarlo."""
+    usuario = perfil / "user"
+    usuario.mkdir(parents=True, exist_ok=True)
+    props = "".join(
+        f'<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
+        f'<prop oor:name="{k}" oor:op="fuse"><value>{v}</value></prop></item>\n'
+        for k, v in _SEGURIDAD.items()
+    )
+    (usuario / "registrymodifications.xcu").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<oor:items xmlns:oor="http://openoffice.org/2001/registry" '
+        'xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n'
+        f"{props}</oor:items>\n",
+        encoding="utf-8",
+    )
+
+
 def convertir_ole(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
     extension = opciones.get("extension", "")
     destino = DESTINO.get(extension)
@@ -72,6 +100,7 @@ def convertir_ole(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
     # nombres que empiezan con '-'.
     entrada = trabajo / f"entrada{extension}"
     entrada.write_bytes(datos)
+    perfil_seguro(trabajo / "perfil")
     # Quien corta a tiempo es el padre, matando el arbol entero (hijo, LibreOffice y sus procesos). Si
     # este timeout venciera antes, en Windows mataria solo el primer proceso y dejaria huerfanos al
     # resto: por eso es solo una red de seguridad, con margen.

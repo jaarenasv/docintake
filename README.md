@@ -208,7 +208,7 @@ docintake looks for LibreOffice in the standard Windows install folder, then for
 `libreoffice` in the absolute folders of `PATH` (never the current folder; on Windows only an
 `.exe`); the `DOCINTAKE_SOFFICE` variable points to another binary (empty turns it off). A `.doc`
 with a password does not open: it comes out `no_soportado` + `conversion_fallida`. LibreOffice runs inside the isolated child, with its own profile in the private
-working folder and within the same time cap.
+working folder and within the same time cap. That profile turns off what a hostile document could use: active OLE content and DDE, links from untrusted documents, and macros.
 
 | Case | Result |
 |---|---|
