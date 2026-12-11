@@ -130,6 +130,7 @@ def convertir(
         salida = ejecutar_aislado(
             fn, contenido, limites,
             {"contrasena": contrasena, "registro": dict(registro._CONVERSORES),
+             "extension": os.path.splitext(nombre)[1].lower(),  # el conversor OLE decide el formato por ella
              "fin": inicio + limites.segundos,  # plazo absoluto (monotonic) para todo el archivo
              "trabajo": trabajo},
             segundos=limites.segundos, memoria_bytes=MEMORIA_POR_DEFECTO,

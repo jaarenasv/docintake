@@ -5,4 +5,4 @@ contexto `spawn` el hijo importa el modulo del conversor al deserializarlo, asi 
 de que el registro del padre exista en el hijo.
 """
 
-from docintake.formatos import eml, imagen, markitdown_, pdf, pptx, xlsx  # noqa: E402,F401
+from docintake.formatos import eml, imagen, legado, markitdown_, pdf, pptx, xlsx  # noqa: E402,F401

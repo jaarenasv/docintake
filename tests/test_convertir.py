@@ -48,9 +48,10 @@ def test_imagen_corrupta_no_soportada():
     assert "imagen_corrupta" in r.avisos
 
 
-def test_ole_no_soportado():
+def test_ole_no_soportado(monkeypatch):
+    monkeypatch.setenv("DOCINTAKE_SOFFICE", "")  # sin LibreOffice (con el, ver test_legado.py)
     r = convertir(OLE, "viejo.doc")
-    assert r.estado == "no_soportado"
+    assert r.estado == "no_soportado" and "requiere_libreoffice" in r.avisos
     assert r.procedencia.tipo == "ole"
     assert "extension_no_coincide" not in r.avisos
 

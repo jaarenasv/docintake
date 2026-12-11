@@ -45,6 +45,10 @@ jobs:
           bash scripts/instalar-ocr.sh | tee "$RUNNER_TEMP/segunda.txt"
           grep -q "Nothing to install" "$RUNNER_TEMP/segunda.txt"
 
+      - name: "Instalar LibreOffice Writer (solo ubuntu; para test_doc_real)"
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends libreoffice-writer-nogui
+
       - name: "Diagnostico de OCR (ubuntu: todo instalado)"
         if: runner.os == 'Linux'
         run: uv run --no-sync python -m docintake doctor
