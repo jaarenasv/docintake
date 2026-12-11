@@ -188,7 +188,11 @@ def _leer_archivo(ruta: str, limites: Limites) -> tuple[bytes | None, str | None
             if st.st_size > tope:
                 return None, "archivo_grande"  # sin leer el resto
             f.seek(0)
-            return f.read(tope + 1), None
+            datos = f.read(tope + 1)
+        # Un .docx tambien empieza con PK: el tope mayor solo vale si de verdad es zip, rar o 7z.
+        if len(datos) > limites.archivo_bytes and detectar_tipo(datos, os.path.splitext(ruta)[1].lower()) not in COMPRIMIDOS:
+            return None, "archivo_grande"
+        return datos, None
     except OSError:
         return None, "no_legible"
     finally:
@@ -297,12 +301,18 @@ def _estado_de(aviso: str) -> str:
 def _extraer(datos: bytes, tipo: str, temporal: Path, limites: Limites) -> comprimidos.Extraccion:
     """Extrae en `temporal/arbol` dentro de un hijo aislado; una falla del hijo sale como aviso."""
     arbol, trabajo = temporal / "arbol", temporal / "trabajo"
-    arbol.mkdir()
-    trabajo.mkdir()
-    salida = ejecutar_aislado(
-        comprimidos.extraer, datos, tipo, arbol, trabajo, limites, time.monotonic() + limites.segundos,
-        segundos=limites.segundos, memoria_bytes=MEMORIA_POR_DEFECTO,
-    )  # fmt: skip
+    try:
+        arbol.mkdir()
+        trabajo.mkdir()
+    except OSError:
+        return comprimidos.Extraccion([], {}, "sin_espacio_temporal")
+    try:
+        salida = ejecutar_aislado(
+            comprimidos.extraer, datos, tipo, arbol, trabajo, limites, time.monotonic() + limites.segundos,
+            segundos=limites.segundos, memoria_bytes=MEMORIA_POR_DEFECTO,
+        )  # fmt: skip
+    except OSError:  # sin procesos o sin memoria para lanzar el hijo: falla del entorno, no del documento
+        return comprimidos.Extraccion([], {}, "arranque_fallido")
     if isinstance(salida, Falla):
         return comprimidos.Extraccion([], {}, _FALLAS.get(salida.codigo, ("", "conversion_fallida"))[1])
     return salida

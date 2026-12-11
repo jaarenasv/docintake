@@ -6,12 +6,14 @@ Un conversor es una funcion de MODULO (picklable) `(datos, contexto) -> Conversi
 
 from __future__ import annotations
 
+import importlib
 import math
 import re
 import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
+from typing import Any
 from pathlib import Path
 
 from docintake.tipos import Estado, Limites, Tramo
@@ -145,22 +147,40 @@ def obtener(tipo: str) -> Conversor | None:
 
 
 def estado() -> dict:
-    """Devuelve una copia del estado actual del registro."""
+    """Copia del registro. Los conversores van como (modulo, nombre) y no como funciones: asi un
+    conversor que otro proceso no puede importar no rompe el arranque de los demas."""
     return {
-        "conversores": dict(_CONVERSORES),
+        "conversores": {tipo: (fn.__module__, fn.__qualname__) for tipo, fn in _CONVERSORES.items()},
         "firmas": dict(_FIRMAS),
         "extensiones": dict(_EXTENSIONES_REGISTRADAS),
     }
+
+
+def _resolver(referencia: tuple[str, str]) -> Callable:
+    modulo, nombre = referencia
+    objeto: Any = importlib.import_module(modulo)
+    for parte in nombre.split("."):
+        objeto = getattr(objeto, parte)
+    return objeto
 
 
 def restaurar(estado_dict: dict) -> None:
     """Restaura el registro a partir de un estado devuelto por ``estado()``.
 
     No reasigna los diccionarios globales; hace ``clear`` + ``update`` para que
-    otros modulos que referencian los mismos objetos vean el cambio.
+    otros modulos que referencian los mismos objetos vean el cambio. Un conversor que no se puede
+    importar aqui (p. ej. definido en un notebook) se omite: ese tipo sale sin conversor, el resto
+    sigue; un tipo interno conserva el conversor interno.
     """
+    conversores: dict[str, Callable] = {}
+    for tipo, referencia in estado_dict.get("conversores", {}).items():
+        try:
+            conversores[tipo] = _resolver(referencia)
+        except Exception:  # noqa: BLE001 - cualquier fallo al importar deja solo ese tipo sin conversor
+            if tipo in _INTERNOS and tipo in _CONVERSORES:
+                conversores[tipo] = _CONVERSORES[tipo]
     _CONVERSORES.clear()
-    _CONVERSORES.update(estado_dict.get("conversores", {}))
+    _CONVERSORES.update(conversores)
     _FIRMAS.clear()
     _FIRMAS.update(estado_dict.get("firmas", {}))
     _EXTENSIONES_REGISTRADAS.clear()

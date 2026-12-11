@@ -304,7 +304,8 @@ if __name__ == "__main__":
 nested function): it runs in the isolated child with the same caps as internal converters.
 `extensiones` (each starts with "." and has at least 2 characters) and `firma` (2 to 64 bytes from
 the start of the file) are for new types. Detection order: registered signatures, then internal
-detection, then registered extensions. Registering an existing type raises `ValueError` unless
+detection, then registered extensions (these also win over a plain zip, so `.odt` or `.epub` can
+have their own converter). Registering an existing type raises `ValueError` unless
 `reemplazar=True`; replacing an internal type does not accept extensions or signature. Usage errors:
 `ValueError` or `TypeError`.
 

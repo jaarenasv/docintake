@@ -308,3 +308,40 @@ def test_7z_falso_listado_falla_con_clave(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setenv("FALSO_CODIGO", "2")
     res = _llamar(b"7z\xbc\xaf\x27\x1c" + b"\x00" * 20, "7z", tmp_path)
     assert res.aviso == "cifrado"
+
+
+def test_zip_entrada_no_escribible_no_tumba_el_resto(tmp_path: Path):
+    # `a.txt` como archivo y como carpeta a la vez: la segunda no se puede escribir.
+    res = _llamar(_zip([("a.txt", b"A"), ("a.txt/x.txt", b"X"), ("b.txt", b"B")]), "zip", tmp_path)
+    assert res.aviso is None
+    assert res.archivos == ["a.txt", "b.txt"]
+    assert res.omitidos == {"a.txt/x.txt": "no_extraido"}
+
+
+def test_7z_falso_sin_tamano_es_corrupto(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from sietez_falso import instalar_7z
+    instalar_7z(tmp_path, monkeypatch)
+    monkeypatch.setenv("FALSO_LISTADO", "Path = x.7z\nType = 7z\n\n----------\n"
+                       "Path = a.txt\nFolder = -\nSize = \nAttributes = A\nEncrypted = -\n\n")
+    assert _llamar(b"7z\xbc\xaf\x27\x1c" + b"\x00" * 20, "7z", tmp_path).aviso == "comprimido_corrupto"
+
+
+def test_7z_falso_enlace_a_carpeta(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from sietez_falso import instalar_7z
+    instalar_7z(tmp_path, monkeypatch)
+    monkeypatch.setenv("FALSO_LISTADO", "Path = x.7z\nType = 7z\n\n----------\n"
+                       "Path = sub\nFolder = +\nSize = 0\nAttributes = D\nSymbolic Link = /etc\n\n")
+    assert _llamar(b"7z\xbc\xaf\x27\x1c" + b"\x00" * 20, "7z", tmp_path).aviso == "enlace_en_comprimido"
+
+
+def test_7z_falso_carpeta_con_otras_mayusculas(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # En Windows 7-Zip mete `dir/b.txt` en la carpeta `Dir/` ya creada: se entrega, no sale `no_extraido`.
+    from sietez_falso import instalar_7z
+    instalar_7z(tmp_path, monkeypatch)
+    monkeypatch.setenv("FALSO_LISTADO", "Path = x.7z\nType = 7z\n\n----------\n"
+                       + _entrada_7z("Dir/a.txt") + _entrada_7z("dir/b.txt"))
+    monkeypatch.setenv("FALSO_CREAR", '[["Dir/a.txt", "archivo"], ["Dir/b.txt", "archivo"]]')
+    res = _llamar(b"7z\xbc\xaf\x27\x1c" + b"\x00" * 20, "7z", tmp_path)
+    assert res.aviso is None
+    assert res.archivos == ["Dir/a.txt", "Dir/b.txt"]
+    assert res.omitidos == {}

@@ -177,11 +177,17 @@ def _extraer_zip_abierto(z: zipfile.ZipFile, destino: Path, limites: Limites,
             validas.append((info, ruta))
 
     real = 0
+    escritas: list[str] = []
     for info, ruta in validas:
         salida = destino / ruta
-        salida.parent.mkdir(parents=True, exist_ok=True)
+        try:  # un nombre que este sistema no admite (`?` en Windows, choque archivo/carpeta) no tumba el resto
+            salida.parent.mkdir(parents=True, exist_ok=True)
+            f = open(salida, "xb")
+        except OSError:
+            omitidos[ruta] = "no_extraido"
+            continue
         leido = 0
-        with z.open(info) as origen, open(salida, "wb") as f:
+        with z.open(info) as origen, f:
             while bloque := origen.read(_BLOQUE):
                 _plazo(fin)
                 leido += len(bloque)
@@ -189,7 +195,11 @@ def _extraer_zip_abierto(z: zipfile.ZipFile, destino: Path, limites: Limites,
                 if leido > info.file_size or real > limites.comprimido_bytes:
                     raise _Falla("comprimido_demasiado_grande")  # el zip mintio sobre su tamano
                 f.write(bloque)
-    return [ruta for _, ruta in validas], omitidos
+        if salida.is_file() and not salida.is_symlink():
+            escritas.append(ruta)
+        else:  # nombre reservado de Windows (NUL, CON...): fue a un dispositivo
+            omitidos[ruta] = "no_extraido"
+    return escritas, omitidos
 
 
 # --- rar y 7z: 7-Zip externo ---------------------------------------------------------------------
@@ -278,18 +288,21 @@ def _extraer_con_7zip(datos: bytes, tipo: str, destino: Path, trabajo: Path, lim
     total = [0]
     for entrada in entradas:
         _plazo(fin)
-        atributos = entrada.get("attributes", "")
-        if not entrada.get("path") or entrada.get("folder") == "+" or atributos.startswith("D"):
-            continue
+        if not entrada.get("path"):
+            raise _Falla("comprimido_corrupto")  # un bloque sin ruta es un listado que no se entiende
         ruta = _ruta_segura(entrada["path"])
         if ruta is None:
             raise _Falla("ruta_insegura")
-        if _es_enlace(entrada):
+        if _es_enlace(entrada):  # antes de saltar carpetas: un enlace a carpeta tambien cuenta
             raise _Falla("enlace_en_comprimido")
+        if entrada.get("folder") == "+" or entrada.get("attributes", "").startswith("D"):
+            continue
         if entrada.get("encrypted") == "+":
             raise _Falla("cifrado")
         tamano = entrada.get("size", "")
-        if _aceptar(ruta, int(tamano) if tamano.isdigit() else 0, vistos, omitidos, total, limites):
+        if not tamano.isdigit():
+            raise _Falla("comprimido_corrupto")  # sin tamano no hay tope antes de extraer
+        if _aceptar(ruta, int(tamano), vistos, omitidos, total, limites):
             validas.append(ruta)
 
     extraccion = _correr([programa, "x", "-y", "-aos", "-sccUTF-8", "-bso0", "-bsp0",
@@ -325,11 +338,24 @@ def _revisar_destino(destino: Path, validas: list[str], limites: Limites) -> tup
             if len(en_disco) > limites.comprimido_archivos:
                 raise _Falla("demasiados_archivos")
 
-    archivos = [ruta for ruta in validas if ruta in en_disco]
-    faltan = {ruta: "no_extraido" for ruta in validas if ruta not in en_disco}
+    # En un sistema sin mayusculas, `dir/b.pdf` queda dentro de la carpeta `Dir/` ya creada: se
+    # reconoce por casefold y se entrega con el nombre que quedo en disco.
+    plegado: dict[str, str] = {}
+    for ruta in en_disco:
+        plegado.setdefault(ruta.casefold(), ruta)
+    archivos: list[str] = []
+    faltan: dict[str, str] = {}
+    tomadas: set[str] = set()
+    for ruta in validas:
+        real = ruta if ruta in en_disco else plegado.get(ruta.casefold())
+        if real is None or real in tomadas:
+            faltan[ruta] = "no_extraido"
+            continue
+        archivos.append(real)
+        tomadas.add(real)
     buenas = {ruta.casefold(): en_disco[ruta] for ruta in archivos}
     for ruta, camino in en_disco.items():
-        if ruta in archivos:
+        if ruta in tomadas:
             continue
         buena = buenas.get(ruta.casefold())
         if buena is None:

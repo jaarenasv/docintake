@@ -132,3 +132,23 @@ if __name__ == "__main__":
         capture_output=True, text=True, timeout=120, encoding="utf-8"
     )
     assert result.stdout.strip() == "ok", result.stderr
+
+
+def test_extension_registrada_gana_a_zip_generico():
+    import io
+    import zipfile
+    registro.registrar("odt", cp.dwg_de_prueba, extensiones=[".odt"])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("content.xml", "<x/>")
+    from docintake.deteccion import detectar_tipo
+    assert detectar_tipo(buf.getvalue(), ".odt") == "odt"
+    assert detectar_tipo(buf.getvalue(), ".zip") == "zip"
+
+
+def test_restaurar_omite_conversor_que_no_se_importa():
+    estado = registro.estado()
+    estado["conversores"]["fantasma"] = ("modulo_que_no_existe_xyz", "conv")
+    registro.restaurar(estado)
+    assert registro.obtener("fantasma") is None
+    assert registro.obtener("pdf") is not None

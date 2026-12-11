@@ -302,3 +302,27 @@ def test_rerun_interna_sin_md_reextrae(tmp_path):
 def test_requiere_7zip_se_reintenta():
     from docintake.carpeta import _REINTENTAR
     assert "requiere_7zip" in _REINTENTAR
+
+
+def _docx_grande(tamano: int) -> bytes:
+    import io
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+        z.writestr("word/document.xml", "<w:document/>")
+        z.writestr("relleno.bin", os.urandom(tamano))
+    return buf.getvalue()
+
+
+def test_docx_grande_respeta_archivo_bytes(tmp_path):
+    # La firma PK no basta para usar el tope de comprimidos: un .docx sigue con archivo_bytes.
+    from docintake import Limites, convertir
+    origen = tmp_path / "in"
+    origen.mkdir()
+    (origen / "informe.docx").write_bytes(_docx_grande(4096))
+    limites = Limites(archivo_bytes=1024)
+    r = convertir(origen / "informe.docx", "informe.docx", limites=limites)
+    assert (r.estado, list(r.avisos)) == ("rechazado", ["archivo_grande"])
+    m = convertir_carpeta(origen, tmp_path / "out", limites=limites)
+    assert m["archivos"]["informe.docx"]["estado"] == "rechazado"
+    assert m["archivos"]["informe.docx"]["avisos"] == ["archivo_grande"]

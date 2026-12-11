@@ -309,7 +309,8 @@ if __name__ == "__main__":
 (no lambda ni función anidada): corre en el hijo aislado con los mismos topes que los conversores
 internos. `extensiones` (cada una empieza con "." y tiene al menos 2 caracteres) y `firma` (2 a 64
 bytes del inicio del archivo) sirven para tipos nuevos. Orden de detección: firmas registradas, luego
-la detección interna, luego extensiones registradas. Registrar un tipo que ya existe lanza `ValueError`
+la detección interna, luego extensiones registradas (estas también ganan sobre un zip genérico: así
+`.odt` o `.epub` pueden tener su propio conversor). Registrar un tipo que ya existe lanza `ValueError`
 salvo `reemplazar=True`; reemplazar un tipo interno no acepta extensiones ni firma. Errores de uso:
 `ValueError` o `TypeError`.
 

@@ -113,6 +113,10 @@ def convertir(
 
     ext = os.path.splitext(nombre)[1].lower()
     tipo = detectar_tipo(contenido, ext)
+    if tipo not in COMPRIMIDOS and len(contenido) > limites.archivo_bytes:
+        # El tope mayor de la firma PK solo vale para un zip de verdad, no para un .docx.
+        return _final(nombre, sha, tipo, len(contenido), inicio,
+                      "rechazado", ["archivo_grande"])  # fmt: skip
     avisos: list[str] = []
     esperado = _EXTENSIONES.get(ext) or registro._EXTENSIONES_REGISTRADAS.get(ext)
     if esperado is not None and esperado != tipo:

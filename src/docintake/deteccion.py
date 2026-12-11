@@ -30,7 +30,7 @@ def detectar_tipo(datos: bytes, extension: str = "") -> str:
     Orden de deteccion:
     1. Firmas registradas (la mas larga primero) con ``datos.startswith``.
     2. Deteccion interna actual (PDF, ZIP/OOXML, OLE, imagenes, texto).
-    3. Si (2) da "desconocido", busca en extensiones registradas.
+    3. Si (2) da "desconocido" o un zip generico, la extension registrada manda.
     """
     try:
         return _detectar(datos, extension)
@@ -46,13 +46,12 @@ def _detectar(datos: bytes, extension: str) -> str:
 
     # 2) deteccion interna
     tipo = _detectar_interno(datos)
-    if tipo != "desconocido":
-        return tipo
-
-    # 3) extension registrada
-    if extension:
-        return registro._EXTENSIONES_REGISTRADAS.get(extension.lower(), "desconocido")
-    return "desconocido"
+    registrado = registro._EXTENSIONES_REGISTRADAS.get(extension.lower()) if extension else None
+    # 3) extension registrada: si no se reconocio, o si es un zip generico (.odt, .epub, .kmz son
+    # zip por dentro; sin esto un conversor registrado para ellos nunca correria).
+    if registrado is not None and tipo in ("desconocido", "zip"):
+        return registrado
+    return tipo
 
 
 def _detectar_interno(datos: bytes) -> str:
