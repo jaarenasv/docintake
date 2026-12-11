@@ -10,7 +10,7 @@ import time
 import pytest
 
 import docintake
-from docintake import Componente, Diagnostico, diagnosticar_ocr, ocr_disponible
+from docintake import Componente, Diagnostico, diagnosticar, diagnosticar_ocr, ocr_disponible
 from docintake import doctor
 from ocr_falso import aislar, instalar_falsos, instalar_gs, quitar, quitar_ghostscript
 
@@ -253,5 +253,49 @@ def test_sistema_detectado():
 
 
 def test_exportadas():
-    for nombre in ("diagnosticar_ocr", "Diagnostico", "Componente"):
+    for nombre in ("diagnosticar", "diagnosticar_ocr", "Diagnostico", "Componente"):
         assert nombre in docintake.__all__
+
+
+def test_diagnosticar_incluye_herramientas(bin_falso, monkeypatch):
+    monkeypatch.setenv("DOCINTAKE_7Z", "")
+    monkeypatch.setenv("DOCINTAKE_SOFFICE", "")
+    d = docintake.diagnosticar()
+    assert tuple(c.nombre for c in d.componentes)[-2:] == ("libreoffice", "7zip")
+    assert d.codigo == diagnosticar_ocr().codigo
+
+
+@pytest.mark.parametrize("sistema, comando", [
+    ("linux", "sudo apt-get install 7zip 7zip-rar"),
+    ("macos", "brew install sevenzip"),
+    ("windows", "winget install 7zip.7zip"),
+])
+def test_7zip_falta_comando_por_sistema(bin_falso, monkeypatch, sistema, comando):
+    monkeypatch.setenv("DOCINTAKE_7Z", "")
+    d = diagnosticar(sistema=sistema)
+    c = _por_nombre(d)["7zip"]
+    assert c.estado == "opcional_falta"
+    assert c.comando == comando
+
+
+def test_codigo_ignora_herramientas(bin_falso, monkeypatch):
+    monkeypatch.setenv("DOCINTAKE_7Z", "")
+    monkeypatch.setenv("DOCINTAKE_SOFFICE", "")
+    assert diagnosticar().codigo == 0
+
+
+def test_detalle_nombra_nanazip(bin_falso, tmp_path, monkeypatch):
+    from ocr_falso import _instalar
+    nz = tmp_path / "nz"
+    nz.mkdir()
+    plantilla = "#!{py}\nimport sys\nprint('NanaZip 7.0, version 2610.2')\nsys.exit(0)\n"
+    _instalar(nz, "NanaZipC", plantilla)
+    if os.name == "nt":
+        ruta = nz / "NanaZipC.cmd"
+    else:
+        ruta = nz / "NanaZipC"
+    monkeypatch.setenv("DOCINTAKE_7Z", str(ruta))
+    d = diagnosticar()
+    c = _por_nombre(d)["7zip"]
+    assert c.estado == "ok"
+    assert "NanaZip 7.0" in c.detalle

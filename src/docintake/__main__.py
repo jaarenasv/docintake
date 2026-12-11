@@ -1,5 +1,5 @@
-"""`python -m docintake doctor [--json]`: diagnostico del OCR. La salida es en ingles (la CLI es para
-los usuarios del README). Codigo de salida de `doctor` = `Diagnostico.codigo` (0 ok, 1 falta algo
+"""`python -m docintake doctor [--json]`: diagnostico del OCR y ademas informa LibreOffice y 7-Zip,
+que no cambian el codigo de salida. Codigo de salida de `doctor` = `Diagnostico.codigo` (0 ok, 1 falta algo
 obligatorio, 2 solo falta osd); uso incorrecto = 64.
 
 `python -m docintake convertir <archivo|carpeta|comprimido> --salida <dir> [--json]`: una linea por archivo con
@@ -16,7 +16,7 @@ from pathlib import Path
 
 from docintake import Limites, __version__, convertir, convertir_carpeta, convertir_comprimido
 from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
-from docintake.doctor import SCRIPT_WINDOWS, URL_SCRIPT_WINDOWS, Diagnostico, diagnosticar_ocr
+from docintake.doctor import SCRIPT_WINDOWS, URL_SCRIPT_WINDOWS, Diagnostico, diagnosticar
 
 _EX_USAGE = 64
 _ETIQUETA = {"ok": "[ok]", "falta": "[missing]", "opcional_falta": "[optional]"}
@@ -71,7 +71,7 @@ def _texto(d: Diagnostico) -> str:
 def _parser() -> argparse.ArgumentParser:
     p = _Parser(prog="python -m docintake")
     sub = p.add_subparsers(dest="comando", required=True, metavar="{doctor,convertir}")
-    doc = sub.add_parser("doctor", help="check the OCR components and show how to install what is missing")
+    doc = sub.add_parser("doctor", help="check the OCR components, LibreOffice and 7-Zip, and show how to install what is missing")
     doc.add_argument("--json", action="store_true", help="print the diagnosis as JSON")
     conv = sub.add_parser("convertir", help="convert a file, archive or folder to Markdown")
     conv.add_argument("entrada", type=Path, help="file, archive or folder to convert")
@@ -194,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.comando == "convertir":
         return _convertir(args)
-    d = diagnosticar_ocr()
+    d = diagnosticar()
     if args.json:
         print(json.dumps(d.to_json(), indent=2))
     else:
