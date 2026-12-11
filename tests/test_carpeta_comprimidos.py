@@ -227,3 +227,78 @@ def test_convertir_comprimido_rechaza_no_comprimido(tmp_path):
 
     with pytest.raises(ValueError, match="origen no es un comprimido zip, rar o 7z"):
         convertir_comprimido(txt_path, out_dir)
+
+
+def test_rerun_zip_sin_cambios_conserva_internas(tmp_path, monkeypatch):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    in_dir.mkdir()
+    out_dir.mkdir()
+
+    zip_bytes = _zip({"a.csv": b"x,y\n1,2\n"})
+    zip_path = in_dir / "bases.zip"
+    zip_path.write_bytes(zip_bytes)
+
+    m1 = convertir_carpeta(in_dir, out_dir)
+
+    def falla(*args, **kwargs):
+        raise AssertionError("no debe re-extraer")
+
+    import docintake.carpeta
+    monkeypatch.setattr(docintake.carpeta, "_extraer", falla)
+
+    m2 = convertir_carpeta(in_dir, out_dir)
+
+    assert m2 == m1
+    md_path = out_dir / m2["archivos"]["bases.zip/a.csv"]["md"]
+    assert md_path.is_file()
+
+
+def test_rerun_zip_cambiado_reemplaza_internas(tmp_path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    in_dir.mkdir()
+    out_dir.mkdir()
+
+    zip_bytes = _zip({"a.csv": b"x,y\n1,2\n"})
+    zip_path = in_dir / "bases.zip"
+    zip_path.write_bytes(zip_bytes)
+
+    m1 = convertir_carpeta(in_dir, out_dir)
+    md_viejo = out_dir / m1["archivos"]["bases.zip/a.csv"]["md"]
+
+    # Reescribir el zip con contenido diferente
+    zip_bytes2 = _zip({"b.csv": b"x,y\n3,4\n"})
+    zip_path.write_bytes(zip_bytes2)
+
+    m2 = convertir_carpeta(in_dir, out_dir)
+
+    assert "bases.zip/a.csv" not in m2["archivos"]
+    assert "bases.zip/b.csv" in m2["archivos"]
+    assert not md_viejo.exists()
+
+
+def test_rerun_interna_sin_md_reextrae(tmp_path):
+    in_dir = tmp_path / "in"
+    out_dir = tmp_path / "out"
+    in_dir.mkdir()
+    out_dir.mkdir()
+
+    zip_bytes = _zip({"a.csv": b"x,y\n1,2\n"})
+    zip_path = in_dir / "bases.zip"
+    zip_path.write_bytes(zip_bytes)
+
+    m1 = convertir_carpeta(in_dir, out_dir)
+    md_path = out_dir / m1["archivos"]["bases.zip/a.csv"]["md"]
+    assert md_path.is_file()
+    md_path.unlink()
+
+    m2 = convertir_carpeta(in_dir, out_dir)
+
+    md_path2 = out_dir / m2["archivos"]["bases.zip/a.csv"]["md"]
+    assert md_path2.is_file()
+
+
+def test_requiere_7zip_se_reintenta():
+    from docintake.carpeta import _REINTENTAR
+    assert "requiere_7zip" in _REINTENTAR

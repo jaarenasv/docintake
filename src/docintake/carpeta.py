@@ -232,19 +232,31 @@ def _dentro(destino: Path, origen: Path, md: Any) -> Path | None:
     return p
 
 
+def _es_expandido(e: dict[str, Any]) -> bool:
+    """True si la entrada es un comprimido expandido reutilizable (ok, sin md, aviso comprimido_expandido)."""
+    return (
+        isinstance(e, dict)
+        and e.get("estado") == "ok"
+        and e.get("md") is None
+        and "comprimido_expandido" in e.get("avisos", [])
+    )
+
+
 def _resultado_final(e: dict[str, Any], md: str, destino: Path, origen: Path) -> bool:
     """El resultado previo se puede reutilizar: ok/parcial con su .md presente, o un estado final sin .md.
     No son finales y se reintentan: una escritura fallida, lo que dependia de un programa que faltaba
     (LibreOffice, OCR) y los fallos pasajeros del entorno (arranque, directorio temporal)."""
     if not isinstance(e["avisos"], list) or not isinstance(e["estado"], str):
         return False
+    if _es_expandido(e):
+        return True  # sus internas se revisan aparte (_Corrida._internas)
     if e["estado"] in ("ok", "parcial"):
         return e["md"] == md and (_dentro(destino, origen, md) or Path("/-")).is_file()
     return e["md"] is None and not _REINTENTAR.intersection(e["avisos"])
 
 
 _REINTENTAR = frozenset(
-    {"escritura_fallida", "requiere_libreoffice", "ocr_no_disponible", "arranque_fallido", "sin_espacio_temporal"}
+    {"escritura_fallida", "requiere_libreoffice", "ocr_no_disponible", "arranque_fallido", "sin_espacio_temporal", "requiere_7zip"}
 )
 
 
@@ -322,6 +334,23 @@ class _Corrida:
         self.reconvertidos = 0
         self.enlaces = 0
 
+    def _internas(self, clave: str) -> dict[str, dict] | None:
+        """Devuelve las entradas internas de un comprimido expandido previo si todas son reutilizables; si no, None."""
+        prefijo = clave + "/"
+        internas: dict[str, dict] = {}
+        for k, e in self.previos.items():
+            if not k.startswith(prefijo):
+                continue
+            if not (
+                isinstance(e, dict)
+                and set(e.keys()) == {"sha256", "estado", "avisos", "md"}
+            ):
+                return None
+            if not _resultado_final(e, e["md"], self.destino_r, self.origen_r):
+                return None
+            internas[k] = e
+        return internas
+
     def arbol(self, base: Path, prefijo: str, profundidad: int) -> None:
         """Procesa el arbol bajo `base` (ya resuelto) con prefijo de clave `prefijo`."""
         archivos, enlaces, ilegibles = _listar(base)
@@ -341,7 +370,11 @@ class _Corrida:
                 and isinstance(e["sha256"], str) and e["sha256"]
                 and _resultado_final(e, md, self.destino_r, self.origen_r)
             ):  # fmt: skip
-                sha_previo = e["sha256"]
+                if _es_expandido(e):
+                    if self._internas(clave) is not None:
+                        sha_previo = e["sha256"]
+                else:
+                    sha_previo = e["sha256"]
             sha_previos[rel] = sha_previo
             trabajos.append((rel, clave, md))
 
@@ -391,6 +424,17 @@ class _Corrida:
             entrada, markdown, igual = out
             if igual:
                 self.nuevo[clave] = self.previos[clave]
+                if _es_expandido(self.previos[clave]):
+                    internas = self._internas(clave)
+                    if internas is not None:
+                        for k_int, e_int in internas.items():
+                            self.nuevo[k_int] = e_int
+                            md_int = e_int.get("md")
+                            if isinstance(md_int, str):
+                                self.reservados.add(md_int.casefold())
+                                partes = md_int.split("/")
+                                for i in range(len(partes) - 1):
+                                    self.dirs.add("/".join(partes[: i + 1]).casefold())
                 continue
             self.reconvertidos += 1
             entrada["md"] = None
