@@ -6,7 +6,8 @@
 
 Convert documents (PDF, DOCX, XLSX, PPTX, email, HTML, CSV and images) to Markdown with provenance:
 `sha256`, the type detected from the content, pages or sheets, and blocks that locate each span in
-the original. It is the input direction (document to Markdown).
+the original. It is the input direction (document to Markdown). Old `.doc`, `.xls` and `.ppt` files
+are converted too when LibreOffice is installed (see [Legacy Office files](#legacy-office-files)).
 
 - No network access and no database. Everything installs from PyPI; OCR is optional and uses system
   binaries (see [OCR](#ocr)).
@@ -64,7 +65,7 @@ read it, then run it. Do not pipe a download straight into a shell.
 Linux and macOS:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.1/scripts/instalar-ocr.sh
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.2/scripts/instalar-ocr.sh
 bash instalar-ocr.sh
 ```
 
@@ -72,7 +73,7 @@ Windows (PowerShell):
 
 ```
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.1/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.2/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
@@ -137,8 +138,12 @@ if __name__ == "__main__":
     prompt_doc = como_dato(r)
 ```
 
-Conversions run in a child process started with `spawn` on every operating system, so a script
-needs the `if __name__ == "__main__":` guard.
+**Put the calls under `if __name__ == "__main__":`.** Conversions run in a child process started
+with `spawn` on every operating system, and that child imports your script again. Without the guard,
+`convertir` and `convertir_carpeta` raise `RuntimeError` at once, with a message that names the
+guard (before 0.2.2 each file waited for the whole time cap and came out `rechazado`). If a child
+still does not answer within 30 s of starting, the file comes out `rechazado` with
+`arranque_fallido`.
 
 - `r.estado`: `"ok"` | `"parcial"` | `"requiere_ocr"` | `"no_soportado"` | `"rechazado"` (see below).
 - `r.procedencia`: `nombre`, `sha256`, `tipo`, `bytes`, `paginas`, `hojas`, `version_docintake`.
@@ -192,6 +197,41 @@ except RenderFallido as e:
 For pages that the text does not cover (drawings, scans). Misuse (`dpi` outside 1..300, empty or
 non-existent pages) raises `ValueError`.
 
+### Legacy Office files
+
+`.doc`, `.xls` and `.ppt` (the binary format before 2007, detected as `ole`) are converted through
+LibreOffice when it is installed: first to `.docx`, `.xlsx` or `.pptx`, then as usual, and the result
+carries `convertido_con_libreoffice`. docintake looks for `soffice` or `libreoffice` in `PATH` and in
+the standard Windows install folder; the `DOCINTAKE_SOFFICE` variable points to another binary (empty
+turns it off). LibreOffice runs inside the isolated child, with its own profile in the private
+working folder and within the same time cap.
+
+| Case | Result |
+|---|---|
+| LibreOffice installed | The status of the converted file, plus `convertido_con_libreoffice`. |
+| LibreOffice not found | `no_soportado` + `requiere_libreoffice`. |
+| The name does not end in `.doc`, `.xls` or `.ppt` | `no_soportado` + `ole_no_reconocido`. |
+| LibreOffice produced nothing | `no_soportado` + `conversion_fallida`. |
+
+## Command line
+
+```
+python -m docintake convertir informe.docx --salida out
+python -m docintake convertir origen --salida destino
+python -m docintake convertir origen --salida destino --json
+```
+
+A file is written to `<salida>/<name>.md` (overwritten) when it comes out `ok` or `parcial`; a
+folder goes through `convertir_carpeta`, with its `manifiesto.json`. It prints one line per file:
+status, path and warnings. `--json` prints the `Resultado` without the Markdown (file) or the
+manifest (folder).
+
+| Code | Meaning |
+|---|---|
+| 0 | Every file came out `ok` or `parcial`. |
+| 1 | At least one file came out with another status. |
+| 64 | Wrong usage: the input does not exist, `--salida` is not a folder or is inside the input folder. |
+
 ## Statuses
 
 | Status | What it guarantees |
@@ -204,6 +244,11 @@ non-existent pages) raises `ValueError`.
 
 Only `ok` and `parcial` carry Markdown: there are never half deliveries in the other statuses.
 
+How to read `parcial`: the Markdown is usable, but something was left out, and the warnings say
+what. `imagenes_no_extraidas:2` means two images became `[imagen]`; `paginas_sin_texto:[3,4]` means
+those pages need OCR or `renderizar_paginas`; `filas_truncadas:<sheet>` means the sheet was cut.
+Check `r.avisos` (or the line the command line prints) before trusting a `parcial` file as complete.
+
 ## Warnings
 
 | Code | When it appears |
@@ -211,6 +256,7 @@ Only `ok` and `parcial` carry Markdown: there are never half deliveries in the o
 | `archivo_grande` | The file exceeds `archivo_bytes` (also in `convertir_carpeta`). |
 | `tiempo` | `segundos` ran out (OCR included). |
 | `hijo_caido` | The isolated process died without answering. |
+| `arranque_fallido` | The isolated process did not start within 30 s: `rechazado`. |
 | `memoria` | The isolated process exceeded its memory cap (Linux only). |
 | `conversion_fallida` | Error while converting; no document detail. |
 | `sin_texto` | The conversion produced no text. |
@@ -244,6 +290,9 @@ Only `ok` and `parcial` carry Markdown: there are never half deliveries in the o
 | `enlace_simbolico` | `convertir_carpeta` only: the entry is a symbolic link (on Windows also a junction or another name-surrogate reparse point) and is not followed. |
 | `no_legible`, `no_regular` | `convertir_carpeta` only: the file could not be opened or is not a regular file; an unreadable subdirectory comes out as a `no_soportado` + `no_legible` entry and the rest goes on. |
 | `escritura_fallida` | `convertir_carpeta` only: the `.md` could not be written. |
+| `convertido_con_libreoffice` | `.doc`/`.xls`/`.ppt` converted to the newer format with LibreOffice before reading it. |
+| `requiere_libreoffice` | `.doc`/`.xls`/`.ppt` and LibreOffice was not found: `no_soportado`. |
+| `ole_no_reconocido` | Old Office binary whose name does not end in `.doc`, `.xls` or `.ppt`: `no_soportado`. |
 
 ## Limits
 

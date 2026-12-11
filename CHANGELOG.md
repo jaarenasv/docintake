@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.2 - unreleased
+
+### Added
+
+- `python -m docintake convertir <file|folder> --salida <dir> [--json]`: converts a file to
+  `<dir>/<name>.md` or a folder through `convertir_carpeta`, and prints one line per file with its
+  status, path and warnings. Exit code 0 = every file `ok` or `parcial`, 1 = some other status,
+  64 = wrong usage. `--json` prints the `Resultado` without the Markdown, or the manifest.
+- `.doc`, `.xls` and `.ppt` (`ole`) are converted through LibreOffice when it is installed (`soffice`
+  or `libreoffice` in `PATH`, the standard Windows folder, or `DOCINTAKE_SOFFICE`), inside the
+  isolated child and within the same time cap. New warnings: `convertido_con_libreoffice`,
+  `requiere_libreoffice` (LibreOffice not found) and `ole_no_reconocido` (another extension).
+- README: how to read `parcial` through its warnings.
+
+### Fixed
+
+- A script without the `if __name__ == "__main__":` guard no longer waits the whole time cap per
+  file: `convertir` and `convertir_carpeta` raise `RuntimeError` at once with a message that names
+  the guard.
+- The isolated child greets the parent when it starts; with no greeting within 30 s the file comes
+  out `rechazado` with the new warning `arranque_fallido`.
+
 ## 0.2.1 - 2026-12-02
 
 ### Changed

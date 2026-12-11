@@ -6,7 +6,9 @@
 
 Convierte documentos (PDF, DOCX, XLSX, PPTX, correo, HTML, CSV e imágenes) a Markdown con
 procedencia: `sha256`, tipo detectado por contenido, páginas u hojas, y bloques que ubican cada
-tramo en el original. Es la dirección de entrada (documento a Markdown).
+tramo en el original. Es la dirección de entrada (documento a Markdown). Los `.doc`, `.xls` y
+`.ppt` antiguos también se convierten si LibreOffice está instalado (ver
+[Archivos Office antiguos](#archivos-office-antiguos)).
 
 - Sin red ni base de datos. Todo se instala desde PyPI; el OCR es opcional y usa binarios del
   sistema (ver [OCR](#ocr)).
@@ -66,7 +68,7 @@ ejecútelo. No encadene una descarga directamente a un intérprete de comandos.
 Linux y macOS:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.1/scripts/instalar-ocr.sh
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.2/scripts/instalar-ocr.sh
 bash instalar-ocr.sh
 ```
 
@@ -74,7 +76,7 @@ Windows (PowerShell):
 
 ```
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.1/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.2/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
@@ -139,8 +141,12 @@ if __name__ == "__main__":
     prompt_doc = como_dato(r)
 ```
 
-Las conversiones corren en un proceso hijo iniciado con `spawn` en todos los sistemas operativos,
-así que un script necesita la guarda `if __name__ == "__main__":`.
+**Ponga las llamadas bajo `if __name__ == "__main__":`.** Las conversiones corren en un proceso
+hijo iniciado con `spawn` en todos los sistemas operativos, y ese hijo vuelve a importar su script.
+Sin la guarda, `convertir` y `convertir_carpeta` lanzan `RuntimeError` de inmediato, con un mensaje
+que nombra la guarda (antes de 0.2.2 cada archivo esperaba el tope de tiempo completo y salía
+`rechazado`). Si aun así un hijo no responde a los 30 s de arrancar, el archivo sale `rechazado` con
+`arranque_fallido`.
 
 - `r.estado`: `"ok"` | `"parcial"` | `"requiere_ocr"` | `"no_soportado"` | `"rechazado"` (ver abajo).
 - `r.procedencia`: `nombre`, `sha256`, `tipo`, `bytes`, `paginas`, `hojas`, `version_docintake`.
@@ -194,6 +200,41 @@ except RenderFallido as e:
 Para las páginas que el texto no cubre (planos, escaneos). El mal uso (`dpi` fuera de 1..300,
 páginas vacías o inexistentes) lanza `ValueError`.
 
+### Archivos Office antiguos
+
+`.doc`, `.xls` y `.ppt` (el formato binario anterior a 2007, detectado como `ole`) se convierten
+con LibreOffice si está instalado: primero a `.docx`, `.xlsx` o `.pptx` y después como siempre, y el
+resultado lleva `convertido_con_libreoffice`. docintake busca `soffice` o `libreoffice` en el `PATH`
+y en la carpeta de instalación estándar de Windows; la variable `DOCINTAKE_SOFFICE` apunta a otro
+binario (vacía lo desactiva). LibreOffice corre dentro del hijo aislado, con un perfil propio en la
+carpeta privada de trabajo y dentro del mismo tope de tiempo.
+
+| Caso | Resultado |
+|---|---|
+| LibreOffice instalado | El estado del archivo convertido, más `convertido_con_libreoffice`. |
+| No se encuentra LibreOffice | `no_soportado` + `requiere_libreoffice`. |
+| El nombre no termina en `.doc`, `.xls` o `.ppt` | `no_soportado` + `ole_no_reconocido`. |
+| LibreOffice no produjo nada | `no_soportado` + `conversion_fallida`. |
+
+## Línea de comandos
+
+```
+python -m docintake convertir informe.docx --salida out
+python -m docintake convertir origen --salida destino
+python -m docintake convertir origen --salida destino --json
+```
+
+Un archivo se escribe en `<salida>/<nombre>.md` (se sobrescribe) si sale `ok` o `parcial`; una
+carpeta pasa por `convertir_carpeta`, con su `manifiesto.json`. Imprime una línea por archivo:
+estado, ruta y avisos. `--json` imprime el `Resultado` sin el Markdown (archivo) o el manifiesto
+(carpeta).
+
+| Código | Significado |
+|---|---|
+| 0 | Todos los archivos salieron `ok` o `parcial`. |
+| 1 | Al menos un archivo salió con otro estado. |
+| 64 | Mal uso: la entrada no existe, `--salida` no es una carpeta o está dentro de la carpeta de entrada. |
+
 ## Estados
 
 | Estado | Qué garantiza |
@@ -206,6 +247,12 @@ páginas vacías o inexistentes) lanza `ValueError`.
 
 Solo `ok` y `parcial` traen Markdown: nunca hay entregas a medias en los demás estados.
 
+Cómo leer `parcial`: el Markdown sirve, pero algo quedó fuera, y los avisos dicen qué.
+`imagenes_no_extraidas:2` quiere decir que dos imágenes quedaron como `[imagen]`;
+`paginas_sin_texto:[3,4]`, que esas páginas necesitan OCR o `renderizar_paginas`;
+`filas_truncadas:<hoja>`, que la hoja se cortó. Revise `r.avisos` (o la línea que imprime la línea
+de comandos) antes de dar por completo un archivo `parcial`.
+
 ## Avisos
 
 | Código | Cuándo sale |
@@ -213,6 +260,7 @@ Solo `ok` y `parcial` traen Markdown: nunca hay entregas a medias en los demás 
 | `archivo_grande` | El archivo supera `archivo_bytes` (también en `convertir_carpeta`). |
 | `tiempo` | Se agotó `segundos` (incluye el OCR). |
 | `hijo_caido` | El proceso aislado murió sin responder. |
+| `arranque_fallido` | El proceso aislado no arrancó en 30 s: `rechazado`. |
 | `memoria` | El proceso aislado superó su tope de memoria (solo Linux). |
 | `conversion_fallida` | Error al convertir; sin detalle del documento. |
 | `sin_texto` | La conversión no produjo texto. |
@@ -246,6 +294,9 @@ Solo `ok` y `parcial` traen Markdown: nunca hay entregas a medias en los demás 
 | `enlace_simbolico` | Solo en `convertir_carpeta`: la entrada es un enlace simbólico (en Windows, también una junction u otro reparse point que redirige a otro nombre) y no se sigue. |
 | `no_legible`, `no_regular` | Solo en `convertir_carpeta`: no se pudo abrir el archivo o no es un archivo regular; un subdirectorio ilegible sale como una entrada `no_soportado` + `no_legible` y el resto sigue. |
 | `escritura_fallida` | Solo en `convertir_carpeta`: no se pudo escribir el `.md`. |
+| `convertido_con_libreoffice` | `.doc`/`.xls`/`.ppt` convertido al formato nuevo con LibreOffice antes de leerlo. |
+| `requiere_libreoffice` | `.doc`/`.xls`/`.ppt` y no se encontró LibreOffice: `no_soportado`. |
+| `ole_no_reconocido` | Binario Office antiguo cuyo nombre no termina en `.doc`, `.xls` o `.ppt`: `no_soportado`. |
 
 ## Límites
 
