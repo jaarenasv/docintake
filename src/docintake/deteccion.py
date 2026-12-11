@@ -8,6 +8,8 @@ import io
 import re
 import zipfile
 
+from docintake import registro
+
 _IMAGEN = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"II*\x00", b"MM\x00*")
 _OLE = b"\xd0\xcf\x11\xe0"
 _CABECERA = re.compile(rb"^[A-Za-z][A-Za-z0-9-]*:[ \t]")
@@ -18,16 +20,39 @@ _SEPARADORES = (",", ";", "\t", "|")
 _MUESTRA = 64 * 1024
 
 
-def detectar_tipo(datos: bytes) -> str:
+def detectar_tipo(datos: bytes, extension: str = "") -> str:
     """Devuelve pdf|docx|xlsx|pptx|eml|html|csv|imagen|ole|desconocido. Nunca lanza: un
-    documento mutado o raro es `desconocido`."""
+    documento mutado o raro es `desconocido`.
+
+    Orden de deteccion:
+    1. Firmas registradas (la mas larga primero) con ``datos.startswith``.
+    2. Deteccion interna actual (PDF, ZIP/OOXML, OLE, imagenes, texto).
+    3. Si (2) da "desconocido", busca en extensiones registradas.
+    """
     try:
-        return _detectar(datos)
+        return _detectar(datos, extension)
     except Exception:  # noqa: BLE001 - el padre llama esto fuera de cualquier try
         return "desconocido"
 
 
-def _detectar(datos: bytes) -> str:
+def _detectar(datos: bytes, extension: str) -> str:
+    # 1) firmas registradas: la mas larga primero
+    for firma in sorted(registro._FIRMAS.keys(), key=len, reverse=True):
+        if datos.startswith(firma):
+            return registro._FIRMAS[firma]
+
+    # 2) deteccion interna
+    tipo = _detectar_interno(datos)
+    if tipo != "desconocido":
+        return tipo
+
+    # 3) extension registrada
+    if extension:
+        return registro._EXTENSIONES_REGISTRADAS.get(extension.lower(), "desconocido")
+    return "desconocido"
+
+
+def _detectar_interno(datos: bytes) -> str:
     if datos[:1024].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-"):
         return "pdf"
     if datos.startswith(_OLE):

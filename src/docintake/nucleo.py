@@ -101,9 +101,10 @@ def convertir(
         return _final(nombre, sha, "desconocido", len(contenido), inicio,
                       "rechazado", ["archivo_grande"])  # fmt: skip
 
-    tipo = detectar_tipo(contenido)
+    ext = os.path.splitext(nombre)[1].lower()
+    tipo = detectar_tipo(contenido, ext)
     avisos: list[str] = []
-    esperado = _EXTENSIONES.get(os.path.splitext(nombre)[1].lower())
+    esperado = _EXTENSIONES.get(ext) or registro._EXTENSIONES_REGISTRADAS.get(ext)
     if esperado is not None and esperado != tipo:
         avisos.append("extension_no_coincide")
 
@@ -130,7 +131,7 @@ def convertir(
     try:
         contexto = registro.Contexto(
             limites=limites,
-            extension=os.path.splitext(nombre)[1].lower(),
+            extension=ext,
             contrasena=contrasena,
             trabajo=Path(trabajo),
             _fin=inicio + limites.segundos,

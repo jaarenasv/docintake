@@ -33,6 +33,7 @@ from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import Any
 
+from docintake import registro
 from docintake.nucleo import convertir
 from docintake.tipos import Limites
 
@@ -332,7 +333,8 @@ def convertir_carpeta(
     if trabajos:
         ctx = multiprocessing.get_context("spawn")
         with ProcessPoolExecutor(
-            max_workers=procesos, mp_context=ctx, max_tasks_per_child=reciclar_cada
+            max_workers=procesos, mp_context=ctx, max_tasks_per_child=reciclar_cada,
+            initializer=registro.restaurar, initargs=(registro.estado(),)
         ) as pool:
             futuros = {
                 rel: pool.submit(

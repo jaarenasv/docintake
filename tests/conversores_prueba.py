@@ -52,3 +52,7 @@ def dormir_con_trabajo(datos, contexto):
         with open(os.path.join(trabajo, "secreto.pdf"), "wb") as f:
             f.write(b"datos descifrados")
     time.sleep(60)
+
+
+def dwg_de_prueba(datos, contexto):
+    return Conversion("ok", [Tramo("pagina:1", "plano " + str(len(datos)))])

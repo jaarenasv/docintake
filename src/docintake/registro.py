@@ -7,8 +7,10 @@ Un conversor es una funcion de MODULO (picklable) `(datos, contexto) -> Conversi
 from __future__ import annotations
 
 import math
+import re
+import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -17,6 +19,10 @@ from docintake.tipos import Estado, Limites, Tramo
 
 @dataclass(frozen=True)
 class Conversion:
+    """Resultado de una conversion.
+
+    La firma de esta clase y sus campos son estables desde la version 0.3.0.
+    """
     estado: Estado
     tramos: list[Tramo]
     avisos: list[str] = field(default_factory=list)
@@ -26,6 +32,10 @@ class Conversion:
 
 @dataclass(frozen=True)
 class Contexto:
+    """Contexto de conversion pasado al conversor en el proceso hijo.
+
+    La firma de esta clase y sus campos son estables desde la version 0.3.0.
+    """
     limites: Limites
     extension: str = ""
     contrasena: str | None = None
@@ -46,11 +56,112 @@ class Contexto:
 Conversor = Callable[[bytes, Contexto], Conversion]
 
 _CONVERSORES: dict[str, Conversor] = {}
+_FIRMAS: dict[bytes, str] = {}
+_EXTENSIONES_REGISTRADAS: dict[str, str] = {}
+_INTERNOS: frozenset[str] = frozenset()
 
 
-def registrar(tipo: str, fn: Conversor) -> None:
+def registrar(
+    tipo: str,
+    fn: Conversor,
+    *,
+    extensiones: Sequence[str] = (),
+    firma: bytes | None = None,
+    reemplazar: bool = False,
+) -> None:
+    """Registra un conversor para un tipo de documento.
+
+    El conversor se ejecuta en un proceso hijo aislado (spawn) que vuelve a importar
+    el modulo original por su nombre; por eso `fn` debe ser una funcion de modulo
+    (no lambda, no anidada). Los mismos topes de tiempo y memoria se aplican en el hijo.
+
+    Args:
+        tipo: Identificador del tipo (p. ej. "dwg"). Debe calzar con ``[a-z0-9_]+``.
+        fn: Funcion de modulo ``(bytes, Contexto) -> Conversion``.
+        extensiones: Extensiones asociadas (p. ej. [".dwg", ".dxf"]). Cada una debe
+            empezar por "." y tener al menos dos caracteres. Se guardan en minusculas.
+        firma: Bytes de cabecera (magic number) para deteccion por contenido.
+            Longitud entre 2 y 64 bytes.
+        reemplazar: Si ``True``, sobrescribe un registro previo del mismo ``tipo``.
+
+    Raises:
+        ValueError: ``tipo`` invalido, extension invalida, firma fuera de rango,
+            ``tipo`` ya registrado sin ``reemplazar=True``, o se intenta cambiar
+            extensiones/firma de un tipo interno.
+        TypeError: ``fn`` no es una funcion de modulo (lambda, anidada, o no
+            importable por ``modulo.nombre``).
+    """
+    # a) validar tipo
+    if not re.fullmatch(r"[a-z0-9_]+", tipo):
+        raise ValueError("tipo must match [a-z0-9_]+")
+
+    # b) validar fn: funcion de modulo
+    if not callable(fn):
+        raise TypeError("fn must be a module-level function (importable by module.name)")
+    qualname = getattr(fn, "__qualname__", "")
+    if "<" in qualname:
+        raise TypeError(
+            "fn must be a module-level function (importable by module.name); "
+            "lambdas and nested functions are not supported because the child process "
+            "re-imports the module by name"
+        )
+    modulo = sys.modules.get(fn.__module__)
+    if modulo is None or getattr(modulo, qualname, None) is not fn:
+        raise TypeError(
+            "fn must be a module-level function (importable by module.name); "
+            "the function was not found in its module under its __qualname__"
+        )
+
+    # c) validar extensiones
+    ext_lower: list[str] = []
+    for ext in extensiones:
+        if not isinstance(ext, str) or not ext.startswith(".") or len(ext) < 2:
+            raise ValueError("cada extension debe ser str que empiece por '.' y tenga al menos 2 caracteres")
+        ext_lower.append(ext.lower())
+
+    # d) validar firma
+    if firma is not None:
+        if not isinstance(firma, bytes) or not (2 <= len(firma) <= 64):
+            raise ValueError("firma debe ser bytes con longitud entre 2 y 64")
+
+    # e) tipo ya existe
+    if tipo in _CONVERSORES and not reemplazar:
+        raise ValueError(f"tipo '{tipo}' ya registrado; use reemplazar=True")
+
+    # f) interno no se toca
+    if tipo in _INTERNOS and (ext_lower or firma is not None):
+        raise ValueError("los tipos internos no admiten extensiones ni firma personalizadas")
+
+    # registrar
     _CONVERSORES[tipo] = fn
+    if firma is not None:
+        _FIRMAS[firma] = tipo
+    for ext in ext_lower:
+        _EXTENSIONES_REGISTRADAS[ext] = tipo
 
 
 def obtener(tipo: str) -> Conversor | None:
     return _CONVERSORES.get(tipo)
+
+
+def estado() -> dict:
+    """Devuelve una copia del estado actual del registro."""
+    return {
+        "conversores": dict(_CONVERSORES),
+        "firmas": dict(_FIRMAS),
+        "extensiones": dict(_EXTENSIONES_REGISTRADAS),
+    }
+
+
+def restaurar(estado_dict: dict) -> None:
+    """Restaura el registro a partir de un estado devuelto por ``estado()``.
+
+    No reasigna los diccionarios globales; hace ``clear`` + ``update`` para que
+    otros modulos que referencian los mismos objetos vean el cambio.
+    """
+    _CONVERSORES.clear()
+    _CONVERSORES.update(estado_dict.get("conversores", {}))
+    _FIRMAS.clear()
+    _FIRMAS.update(estado_dict.get("firmas", {}))
+    _EXTENSIONES_REGISTRADAS.clear()
+    _EXTENSIONES_REGISTRADAS.update(estado_dict.get("extensiones", {}))
