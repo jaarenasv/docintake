@@ -118,3 +118,60 @@ def test_texto_linux_comandos_unicos(bin_falso):
     texto = _texto(diagnosticar_ocr(sistema="linux"))
     assert texto.count("apt-get install") == 1
     assert "Or manually" not in texto
+
+
+# --- convertir ---------------------------------------------------------------------------------
+
+HTML = "<html><body><p>hola mundo</p></body></html>"
+
+
+def test_cli_convertir_archivo(tmp_path):
+    entrada = tmp_path / "a.html"
+    entrada.write_text(HTML, encoding="utf-8")
+    r = _correr("convertir", str(entrada), "--salida", str(tmp_path / "out"))
+    assert r.returncode == 0, r.stderr
+    assert "hola mundo" in (tmp_path / "out" / "a.html.md").read_text(encoding="utf-8")
+    assert r.stdout.split()[:2] == ["ok", "a.html"]
+
+
+def test_cli_convertir_carpeta(tmp_path):
+    origen = tmp_path / "origen"
+    origen.mkdir()
+    (origen / "a.html").write_text(HTML, encoding="utf-8")
+    (origen / "b.bin").write_bytes(b"\x00\x01basura")
+    r = _correr("convertir", str(origen), "--salida", str(tmp_path / "out"))
+    assert r.returncode == 1, r.stderr
+    assert (tmp_path / "out" / "manifiesto.json").is_file()
+    lineas = r.stdout.strip().splitlines()
+    assert len(lineas) == 2
+    assert any(linea.startswith("no_soportado") and "b.bin" in linea for linea in lineas)
+
+
+def test_cli_muestra_avisos(tmp_path):
+    from test_office import _docx_con_imagen
+
+    entrada = tmp_path / "a.docx"
+    entrada.write_bytes(_docx_con_imagen("Texto del informe de obra con suficientes letras"))
+    r = _correr("convertir", str(entrada), "--salida", str(tmp_path / "out"))
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith("parcial") and "imagenes_no_extraidas:1" in r.stdout
+
+
+def test_cli_json(tmp_path):
+    entrada = tmp_path / "a.html"
+    entrada.write_text(HTML, encoding="utf-8")
+    r = _correr("convertir", str(entrada), "--salida", str(tmp_path / "out"), "--json")
+    j = json.loads(r.stdout)
+    assert j["estado"] == "ok" and "avisos" in j and "markdown" not in j
+
+
+def test_cli_salida_dentro_de_entrada(tmp_path):
+    origen = tmp_path / "origen"
+    origen.mkdir()
+    r = _correr("convertir", str(origen), "--salida", str(origen / "sub"))
+    assert r.returncode == 64 and "usage" not in r.stdout
+
+
+def test_cli_entrada_inexistente(tmp_path):
+    r = _correr("convertir", str(tmp_path / "no-existe.pdf"), "--salida", str(tmp_path / "out"))
+    assert r.returncode == 64

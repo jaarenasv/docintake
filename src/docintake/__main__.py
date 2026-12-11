@@ -1,14 +1,20 @@
 """`python -m docintake doctor [--json]`: diagnostico del OCR. La salida es en ingles (la CLI es para
 los usuarios del README). Codigo de salida de `doctor` = `Diagnostico.codigo` (0 ok, 1 falta algo
-obligatorio, 2 solo falta osd); uso incorrecto = 64."""
+obligatorio, 2 solo falta osd); uso incorrecto = 64.
+
+`python -m docintake convertir <archivo|carpeta> --salida <dir> [--json]`: una linea por archivo con
+estado, ruta y avisos. Sale con 0 si todo quedo `ok` o `parcial`, 1 si no, 64 si la entrada o la
+salida no sirven."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+from pathlib import Path
 
-from docintake import __version__
+from docintake import __version__, convertir, convertir_carpeta
 from docintake.doctor import SCRIPT_WINDOWS, URL_SCRIPT_WINDOWS, Diagnostico, diagnosticar_ocr
 
 _EX_USAGE = 64
@@ -63,14 +69,66 @@ def _texto(d: Diagnostico) -> str:
 
 def _parser() -> argparse.ArgumentParser:
     p = _Parser(prog="python -m docintake")
-    sub = p.add_subparsers(dest="comando", required=True, metavar="{doctor}")
+    sub = p.add_subparsers(dest="comando", required=True, metavar="{doctor,convertir}")
     doc = sub.add_parser("doctor", help="check the OCR components and show how to install what is missing")
     doc.add_argument("--json", action="store_true", help="print the diagnosis as JSON")
+    conv = sub.add_parser("convertir", help="convert a file or a folder to Markdown")
+    conv.add_argument("entrada", type=Path, help="file or folder to convert")
+    conv.add_argument("--salida", type=Path, required=True, help="output folder for the .md files")
+    conv.add_argument("--json", action="store_true", help="print the result (file) or the manifest (folder) as JSON")
     return p
+
+
+def _linea(estado: str, ruta: str, avisos: list[str]) -> str:
+    return f"{estado:<13}{ruta}" + (f"  {', '.join(avisos)}" if avisos else "")
+
+
+def _escribir(ruta: Path, texto: str) -> None:
+    tmp = ruta.with_name(f".{ruta.name}.tmp")
+    tmp.write_text(texto, encoding="utf-8", newline="\n")
+    os.replace(tmp, ruta)
+
+
+def _convertir(args: argparse.Namespace) -> int:
+    """0 si todo salio `ok` o `parcial`, 1 si no; 64 si la entrada o la salida no sirven."""
+    entrada, salida = args.entrada, args.salida
+    if salida.exists() and not salida.is_dir():
+        print(f"python -m docintake: error: --salida is not a folder: {salida}", file=sys.stderr)
+        return _EX_USAGE
+    if entrada.is_file():
+        r = convertir(entrada, entrada.name)
+        if r.estado in ("ok", "parcial"):
+            salida.mkdir(parents=True, exist_ok=True)
+            _escribir(salida / f"{entrada.name}.md", r.markdown)
+        if args.json:
+            datos = r.to_json()
+            datos.pop("markdown", None)
+            print(json.dumps(datos, indent=2, ensure_ascii=False))
+        else:
+            print(_linea(r.estado, entrada.name, list(r.avisos)))
+        return 0 if r.estado in ("ok", "parcial") else 1
+    if not entrada.is_dir():
+        print(f"python -m docintake: error: not a file or folder: {entrada}", file=sys.stderr)
+        return _EX_USAGE
+    try:
+        manifiesto = convertir_carpeta(entrada, salida)
+    except ValueError as e:
+        print(f"python -m docintake: error: {e}", file=sys.stderr)
+        return _EX_USAGE
+    archivos = manifiesto["archivos"]
+    if args.json:
+        print(json.dumps(manifiesto, indent=2, ensure_ascii=False, sort_keys=True))
+    else:
+        for ruta in sorted(archivos):
+            e = archivos[ruta]
+            print(_linea(e["estado"], ruta, list(e["avisos"])))
+    return 0 if all(e["estado"] in ("ok", "parcial") for e in archivos.values()) else 1
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.comando == "convertir":
+        return _convertir(args)
     d = diagnosticar_ocr()
     if args.json:
         print(json.dumps(d.to_json(), indent=2))
