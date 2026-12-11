@@ -262,9 +262,14 @@ def convertir_carpeta(
     procesos: int = 2,
     reciclar_cada: int = 50,
 ) -> Manifiesto:
-    """Convierte cada archivo de `origen` a `destino/<ruta>.md` y devuelve el manifiesto."""
-    from docintake import __version__
+    """Convierte cada archivo de `origen` a `destino/<ruta>.md` y devuelve el manifiesto.
 
+    Usa procesos `spawn`, que vuelven a importar el script principal: el script que llama necesita la
+    guarda `if __name__ == "__main__":`. Sin ella se lanza RuntimeError con ese mensaje."""
+    from docintake import __version__
+    from docintake.aislamiento import verificar_guarda
+
+    verificar_guarda()
     if procesos < 1 or reciclar_cada < 1:
         raise ValueError("procesos y reciclar_cada deben ser >= 1")
     limites = limites or Limites()

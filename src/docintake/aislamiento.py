@@ -7,10 +7,30 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from typing import Any
 
 MEMORIA_POR_DEFECTO = 1536 * 2**20  # 1,5 GiB
+ARRANQUE_S = 30  # plazo para que el hijo salude; si no, algo le impide arrancar
+_LISTO = "listo"
+
+MENSAJE_GUARDA = (
+    "docintake convierte en un proceso hijo iniciado con 'spawn', que vuelve a importar el script "
+    "principal. Pon la llamada dentro de la guarda:\n\n"
+    'if __name__ == "__main__":\n'
+    "    ...\n\n"
+    "docintake runs each conversion in a child process started with 'spawn', which re-imports the main "
+    "script. Put the call inside the guard shown above."
+)
+
+
+def verificar_guarda() -> None:
+    """Lanza RuntimeError si se llama mientras un hijo `spawn` reimporta el script principal: el script
+    no tiene la guarda `if __name__ == "__main__":` y, sin ella, cada conversion se colgaria hasta el
+    tope de tiempo. Es el mismo indicador que usa `multiprocessing` para su propio aviso."""
+    if getattr(mp.current_process(), "_inheriting", False):
+        raise RuntimeError(MENSAJE_GUARDA)
 
 
 def _ruta_taskkill() -> str:
@@ -26,13 +46,14 @@ _TASKKILL = _ruta_taskkill() if os.name == "nt" else "taskkill"
 
 @dataclass(frozen=True)
 class Falla:
-    """Fallo del aislamiento. codigo: tiempo | hijo_caido | memoria | error."""
+    """Fallo del aislamiento. codigo: tiempo | arranque | hijo_caido | memoria | error."""
 
     codigo: str
 
 
 def _hijo(conn: Any, fn: Any, args: tuple, memoria_bytes: int | None) -> None:
     try:
+        conn.send(_LISTO)  # el hijo arranco y ya importo el modulo de `fn`
         if hasattr(os, "setsid"):
             try:
                 os.setsid()  # lider de su grupo: el padre mata el grupo con los nietos (OCR)
@@ -90,11 +111,19 @@ def ejecutar_aislado(fn: Any, *args: Any, segundos: int, memoria_bytes: int | No
     recibe, envia = ctx.Pipe(duplex=False)
     proceso = ctx.Process(target=_hijo, args=(envia, fn, args, memoria_bytes), daemon=True)
     try:
+        inicio = time.monotonic()
         proceso.start()
         envia.close()  # sin esta copia, un hijo caido da EOF en vez de colgar
-        if not recibe.poll(segundos):
-            return Falla("tiempo")
+        espera = min(ARRANQUE_S, segundos)
+        if not recibe.poll(espera):
+            # Sin saludo: el hijo no llego a correr `fn` (p. ej. el script sin la guarda __main__).
+            return Falla("tiempo" if espera >= segundos else "arranque")
         try:
+            primero = recibe.recv()
+            if primero != _LISTO:
+                return primero
+            if not recibe.poll(max(0.0, segundos - (time.monotonic() - inicio))):
+                return Falla("tiempo")
             return recibe.recv()
         except (EOFError, OSError):
             return Falla("hijo_caido")

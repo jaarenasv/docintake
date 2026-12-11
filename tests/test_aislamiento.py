@@ -1,6 +1,9 @@
+import subprocess
+import sys
 import time
 
 import conversores_prueba as cp
+from docintake import aislamiento
 from docintake.aislamiento import Falla, ejecutar_aislado
 from docintake.tipos import Limites
 from procesos import esperar_muertos
@@ -34,6 +37,57 @@ def test_tiempo():
 def test_hijo_caido():
     r = ejecutar_aislado(cp.morir, b"", Limites(), {}, segundos=30, memoria_bytes=None)
     assert r == Falla("hijo_caido")
+
+
+SIN_GUARDA = """\
+from docintake import {fn}
+{llamada}
+"""
+
+
+def _correr_sin_guarda(tmp_path, fn: str, llamada: str) -> tuple[float, str]:
+    script = tmp_path / "sin_guarda.py"
+    script.write_text(SIN_GUARDA.format(fn=fn, llamada=llamada), encoding="utf-8")
+    t = time.monotonic()
+    r = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=110, stdin=subprocess.DEVNULL, cwd=tmp_path)  # fmt: skip
+    return time.monotonic() - t, r.stderr
+
+
+def test_sin_guarda_falla_rapido(tmp_path):
+    dura, err = _correr_sin_guarda(tmp_path, "convertir", 'convertir(b"<html><body>x</body></html>", "a.html")')
+    assert dura < 60, dura
+    assert 'if __name__ == "__main__":' in err
+
+
+def test_sin_guarda_carpeta(tmp_path):
+    origen = tmp_path / "origen"
+    origen.mkdir()
+    (origen / "a.html").write_text("<html><body>x</body></html>", encoding="utf-8")
+    llamada = f"convertir_carpeta(__import__('pathlib').Path({str(origen)!r}), __import__('pathlib').Path({str(tmp_path / 'destino')!r}))"
+    dura, err = _correr_sin_guarda(tmp_path, "convertir_carpeta", llamada)
+    assert dura < 60, dura
+    assert 'if __name__ == "__main__":' in err
+
+
+def test_saludo_no_llega_es_arranque(monkeypatch):
+    import importacion_lenta
+
+    monkeypatch.setattr(aislamiento, "ARRANQUE_S", 3)
+    t = time.monotonic()
+    r = ejecutar_aislado(importacion_lenta.fn, segundos=60, memoria_bytes=None)
+    assert r == Falla("arranque")
+    assert time.monotonic() - t < 15
+
+
+def test_arranque_fallido_en_resultado(monkeypatch):
+    import importacion_lenta
+    from docintake import convertir, registro
+
+    monkeypatch.setattr(aislamiento, "ARRANQUE_S", 3)
+    monkeypatch.setitem(registro._CONVERSORES, "html", importacion_lenta.fn_conversor)
+    r = convertir(b"<html><body>x</body></html>", "a.html")
+    assert r.estado == "rechazado" and "arranque_fallido" in r.avisos
 
 
 def test_excepcion_del_conversor_no_filtra_texto():

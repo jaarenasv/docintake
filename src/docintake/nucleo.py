@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from docintake import registro
-from docintake.aislamiento import MEMORIA_POR_DEFECTO, Falla, ejecutar_aislado
+from docintake.aislamiento import MEMORIA_POR_DEFECTO, Falla, ejecutar_aislado, verificar_guarda
 from docintake.deteccion import detectar_tipo
 from docintake.zipguard import revisar_zip
 from docintake.tipos import Bloque, Estado, Limites, Procedencia, Resultado, Tramo
@@ -28,6 +28,7 @@ _EXTENSIONES = {
 
 _FALLAS = {
     "tiempo": ("rechazado", "tiempo"),
+    "arranque": ("rechazado", "arranque_fallido"),
     "hijo_caido": ("rechazado", "hijo_caido"),
     "memoria": ("rechazado", "memoria"),
     "error": ("no_soportado", "conversion_fallida"),
@@ -70,7 +71,12 @@ def convertir(
     contrasena: str | None = None,
 ) -> Resultado:
     """Convierte un documento a Markdown con procedencia. Los problemas del documento salen
-    como `estado`; solo el mal uso de los argumentos lanza excepcion."""
+    como `estado`; solo el mal uso de los argumentos lanza excepcion.
+
+    Cada conversion corre en un proceso hijo iniciado con `spawn` en todos los sistemas, que vuelve
+    a importar el script principal: el script que llama necesita la guarda
+    `if __name__ == "__main__":`. Sin ella se lanza RuntimeError con ese mensaje."""
+    verificar_guarda()
     if not isinstance(nombre, str):
         raise TypeError("nombre debe ser str")
     if not isinstance(datos, bytes | Path):
