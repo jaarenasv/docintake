@@ -143,10 +143,10 @@ if __name__ == "__main__":
 
 **Ponga las llamadas bajo `if __name__ == "__main__":`.** Las conversiones corren en un proceso
 hijo iniciado con `spawn` en todos los sistemas operativos, y ese hijo vuelve a importar su script.
-Sin la guarda, `convertir` y `convertir_carpeta` lanzan `RuntimeError` de inmediato, con un mensaje
-que nombra la guarda (antes de 0.2.2 cada archivo esperaba el tope de tiempo completo y salía
-`rechazado`). Si aun así un hijo no responde a los 30 s de arrancar, el archivo sale `rechazado` con
-`arranque_fallido`.
+Sin la guarda, el hijo se detiene al arrancar con un `RuntimeError` cuyo mensaje nombra la guarda
+(sale por stderr), y `convertir` y `convertir_carpeta` devuelven cada archivo `rechazado` con
+`arranque_fallido` en el acto (antes de 0.2.2 cada archivo esperaba el tope de tiempo completo). Lo
+mismo pasa si un hijo no saluda a los 30 s de arrancar.
 
 - `r.estado`: `"ok"` | `"parcial"` | `"requiere_ocr"` | `"no_soportado"` | `"rechazado"` (ver abajo).
 - `r.procedencia`: `nombre`, `sha256`, `tipo`, `bytes`, `paginas`, `hojas`, `version_docintake`.
@@ -181,7 +181,9 @@ m = convertir_carpeta(Path("origen"), Path("destino"), procesos=2)
 
 Escribe `destino/<ruta>.md` para los archivos `ok` y `parcial`, y `destino/manifiesto.json`
 (versión y, por archivo: `sha256`, `estado`, `avisos`, `md`). Es idempotente: no reconvierte lo que
-mantiene sha-256 y versión. Nunca sigue enlaces simbólicos ni, en Windows, junctions ni otros
+mantiene sha-256 y versión, salvo lo que dependía de algo que faltaba o falló por el entorno
+(`requiere_libreoffice`, `ocr_no_disponible`, `arranque_fallido`, `sin_espacio_temporal`,
+`escritura_fallida`), que se reintenta. Nunca sigue enlaces simbólicos ni, en Windows, junctions ni otros
 reparse points que redirigen a otro nombre (`enlace_simbolico`). No toca `origen` y los nombres
 raros (`../`, 200 caracteres, tildes) siempre quedan dentro de `destino`. Devuelve un `Manifiesto`
 (alias de tipo de ese `dict`).
@@ -202,18 +204,20 @@ páginas vacías o inexistentes) lanza `ValueError`.
 
 ### Archivos Office antiguos
 
-`.doc`, `.xls` y `.ppt` (el formato binario anterior a 2007, detectado como `ole`) se convierten
-con LibreOffice si está instalado: primero a `.docx`, `.xlsx` o `.pptx` y después como siempre, y el
-resultado lleva `convertido_con_libreoffice`. docintake busca `soffice` o `libreoffice` en el `PATH`
-y en la carpeta de instalación estándar de Windows; la variable `DOCINTAKE_SOFFICE` apunta a otro
-binario (vacía lo desactiva). LibreOffice corre dentro del hijo aislado, con un perfil propio en la
+`.doc`, `.xls` y `.ppt` (el formato binario anterior a 2007, detectado como `ole`), y sus plantillas
+`.dot`, `.xlt`, `.pps` y `.pot`, se convierten con LibreOffice si está instalado: primero a `.docx`,
+`.xlsx` o `.pptx` y después como siempre, y el resultado lleva `convertido_con_libreoffice`.
+docintake busca LibreOffice en la carpeta de instalación estándar de Windows y después `soffice` o
+`libreoffice` en las carpetas absolutas del `PATH` (nunca en el directorio actual; en Windows solo un
+`.exe`); la variable `DOCINTAKE_SOFFICE` apunta a otro binario (vacía lo desactiva). Un `.doc` con
+contraseña no se abre: sale `no_soportado` + `conversion_fallida`. LibreOffice corre dentro del hijo aislado, con un perfil propio en la
 carpeta privada de trabajo y dentro del mismo tope de tiempo.
 
 | Caso | Resultado |
 |---|---|
 | LibreOffice instalado | El estado del archivo convertido, más `convertido_con_libreoffice`. |
 | No se encuentra LibreOffice | `no_soportado` + `requiere_libreoffice`. |
-| El nombre no termina en `.doc`, `.xls` o `.ppt` | `no_soportado` + `ole_no_reconocido`. |
+| Otra extensión (p. ej. `.msg`) | `no_soportado` + `ole_no_reconocido`. |
 | LibreOffice no produjo nada | `no_soportado` + `conversion_fallida`. |
 
 ## Línea de comandos
@@ -224,7 +228,9 @@ python -m docintake convertir origen --salida destino
 python -m docintake convertir origen --salida destino --json
 ```
 
-Un archivo se escribe en `<salida>/<nombre>.md` (se sobrescribe) si sale `ok` o `parcial`; una
+Un archivo se escribe en `<salida>/<nombre con extensión>.md` (`out/informe.docx.md`; se
+sobrescribe) si sale `ok` o `parcial`; si sale con otro estado se borra el `.md` de una corrida
+anterior. Una
 carpeta pasa por `convertir_carpeta`, con su `manifiesto.json`. Imprime una línea por archivo:
 estado, ruta y avisos. `--json` imprime el `Resultado` sin el Markdown (archivo) o el manifiesto
 (carpeta).
@@ -296,7 +302,7 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `escritura_fallida` | Solo en `convertir_carpeta`: no se pudo escribir el `.md`. |
 | `convertido_con_libreoffice` | `.doc`/`.xls`/`.ppt` convertido al formato nuevo con LibreOffice antes de leerlo. |
 | `requiere_libreoffice` | `.doc`/`.xls`/`.ppt` y no se encontró LibreOffice: `no_soportado`. |
-| `ole_no_reconocido` | Binario Office antiguo cuyo nombre no termina en `.doc`, `.xls` o `.ppt`: `no_soportado`. |
+| `ole_no_reconocido` | Binario Office antiguo con una extensión que no es `.doc`, `.dot`, `.xls`, `.xlt`, `.ppt`, `.pps` ni `.pot`: `no_soportado`. |
 
 ## Límites
 

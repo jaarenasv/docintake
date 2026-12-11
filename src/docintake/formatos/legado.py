@@ -11,7 +11,6 @@ tiempo del archivo tambien corta a LibreOffice.
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -19,24 +18,44 @@ from pathlib import Path
 from docintake.registro import Conversion, registrar
 from docintake.tipos import Limites
 
-DESTINO = {".doc": "docx", ".xls": "xlsx", ".ppt": "pptx"}
+DESTINO = {
+    ".doc": "docx", ".dot": "docx",
+    ".xls": "xlsx", ".xlt": "xlsx",
+    ".ppt": "pptx", ".pps": "pptx", ".pot": "pptx",
+}  # fmt: skip
+
+
+def _en_path(nombre: str) -> str | None:
+    """Busca `nombre` solo en las carpetas absolutas del PATH. No usa `shutil.which`: en Windows mira
+    antes el directorio actual, y un `soffice.bat` dejado en una carpeta descargada correria al
+    convertir un `.doc`. En Windows solo cuenta un `.exe`."""
+    sufijo = ".exe" if os.name == "nt" else ""
+    for carpeta in os.environ.get("PATH", "").split(os.pathsep):
+        if not carpeta or not os.path.isabs(carpeta):
+            continue
+        ruta = os.path.join(carpeta, nombre + sufijo)
+        if os.path.isfile(ruta) and (os.name == "nt" or os.access(ruta, os.X_OK)):
+            return ruta
+    return None
 
 
 def buscar_soffice() -> str | None:
+    """`DOCINTAKE_SOFFICE` (vacia: ninguno); en Windows, la carpeta de instalacion estandar; despues
+    `soffice` o `libreoffice` en las carpetas absolutas del PATH."""
     elegido = os.environ.get("DOCINTAKE_SOFFICE")
     if elegido is not None:
         return elegido or None
-    for nombre in ("soffice", "libreoffice"):
-        ruta = shutil.which(nombre)
-        if ruta:
-            return ruta
     if os.name == "nt":
         for var in ("ProgramFiles", "ProgramFiles(x86)"):
             raiz = os.environ.get(var)
-            if raiz:
+            if raiz and os.path.isabs(raiz):
                 ruta = os.path.join(raiz, "LibreOffice", "program", "soffice.exe")
                 if os.path.isfile(ruta):
                     return ruta
+    for nombre in ("soffice", "libreoffice"):
+        ruta = _en_path(nombre)
+        if ruta:
+            return ruta
     return None
 
 

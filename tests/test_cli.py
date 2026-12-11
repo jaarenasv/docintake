@@ -175,3 +175,44 @@ def test_cli_salida_dentro_de_entrada(tmp_path):
 def test_cli_entrada_inexistente(tmp_path):
     r = _correr("convertir", str(tmp_path / "no-existe.pdf"), "--salida", str(tmp_path / "out"))
     assert r.returncode == 64
+
+
+def test_cli_consola_no_utf8(tmp_path):
+    origen = tmp_path / "origen"
+    origen.mkdir()
+    (origen / "报告.html").write_text(HTML, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+    r = subprocess.run(
+        [sys.executable, "-m", "docintake", "convertir", str(origen), "--salida", str(tmp_path / "out")],
+        capture_output=True, env=env, stdin=subprocess.DEVNULL, timeout=120,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr.decode("utf-8", "replace")
+    assert b"Traceback" not in r.stderr
+
+
+def test_cli_borra_md_viejo_si_falla(tmp_path):
+    entrada = tmp_path / "a.html"
+    entrada.write_text(HTML, encoding="utf-8")
+    assert _correr("convertir", str(entrada), "--salida", str(tmp_path / "out")).returncode == 0
+    assert (tmp_path / "out" / "a.html.md").is_file()
+    entrada.write_bytes(b"")
+    r = _correr("convertir", str(entrada), "--salida", str(tmp_path / "out"))
+    assert r.returncode == 1
+    assert not (tmp_path / "out" / "a.html.md").exists()
+
+
+def test_cli_salida_ocupada_sin_traceback(tmp_path):
+    entrada = tmp_path / "a.html"
+    entrada.write_text(HTML, encoding="utf-8")
+    (tmp_path / "out" / "a.html.md").mkdir(parents=True)
+    r = _correr("convertir", str(entrada), "--salida", str(tmp_path / "out"))
+    assert r.returncode == 64 and "Traceback" not in r.stderr
+    assert not list((tmp_path / "out").glob(".*.tmp"))
+
+
+def test_linea_escapa_controles():
+    from docintake.__main__ import _linea
+
+    linea = _linea("ok", "a\x1b[31m\udc80.html", ["x"])
+    assert "\x1b" not in linea and "\udc80" not in linea
+    assert linea.startswith("ok") and "a\\x1b[31m\\udc80.html" in linea

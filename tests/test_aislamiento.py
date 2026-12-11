@@ -41,23 +41,27 @@ def test_hijo_caido():
 
 SIN_GUARDA = """\
 from docintake import {fn}
-{llamada}
+r = {llamada}
+print("RESULTADO", {salida})
 """
 
 
-def _correr_sin_guarda(tmp_path, fn: str, llamada: str) -> tuple[float, str]:
+def _correr_sin_guarda(tmp_path, fn: str, llamada: str, salida: str) -> tuple[float, str, str]:
     script = tmp_path / "sin_guarda.py"
-    script.write_text(SIN_GUARDA.format(fn=fn, llamada=llamada), encoding="utf-8")
+    script.write_text(SIN_GUARDA.format(fn=fn, llamada=llamada, salida=salida), encoding="utf-8")
     t = time.monotonic()
     r = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, encoding="utf-8",
                        errors="replace", timeout=110, stdin=subprocess.DEVNULL, cwd=tmp_path)  # fmt: skip
-    return time.monotonic() - t, r.stderr
+    return time.monotonic() - t, r.stdout, r.stderr
 
 
 def test_sin_guarda_falla_rapido(tmp_path):
-    dura, err = _correr_sin_guarda(tmp_path, "convertir", 'convertir(b"<html><body>x</body></html>", "a.html")')
-    assert dura < 60, dura
+    dura, out, err = _correr_sin_guarda(
+        tmp_path, "convertir", 'convertir(b"<html><body>x</body></html>", "a.html")', "r.estado, list(r.avisos)"
+    )
+    assert dura < 25, dura  # el hijo muere al arrancar: no se espera el plazo del saludo (30 s)
     assert 'if __name__ == "__main__":' in err
+    assert "RESULTADO rechazado ['arranque_fallido']" in out
 
 
 def test_sin_guarda_carpeta(tmp_path):
@@ -65,9 +69,12 @@ def test_sin_guarda_carpeta(tmp_path):
     origen.mkdir()
     (origen / "a.html").write_text("<html><body>x</body></html>", encoding="utf-8")
     llamada = f"convertir_carpeta(__import__('pathlib').Path({str(origen)!r}), __import__('pathlib').Path({str(tmp_path / 'destino')!r}))"
-    dura, err = _correr_sin_guarda(tmp_path, "convertir_carpeta", llamada)
+    dura, out, err = _correr_sin_guarda(
+        tmp_path, "convertir_carpeta", llamada, "sorted((e['estado'], e['avisos']) for e in r['archivos'].values())"
+    )
     assert dura < 60, dura
     assert 'if __name__ == "__main__":' in err
+    assert "RESULTADO [('rechazado', ['arranque_fallido'])]" in out
 
 
 def test_saludo_no_llega_es_arranque(monkeypatch):

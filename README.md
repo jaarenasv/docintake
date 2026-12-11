@@ -140,10 +140,10 @@ if __name__ == "__main__":
 
 **Put the calls under `if __name__ == "__main__":`.** Conversions run in a child process started
 with `spawn` on every operating system, and that child imports your script again. Without the guard,
-`convertir` and `convertir_carpeta` raise `RuntimeError` at once, with a message that names the
-guard (before 0.2.2 each file waited for the whole time cap and came out `rechazado`). If a child
-still does not answer within 30 s of starting, the file comes out `rechazado` with
-`arranque_fallido`.
+the child stops at start-up with a `RuntimeError` whose message names the guard (on stderr), and
+`convertir` and `convertir_carpeta` return each file as `rechazado` with `arranque_fallido` right
+away (before 0.2.2 each file waited for the whole time cap). The same happens if a child does not
+greet within 30 s of starting.
 
 - `r.estado`: `"ok"` | `"parcial"` | `"requiere_ocr"` | `"no_soportado"` | `"rechazado"` (see below).
 - `r.procedencia`: `nombre`, `sha256`, `tipo`, `bytes`, `paginas`, `hojas`, `version_docintake`.
@@ -178,7 +178,9 @@ m = convertir_carpeta(Path("origen"), Path("destino"), procesos=2)
 
 Writes `destino/<path>.md` for the files that came out `ok` or `parcial`, and
 `destino/manifiesto.json` (version and, per file: `sha256`, `estado`, `avisos`, `md`). It is
-idempotent: it does not reconvert what keeps the same SHA-256 and version. Symbolic links and, on
+idempotent: it does not reconvert what keeps the same SHA-256 and version, except what depended on
+something missing or failed because of the environment (`requiere_libreoffice`, `ocr_no_disponible`,
+`arranque_fallido`, `sin_espacio_temporal`, `escritura_fallida`), which is retried. Symbolic links and, on
 Windows, junctions and other name-surrogate reparse points are never followed (`enlace_simbolico`).
 It never touches `origen`, and odd names (`../`, 200 characters, accents) always stay inside
 `destino`. The return value is a `Manifiesto` (type alias of that `dict`).
@@ -199,18 +201,20 @@ non-existent pages) raises `ValueError`.
 
 ### Legacy Office files
 
-`.doc`, `.xls` and `.ppt` (the binary format before 2007, detected as `ole`) are converted through
-LibreOffice when it is installed: first to `.docx`, `.xlsx` or `.pptx`, then as usual, and the result
-carries `convertido_con_libreoffice`. docintake looks for `soffice` or `libreoffice` in `PATH` and in
-the standard Windows install folder; the `DOCINTAKE_SOFFICE` variable points to another binary (empty
-turns it off). LibreOffice runs inside the isolated child, with its own profile in the private
+`.doc`, `.xls` and `.ppt` (the binary format before 2007, detected as `ole`), and their templates
+`.dot`, `.xlt`, `.pps` and `.pot`, are converted through LibreOffice when it is installed: first to
+`.docx`, `.xlsx` or `.pptx`, then as usual, and the result carries `convertido_con_libreoffice`.
+docintake looks for LibreOffice in the standard Windows install folder, then for `soffice` or
+`libreoffice` in the absolute folders of `PATH` (never the current folder; on Windows only an
+`.exe`); the `DOCINTAKE_SOFFICE` variable points to another binary (empty turns it off). A `.doc`
+with a password does not open: it comes out `no_soportado` + `conversion_fallida`. LibreOffice runs inside the isolated child, with its own profile in the private
 working folder and within the same time cap.
 
 | Case | Result |
 |---|---|
 | LibreOffice installed | The status of the converted file, plus `convertido_con_libreoffice`. |
 | LibreOffice not found | `no_soportado` + `requiere_libreoffice`. |
-| The name does not end in `.doc`, `.xls` or `.ppt` | `no_soportado` + `ole_no_reconocido`. |
+| Another extension (e.g. `.msg`) | `no_soportado` + `ole_no_reconocido`. |
 | LibreOffice produced nothing | `no_soportado` + `conversion_fallida`. |
 
 ## Command line
@@ -221,7 +225,8 @@ python -m docintake convertir origen --salida destino
 python -m docintake convertir origen --salida destino --json
 ```
 
-A file is written to `<salida>/<name>.md` (overwritten) when it comes out `ok` or `parcial`; a
+A file is written to `<salida>/<name with extension>.md` (`out/informe.docx.md`; overwritten) when
+it comes out `ok` or `parcial`; with any other status the `.md` of an earlier run is deleted. A
 folder goes through `convertir_carpeta`, with its `manifiesto.json`. It prints one line per file:
 status, path and warnings. `--json` prints the `Resultado` without the Markdown (file) or the
 manifest (folder).
@@ -292,7 +297,7 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 | `escritura_fallida` | `convertir_carpeta` only: the `.md` could not be written. |
 | `convertido_con_libreoffice` | `.doc`/`.xls`/`.ppt` converted to the newer format with LibreOffice before reading it. |
 | `requiere_libreoffice` | `.doc`/`.xls`/`.ppt` and LibreOffice was not found: `no_soportado`. |
-| `ole_no_reconocido` | Old Office binary whose name does not end in `.doc`, `.xls` or `.ppt`: `no_soportado`. |
+| `ole_no_reconocido` | Old Office binary with an extension other than `.doc`, `.dot`, `.xls`, `.xlt`, `.ppt`, `.pps` or `.pot`: `no_soportado`. |
 
 ## Limits
 

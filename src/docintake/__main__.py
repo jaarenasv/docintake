@@ -79,27 +79,51 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+def _visible(texto: str) -> str:
+    """Escapa los caracteres no imprimibles (ESC, controles, nombres no UTF-8): un nombre de archivo
+    nunca manda secuencias a la terminal."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in texto)
+
+
 def _linea(estado: str, ruta: str, avisos: list[str]) -> str:
-    return f"{estado:<13}{ruta}" + (f"  {', '.join(avisos)}" if avisos else "")
+    return _visible(f"{estado:<13}{ruta}" + (f"  {', '.join(avisos)}" if avisos else ""))
+
+
+def _error(mensaje: str) -> int:
+    print(f"python -m docintake: error: {_visible(mensaje)}", file=sys.stderr)
+    return _EX_USAGE
 
 
 def _escribir(ruta: Path, texto: str) -> None:
     tmp = ruta.with_name(f".{ruta.name}.tmp")
-    tmp.write_text(texto, encoding="utf-8", newline="\n")
-    os.replace(tmp, ruta)
+    try:
+        tmp.write_text(texto, encoding="utf-8", newline="\n")
+        os.replace(tmp, ruta)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _convertir(args: argparse.Namespace) -> int:
     """0 si todo salio `ok` o `parcial`, 1 si no; 64 si la entrada o la salida no sirven."""
     entrada, salida = args.entrada, args.salida
     if salida.exists() and not salida.is_dir():
-        print(f"python -m docintake: error: --salida is not a folder: {salida}", file=sys.stderr)
-        return _EX_USAGE
+        return _error(f"--salida is not a folder: {salida}")
     if entrada.is_file():
-        r = convertir(entrada, entrada.name)
-        if r.estado in ("ok", "parcial"):
-            salida.mkdir(parents=True, exist_ok=True)
-            _escribir(salida / f"{entrada.name}.md", r.markdown)
+        try:
+            r = convertir(entrada, entrada.name)
+        except OSError as e:
+            print(f"python -m docintake: error: cannot read {_visible(str(entrada))}: {e.strerror}", file=sys.stderr)
+            return 1
+        md = salida / f"{entrada.name}.md"
+        try:
+            if r.estado in ("ok", "parcial"):
+                salida.mkdir(parents=True, exist_ok=True)
+                _escribir(md, r.markdown)
+            elif md.is_file():
+                md.unlink()  # un .md de una corrida anterior ya no corresponde a este archivo
+        except OSError as e:
+            return _error(f"cannot write {md}: {e.strerror}")
         if args.json:
             datos = r.to_json()
             datos.pop("markdown", None)
@@ -108,13 +132,13 @@ def _convertir(args: argparse.Namespace) -> int:
             print(_linea(r.estado, entrada.name, list(r.avisos)))
         return 0 if r.estado in ("ok", "parcial") else 1
     if not entrada.is_dir():
-        print(f"python -m docintake: error: not a file or folder: {entrada}", file=sys.stderr)
-        return _EX_USAGE
+        return _error(f"not a file or folder: {entrada}")
     try:
         manifiesto = convertir_carpeta(entrada, salida)
     except ValueError as e:
-        print(f"python -m docintake: error: {e}", file=sys.stderr)
-        return _EX_USAGE
+        return _error(str(e))
+    except OSError as e:
+        return _error(f"cannot use {salida}: {e.strerror}")
     archivos = manifiesto["archivos"]
     if args.json:
         print(json.dumps(manifiesto, indent=2, ensure_ascii=False, sort_keys=True))
@@ -126,6 +150,11 @@ def _convertir(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for flujo in (sys.stdout, sys.stderr):
+        try:  # una consola o un redirect en cp1252 no tumba la salida por un nombre con otros caracteres
+            flujo.reconfigure(errors="backslashreplace")
+        except (AttributeError, ValueError):
+            pass
     args = _parser().parse_args(argv)
     if args.comando == "convertir":
         return _convertir(args)

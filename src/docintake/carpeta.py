@@ -29,6 +29,7 @@ import os
 import stat
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import Any
 
@@ -220,12 +221,18 @@ def _dentro(destino: Path, origen: Path, md: Any) -> Path | None:
 
 def _resultado_final(e: dict[str, Any], md: str, destino: Path, origen: Path) -> bool:
     """El resultado previo se puede reutilizar: ok/parcial con su .md presente, o un estado final sin .md.
-    Una escritura fallida no es final: se reintenta."""
+    No son finales y se reintentan: una escritura fallida, lo que dependia de un programa que faltaba
+    (LibreOffice, OCR) y los fallos pasajeros del entorno (arranque, directorio temporal)."""
     if not isinstance(e["avisos"], list) or not isinstance(e["estado"], str):
         return False
     if e["estado"] in ("ok", "parcial"):
         return e["md"] == md and (_dentro(destino, origen, md) or Path("/-")).is_file()
-    return e["md"] is None and "escritura_fallida" not in e["avisos"]
+    return e["md"] is None and not _REINTENTAR.intersection(e["avisos"])
+
+
+_REINTENTAR = frozenset(
+    {"escritura_fallida", "requiere_libreoffice", "ocr_no_disponible", "arranque_fallido", "sin_espacio_temporal"}
+)
 
 
 def _escribir_atomico(ruta: Path, contenido: str) -> None:
@@ -265,7 +272,8 @@ def convertir_carpeta(
     """Convierte cada archivo de `origen` a `destino/<ruta>.md` y devuelve el manifiesto.
 
     Usa procesos `spawn`, que vuelven a importar el script principal: el script que llama necesita la
-    guarda `if __name__ == "__main__":`. Sin ella se lanza RuntimeError con ese mensaje."""
+    guarda `if __name__ == "__main__":`. Sin ella, el hijo lanza RuntimeError con ese mensaje (sale por stderr)
+    al reimportar el script y cada archivo sale `rechazado` + `arranque_fallido` en el acto."""
     from docintake import __version__
     from docintake.aislamiento import verificar_guarda
 
@@ -320,6 +328,7 @@ def convertir_carpeta(
         }  # fmt: skip
 
     salidas: dict[str, tuple[dict[str, Any], str | None, bool] | None] = {}
+    sin_arranque = False
     if trabajos:
         ctx = multiprocessing.get_context("spawn")
         with ProcessPoolExecutor(
@@ -331,17 +340,27 @@ def convertir_carpeta(
                 )
                 for rel, _, _ in trabajos
             }
+            rotos = 0
             for rel, fut in futuros.items():
                 try:
                     salidas[rel] = fut.result()
+                except BrokenProcessPool:
+                    salidas[rel] = None
+                    rotos += 1
                 except Exception:  # un worker caido no tumba la corrida
                     salidas[rel] = None
+        # Si ningun worker llego a devolver nada y el pool se rompio, los procesos no pudieron arrancar
+        # (p. ej. el script sin la guarda __main__): es un fallo de arranque, no del documento.
+        sin_arranque = rotos == len(trabajos)
 
     reconvertidos = 0
     for rel, clave, md in trabajos:
         out = salidas.get(rel)
         if out is None:
-            nuevo[clave] = {"sha256": "", "estado": "no_soportado", "avisos": ["conversion_fallida"], "md": None}
+            if sin_arranque:
+                nuevo[clave] = {"sha256": "", "estado": "rechazado", "avisos": ["arranque_fallido"], "md": None}
+            else:
+                nuevo[clave] = {"sha256": "", "estado": "no_soportado", "avisos": ["conversion_fallida"], "md": None}
             continue
         entrada, markdown, igual = out
         if igual:

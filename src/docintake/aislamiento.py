@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from multiprocessing.connection import wait as mp_wait
 from typing import Any
 
 MEMORIA_POR_DEFECTO = 1536 * 2**20  # 1,5 GiB
@@ -105,6 +106,18 @@ def _matar_grupo(proceso: Any) -> None:
         pass
 
 
+def _esperar(recibe: Any, proceso: Any, hasta: float) -> bool | None:
+    """True si hay un mensaje; False si el hijo termino sin dejarlo; None si vencio el plazo.
+
+    Espera tambien al `sentinel` del proceso: en Windows, un hijo que muere al arrancar no siempre
+    cierra el pipe para el padre, y `poll` sola esperaria el plazo entero."""
+    restante = max(0.0, hasta - time.monotonic())
+    listos = mp_wait([recibe, proceso.sentinel], restante)
+    if recibe.poll(0):  # el resultado gana aunque el hijo ya haya terminado
+        return True
+    return False if proceso.sentinel in listos or not proceso.is_alive() else None
+
+
 def ejecutar_aislado(fn: Any, *args: Any, segundos: int, memoria_bytes: int | None) -> Any:
     """Devuelve lo que devuelva `fn(*args)` o una `Falla`. `fn` debe ser picklable."""
     ctx = mp.get_context("spawn")
@@ -115,15 +128,23 @@ def ejecutar_aislado(fn: Any, *args: Any, segundos: int, memoria_bytes: int | No
         proceso.start()
         envia.close()  # sin esta copia, un hijo caido da EOF en vez de colgar
         espera = min(ARRANQUE_S, segundos)
-        if not recibe.poll(espera):
-            # Sin saludo: el hijo no llego a correr `fn` (p. ej. el script sin la guarda __main__).
-            return Falla("tiempo" if espera >= segundos else "arranque")
+        hay = _esperar(recibe, proceso, inicio + espera)
+        if hay is not True:
+            # Sin saludo: el hijo no llego a correr `fn`. Si murio (p. ej. el script sin la guarda
+            # __main__ lanza RuntimeError al reimportarse) se sabe en el acto, sin esperar el plazo.
+            return Falla("tiempo" if hay is None and espera >= segundos else "arranque")
         try:
             primero = recibe.recv()
+        except (EOFError, OSError):  # pipe cerrado sin saludo (POSIX da EOF): murio al arrancar
+            return Falla("arranque")
+        try:
             if primero != _LISTO:
                 return primero
-            if not recibe.poll(max(0.0, segundos - (time.monotonic() - inicio))):
+            hay = _esperar(recibe, proceso, inicio + segundos)
+            if hay is None:
                 return Falla("tiempo")
+            if hay is False:
+                return Falla("hijo_caido")
             return recibe.recv()
         except (EOFError, OSError):
             return Falla("hijo_caido")

@@ -73,6 +73,68 @@ def test_soffice_lento_se_corta(tmp_path, monkeypatch):
     assert esperar_muertos(vivos) == [], "quedaron procesos vivos"
 
 
+def _sin_soffice_en_sistema(tmp_path, monkeypatch, path: str):
+    vacia = tmp_path / "vacia"
+    vacia.mkdir(exist_ok=True)
+    monkeypatch.delenv("DOCINTAKE_SOFFICE", raising=False)
+    monkeypatch.setenv("PATH", path)
+    monkeypatch.setenv("ProgramFiles", str(vacia))
+    monkeypatch.setenv("ProgramFiles(x86)", str(vacia))
+
+
+def _binario(carpeta, nombre="soffice"):
+    import os
+
+    carpeta.mkdir(parents=True, exist_ok=True)
+    ruta = carpeta / (nombre + (".exe" if os.name == "nt" else ""))
+    ruta.write_text("", encoding="utf-8")
+    ruta.chmod(0o755)
+    return ruta
+
+
+def test_soffice_del_directorio_actual_no_cuenta(tmp_path, monkeypatch):
+    actual = tmp_path / "descargas"
+    _binario(actual)
+    (actual / "soffice.bat").write_text("", encoding="utf-8")
+    (actual / "soffice.cmd").write_text("", encoding="utf-8")
+    _sin_soffice_en_sistema(tmp_path, monkeypatch, str(tmp_path / "vacia") + __import__("os").pathsep + ".")
+    monkeypatch.chdir(actual)
+    assert buscar_soffice() is None
+
+
+def test_soffice_en_path(tmp_path, monkeypatch):
+    ruta = _binario(tmp_path / "bin")
+    _sin_soffice_en_sistema(tmp_path, monkeypatch, str(tmp_path / "bin"))
+    assert buscar_soffice() == str(ruta)
+
+
+@pytest.mark.parametrize(("nombre", "formato"), [("plantilla.dot", "docx"), ("libro.xlt", "xlsx"),
+                                                 ("show.pps", "pptx"), ("modelo.pot", "pptx")])  # fmt: skip
+def test_variantes_ole(tmp_path, monkeypatch, nombre, formato):
+    registro = tmp_path / "argv.json"
+    instalar_soffice(tmp_path, monkeypatch)
+    monkeypatch.setenv("FALSO_REGISTRO", str(registro))
+    r = convertir(OLE, nombre)
+    assert "ole_no_reconocido" not in r.avisos
+    args = json.loads(registro.read_text(encoding="utf-8"))
+    assert args[args.index("--convert-to") + 1] == formato
+
+
+def test_carpeta_reintenta_tras_instalar_libreoffice(tmp_path, monkeypatch):
+    from docintake import convertir_carpeta
+
+    origen, destino = tmp_path / "origen", tmp_path / "destino"
+    origen.mkdir()
+    (origen / "viejo.doc").write_bytes(OLE)
+    monkeypatch.setenv("DOCINTAKE_SOFFICE", "")
+    m = convertir_carpeta(origen, destino, procesos=1)
+    assert m["archivos"]["viejo.doc"]["avisos"] == ["requiere_libreoffice"]
+    instalar_soffice(tmp_path, monkeypatch, _docx("ahora con LibreOffice"))
+    m = convertir_carpeta(origen, destino, procesos=1)
+    assert m["archivos"]["viejo.doc"]["estado"] == "ok", m["archivos"]["viejo.doc"]
+    assert "convertido_con_libreoffice" in m["archivos"]["viejo.doc"]["avisos"]
+
+
 @pytest.mark.skipif(buscar_soffice() is None, reason="LibreOffice no esta instalado")
 def test_doc_real(tmp_path):
     origen = tmp_path / "nuevo.docx"
