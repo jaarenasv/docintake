@@ -326,3 +326,18 @@ def test_docx_grande_respeta_archivo_bytes(tmp_path):
     m = convertir_carpeta(origen, tmp_path / "out", limites=limites)
     assert m["archivos"]["informe.docx"]["estado"] == "rechazado"
     assert m["archivos"]["informe.docx"]["avisos"] == ["archivo_grande"]
+
+
+def test_anidados_comparten_el_tope_del_comprimido_de_arriba(tmp_path):
+    # z1 trae 600 bytes propios y z2.zip, que trae otros 600: con un tope de 1000 el anidado ya no cabe.
+    from docintake import Limites
+    z2 = _zip({"b.csv": b"x,y\n" + b"1,2\n" * 150})
+    z1 = _zip({"a.csv": b"x,y\n" + b"1,2\n" * 150, "z2.zip": z2})
+    origen = tmp_path / "in"
+    origen.mkdir()
+    (origen / "z1.zip").write_bytes(z1)
+    m = convertir_carpeta(origen, tmp_path / "out", limites=Limites(comprimido_bytes=1000))
+    assert m["archivos"]["z1.zip"]["estado"] == "ok"
+    assert m["archivos"]["z1.zip/z2.zip"]["estado"] == "rechazado"
+    assert "comprimido_demasiado_grande" in m["archivos"]["z1.zip/z2.zip"]["avisos"]
+    assert "z1.zip/z2.zip/b.csv" not in m["archivos"]

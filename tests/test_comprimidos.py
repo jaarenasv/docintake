@@ -65,7 +65,7 @@ def test_zip_extrae_arbol(tmp_path: Path):
     assert (tmp_path / "dest" / "sub" / "b.txt").read_bytes() == b"B"
 
 
-@pytest.mark.parametrize("malo", ["../x.txt", "/abs.txt", "C:/x.txt", "a:b.txt", "a\x01.txt", "a.txt.", "dir /x.txt"])
+@pytest.mark.parametrize("malo", ["../x.txt", "/abs.txt", "C:/x.txt", "a:b.txt", "a\x01.txt", "a.txt.", "dir /x.txt", "NUL", "sub/com1.txt", "Aux .pdf", "lpt\u00b9.doc"])
 def test_zip_rutas_inseguras(tmp_path: Path, malo: str):
     datos = _zip([(malo, b"x")])
     res = _llamar(datos, "zip", tmp_path)

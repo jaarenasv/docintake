@@ -32,6 +32,7 @@ import shutil
 import stat
 import tempfile
 import time
+from dataclasses import replace
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
@@ -343,6 +344,7 @@ class _Corrida:
         self.nuevo: dict[str, dict[str, Any]] = {}
         self.reconvertidos = 0
         self.enlaces = 0
+        self._resto = [self.limites.comprimido_bytes, self.limites.comprimido_archivos]
 
     def _internas(self, clave: str) -> dict[str, dict] | None:
         """Devuelve las entradas internas de un comprimido expandido previo si todas son reutilizables; si no, None."""
@@ -482,6 +484,12 @@ class _Corrida:
         La entrada del comprimido (`clave`) queda `ok` + `comprimido_expandido` o con la falla;
         con `con_entrada=False` solo aparece si falla."""
         sha = hashlib.sha256(datos).hexdigest()
+        if profundidad == 1:  # comprimido de primer nivel: los anidados comparten su presupuesto
+            self._resto = [self.limites.comprimido_bytes, self.limites.comprimido_archivos]
+        if self._resto[0] <= 0 or self._resto[1] <= 0:
+            self.nuevo[clave] = {"sha256": sha, "estado": "rechazado",
+                                 "avisos": [*avisos, "comprimido_demasiado_grande"], "md": None}  # fmt: skip
+            return
         try:
             temporal = Path(tempfile.mkdtemp(prefix="docintake-comprimido-"))
         except OSError:
@@ -489,7 +497,11 @@ class _Corrida:
                                  "avisos": [*avisos, "sin_espacio_temporal"], "md": None}  # fmt: skip
             return
         try:
-            salida = _extraer(datos, tipo, temporal, self.limites)
+            limites = replace(self.limites, comprimido_bytes=self._resto[0], comprimido_archivos=self._resto[1])
+            salida = _extraer(datos, tipo, temporal, limites)
+            if salida.aviso is None:  # lo extraido se descuenta del presupuesto del comprimido de arriba
+                self._resto[0] -= sum(f.stat().st_size for f in (temporal / "arbol").rglob("*") if f.is_file())
+                self._resto[1] -= len(salida.archivos)
             if salida.aviso is not None:
                 self.nuevo[clave] = {"sha256": sha, "estado": _estado_de(salida.aviso),
                                      "avisos": [*avisos, salida.aviso], "md": None}  # fmt: skip

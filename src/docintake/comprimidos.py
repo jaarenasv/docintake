@@ -71,6 +71,18 @@ def buscar_7zip() -> str | None:
     return None
 
 
+_RESERVADOS = frozenset(
+    {"con", "prn", "aux", "nul", "conin$", "conout$"}
+    | {f"{d}{n}" for d in ("com", "lpt") for n in [*"0123456789", "¹", "²", "³"]}
+)
+
+
+def _es_reservado(parte: str) -> bool:
+    """Nombre de dispositivo de Windows (`NUL`, `com1.txt`, `Aux .pdf`): escribirlo va al dispositivo.
+    Se rechaza en todos los sistemas para que un comprimido de el mismo resultado en todos."""
+    return parte.split(".", 1)[0].rstrip(" .").casefold() in _RESERVADOS
+
+
 def _ruta_segura(nombre: str) -> str | None:
     """Ruta relativa limpia con "/", o None si es insegura."""
     nombre = nombre.replace("\\", "/")
@@ -80,7 +92,7 @@ def _ruta_segura(nombre: str) -> str | None:
     for parte in nombre.split("/"):
         if parte in ("", "."):
             continue
-        if parte == ".." or ":" in parte or parte.endswith((".", " ")):
+        if parte == ".." or ":" in parte or parte.endswith((".", " ")) or _es_reservado(parte):
             return None
         limpias.append(parte)
     return "/".join(limpias) or None
