@@ -29,14 +29,16 @@ def _correr(*args):
     )  # fmt: skip
 
 
-def test_doctor_ok_sale_0(bin_falso):
+def test_doctor_ok_sale_0(bin_falso, monkeypatch):
+    monkeypatch.setenv("DOCINTAKE_7Z", "")
+    monkeypatch.setenv("DOCINTAKE_SOFFICE", "")
     r = _correr("doctor")
     assert r.returncode == 0, r.stderr
     lineas = [ln for ln in r.stdout.splitlines() if ln.startswith("[ok]")]
     assert len(lineas) == 6
     for nombre in ("tesseract", "spa", "eng", "osd", "ocrmypdf", "ghostscript"):
         assert any(nombre in ln for ln in lineas), nombre
-    assert "To install" not in r.stdout
+    assert "[missing]" not in r.stdout
 
 
 @pytest.mark.skipif(GS_REAL_EN_PROGRAM_FILES, reason="el subproceso ve el Ghostscript real de ProgramFiles")
@@ -62,6 +64,7 @@ def test_doctor_json(bin_falso, monkeypatch):
     j = json.loads(r.stdout)
     assert j["codigo"] == r.returncode == 2
     assert [c["nombre"] for c in j["componentes"]][0] == "tesseract"
+    assert [c["nombre"] for c in j["componentes"]][-2:] == ["libreoffice", "7zip"]
 
 
 def test_sin_subcomando_sale_64(bin_falso):
@@ -118,6 +121,15 @@ def test_texto_linux_comandos_unicos(bin_falso):
     texto = _texto(diagnosticar_ocr(sistema="linux"))
     assert texto.count("apt-get install") == 1
     assert "Or manually" not in texto
+
+
+def test_doctor_herramientas_no_cambian_codigo(bin_falso, monkeypatch):
+    monkeypatch.setenv("DOCINTAKE_7Z", "")
+    monkeypatch.setenv("DOCINTAKE_SOFFICE", "")
+    r = _correr("doctor")
+    assert r.returncode == 0
+    assert any(ln.startswith("[optional]") and "7zip" in ln for ln in r.stdout.splitlines())
+    assert any(ln.startswith("[optional]") and "libreoffice" in ln for ln in r.stdout.splitlines())
 
 
 # --- convertir ---------------------------------------------------------------------------------

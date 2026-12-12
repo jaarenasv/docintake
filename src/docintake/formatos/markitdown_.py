@@ -12,8 +12,8 @@ import io
 import re
 import zipfile
 
-from docintake.registro import Conversion, registrar
-from docintake.tipos import Limites, Tramo
+from docintake.registro import Contexto, Conversion, registrar
+from docintake.tipos import Tramo
 from docintake.zipguard import revisar_zip
 
 _SEPARADORES = (",", ";", "\t", "|")
@@ -45,7 +45,7 @@ def _a_markdown(datos: bytes, extension: str, charset: str | None = None) -> str
 
 
 def _una_seccion(texto: str, estado="ok", avisos: list[str] | None = None) -> Conversion:
-    return (estado, [Tramo("seccion:1", texto)], avisos or [], None, None)
+    return Conversion(estado=estado, tramos=[Tramo("seccion:1", texto)], avisos=avisos or [], paginas=None, hojas=None)
 
 
 def _con_imagenes(md: str, embebidas: int = 0) -> Conversion:
@@ -58,18 +58,19 @@ def _con_imagenes(md: str, embebidas: int = 0) -> Conversion:
     hay_imagen = n > 0 or _IMAGEN_MD.search(md) is not None
     solo_imagenes = sum(c.isalnum() for c in texto) < _MIN_ALNUM
     if n > 0 and solo_imagenes:
-        return ("requiere_ocr", [], [f"imagenes_no_extraidas:{n}"], None, None)
+        return Conversion(estado="requiere_ocr", tramos=[], avisos=[f"imagenes_no_extraidas:{n}"], paginas=None, hojas=None)
     if hay_imagen and solo_imagenes:
-        return ("requiere_ocr", [], [], None, None)
+        return Conversion(estado="requiere_ocr", tramos=[], avisos=[], paginas=None, hojas=None)
     if n > 0:
         return _una_seccion(md, "parcial", [f"imagenes_no_extraidas:{n}"])
     return _una_seccion(md)
 
 
-def convertir_docx(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
-    aviso = revisar_zip(datos, limites.zip_bytes)
+def convertir_docx(datos: bytes, contexto: Contexto) -> Conversion:
+    aviso = revisar_zip(datos, contexto.limites.zip_bytes)
     if aviso is not None:
-        return ("rechazado" if aviso == "zip_grande" else "no_soportado", [], [aviso], None, None)
+        estado = "rechazado" if aviso == "zip_grande" else "no_soportado"
+        return Conversion(estado=estado, tramos=[], avisos=[aviso], paginas=None, hojas=None)
     with zipfile.ZipFile(io.BytesIO(datos)) as z:
         medios = sum(
             1 for e in z.namelist()
@@ -78,7 +79,7 @@ def convertir_docx(datos: bytes, limites: Limites, opciones: dict) -> Conversion
     return _con_imagenes(_a_markdown(datos, ".docx"), medios)
 
 
-def convertir_html(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
+def convertir_html(datos: bytes, contexto: Contexto) -> Conversion:
     return _con_imagenes(_a_markdown(datos, ".html"))
 
 
@@ -89,7 +90,7 @@ def _decodificar(datos: bytes) -> str:
         return datos.decode("cp1252", errors="replace")
 
 
-def convertir_csv(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
+def convertir_csv(datos: bytes, contexto: Contexto) -> Conversion:
     # El convertidor de markitdown solo entiende coma y adivina el charset: decodificamos
     # nosotros y le entregamos CSV con coma en UTF-8.
     texto = _decodificar(datos)
@@ -97,8 +98,8 @@ def convertir_csv(datos: bytes, limites: Limites, opciones: dict) -> Conversion:
     sep = max(_SEPARADORES, key=muestra.count)
     filas = list(csv.reader(io.StringIO(texto), delimiter=sep))
     # El tope de filas de hoja (spec 3) aplica tambien al CSV: encabezado + filas_hoja datos.
-    truncado = len(filas) > limites.filas_hoja + 1
-    filas = filas[: limites.filas_hoja + 1]
+    truncado = len(filas) > contexto.limites.filas_hoja + 1
+    filas = filas[: contexto.limites.filas_hoja + 1]
     salida = io.StringIO()
     csv.writer(salida, lineterminator="\n").writerows(filas)
     md = _a_markdown(salida.getvalue().encode("utf-8"), ".csv", "utf-8")

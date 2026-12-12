@@ -2,6 +2,7 @@ import json
 import logging
 
 from docintake import Limites, convertir
+from docintake.registro import Contexto
 
 from fixtures import VECTOR, pdf_con_clave, pdf_con_vectores, pdf_restringido, pdf_sintetico
 
@@ -159,7 +160,8 @@ def test_error_en_una_pagina_no_pierde_el_documento(monkeypatch):
 
     monkeypatch.setattr(modpdf, "_pagina", falla_en_la_2)
     datos = pdf_sintetico(["texto uno alfa beta", "texto dos", "texto tres gamma delta"])
-    estado, tramos, avisos, total, _ = modpdf.convertir_pdf(datos, Limites(), {})
+    c = modpdf.convertir_pdf(datos, Contexto(Limites()))
+    estado, tramos, avisos, total = c.estado, c.tramos, c.avisos, c.paginas
     assert estado == "parcial"
     assert "paginas_sin_texto:[2]" in avisos
     assert [t.ref for t in tramos] == ["pagina:1", "pagina:3"]

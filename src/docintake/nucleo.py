@@ -13,7 +13,7 @@ from pathlib import Path
 
 from docintake import registro
 from docintake.aislamiento import MEMORIA_POR_DEFECTO, Falla, ejecutar_aislado, verificar_guarda
-from docintake.deteccion import detectar_tipo
+from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
 from docintake.zipguard import revisar_zip
 from docintake.tipos import Bloque, Estado, Limites, Procedencia, Resultado, Tramo
 
@@ -24,6 +24,7 @@ _EXTENSIONES = {
     ".html": "html", ".htm": "html", ".csv": "csv",
     ".png": "imagen", ".jpg": "imagen", ".jpeg": "imagen", ".tif": "imagen", ".tiff": "imagen",
     ".doc": "ole", ".xls": "ole", ".ppt": "ole",
+    ".zip": "zip", ".rar": "rar", ".7z": "7z",
 }  # fmt: skip
 
 _FALLAS = {
@@ -42,6 +43,13 @@ def _ref_seguro(ref: str) -> str:
     """Una ref no puede cerrar el comentario ni partir la linea del marcador."""
     ref = "".join("_" if (c in "<>" or not c.isprintable()) else c for c in ref)
     return ref.replace("--", "-_")
+
+
+def _tope_entrada(cabecera: bytes, limites: Limites) -> int:
+    """Un comprimido tiene su propio tope de entrada; el resto, el de archivo."""
+    if es_comprimido_por_firma(cabecera):
+        return limites.comprimido_entrada_bytes
+    return limites.archivo_bytes
 
 
 def _nombre_log(nombre: str) -> str:
@@ -89,7 +97,9 @@ def convertir(
 
     if isinstance(datos, Path):
         tamano = datos.stat().st_size
-        if tamano > limites.archivo_bytes:
+        with datos.open("rb") as f:
+            cabecera = f.read(8)  # solo la firma: decide el tope sin leer el archivo
+        if tamano > _tope_entrada(cabecera, limites):
             # Sin leerlo: ni hash ni contenido; el sha-256 queda vacio.
             return _final(nombre, "", "desconocido", tamano, inicio,
                           "rechazado", ["archivo_grande"])  # fmt: skip
@@ -97,15 +107,27 @@ def convertir(
     else:
         contenido = datos
     sha = hashlib.sha256(contenido).hexdigest()
-    if len(contenido) > limites.archivo_bytes:
+    if len(contenido) > _tope_entrada(contenido[:8], limites):
         return _final(nombre, sha, "desconocido", len(contenido), inicio,
                       "rechazado", ["archivo_grande"])  # fmt: skip
 
-    tipo = detectar_tipo(contenido)
+    ext = os.path.splitext(nombre)[1].lower()
+    tipo = detectar_tipo(contenido, ext)
+    if tipo not in COMPRIMIDOS and len(contenido) > limites.archivo_bytes:
+        # El tope mayor de la firma PK solo vale para un zip de verdad, no para un .docx.
+        return _final(nombre, sha, tipo, len(contenido), inicio,
+                      "rechazado", ["archivo_grande"])  # fmt: skip
     avisos: list[str] = []
-    esperado = _EXTENSIONES.get(os.path.splitext(nombre)[1].lower())
+    esperado = _EXTENSIONES.get(ext) or registro._EXTENSIONES_REGISTRADAS.get(ext)
     if esperado is not None and esperado != tipo:
         avisos.append("extension_no_coincide")
+
+    if tipo in COMPRIMIDOS:
+        return _final(nombre, sha, tipo, len(contenido), inicio,
+                      "no_soportado", [*avisos, "es_comprimido"])  # fmt: skip
+    if tipo == "zip_volumenes":
+        return _final(nombre, sha, tipo, len(contenido), inicio,
+                      "no_soportado", [*avisos, "comprimido_por_volumenes"])  # fmt: skip
 
     if (
         tipo == "desconocido"
@@ -128,12 +150,16 @@ def convertir(
         return _final(nombre, sha, tipo, len(contenido), inicio,
                       "rechazado", [*avisos, "sin_espacio_temporal"])  # fmt: skip
     try:
+        contexto = registro.Contexto(
+            limites=limites,
+            extension=ext,
+            contrasena=contrasena,
+            trabajo=Path(trabajo),
+            _fin=inicio + limites.segundos,
+            _registro=dict(registro._CONVERSORES),
+        )
         salida = ejecutar_aislado(
-            fn, contenido, limites,
-            {"contrasena": contrasena, "registro": dict(registro._CONVERSORES),
-             "extension": os.path.splitext(nombre)[1].lower(),  # el conversor OLE decide el formato por ella
-             "fin": inicio + limites.segundos,  # plazo absoluto (monotonic) para todo el archivo
-             "trabajo": trabajo},
+            fn, contenido, contexto,
             segundos=limites.segundos, memoria_bytes=MEMORIA_POR_DEFECTO,
         )  # fmt: skip
     finally:
@@ -141,14 +167,13 @@ def convertir(
     if isinstance(salida, Falla):
         estado, codigo = _FALLAS.get(salida.codigo, ("no_soportado", "conversion_fallida"))
         return _final(nombre, sha, tipo, len(contenido), inicio, estado, [*avisos, codigo])
-    estado_base, tramos, avisos_conv, paginas, hojas = salida
-    avisos.extend(avisos_conv)
-    markdown, bloques = armar_markdown(tramos)
-    if estado_base in ("ok", "parcial") and not any(t.texto.strip() for t in tramos):
+    avisos.extend(salida.avisos)
+    markdown, bloques = armar_markdown(salida.tramos)
+    if salida.estado in ("ok", "parcial") and not any(t.texto.strip() for t in salida.tramos):
         return _final(nombre, sha, tipo, len(contenido), inicio, "no_soportado",
-                      [*avisos, "sin_texto"], paginas, hojas)  # fmt: skip
-    return _final(nombre, sha, tipo, len(contenido), inicio, estado_base, avisos,
-                  paginas, hojas, markdown, bloques)  # fmt: skip
+                      [*avisos, "sin_texto"], salida.paginas, salida.hojas)  # fmt: skip
+    return _final(nombre, sha, tipo, len(contenido), inicio, salida.estado, avisos,
+                  salida.paginas, salida.hojas, markdown, bloques)  # fmt: skip
 
 
 def _final(

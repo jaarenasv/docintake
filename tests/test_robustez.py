@@ -56,13 +56,13 @@ def test_mutaciones_con_flags_zip_raros():
     datos = bytearray(buf.getvalue())
     i = datos.find(b"PK\x01\x02")
     datos[i + 10] = 99  # metodo de compresion invalido
-    assert detectar_tipo(bytes(datos)) in {"docx", "desconocido"}
+    assert detectar_tipo(bytes(datos)) in {"docx", "zip", "desconocido"}
     assert convertir(bytes(datos), "x.docx").estado in ESTADOS
     datos2 = bytearray(buf.getvalue())
     datos2[i + 8] |= 0x08  # flag UTF-8 con nombre
     j = datos2.find(b"word/document.xml", i)
     datos2[j] = 0xFF
-    assert detectar_tipo(bytes(datos2)) in {"docx", "desconocido"}
+    assert detectar_tipo(bytes(datos2)) in {"docx", "zip", "desconocido"}
     assert convertir(bytes(datos2), "x.docx").estado in ESTADOS
 
 

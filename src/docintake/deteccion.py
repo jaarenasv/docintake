@@ -8,6 +8,8 @@ import io
 import re
 import zipfile
 
+from docintake import registro
+
 _IMAGEN = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"II*\x00", b"MM\x00*")
 _OLE = b"\xd0\xcf\x11\xe0"
 _CABECERA = re.compile(rb"^[A-Za-z][A-Za-z0-9-]*:[ \t]")
@@ -17,23 +19,52 @@ _CABECERAS_CORREO = {
 _SEPARADORES = (",", ";", "\t", "|")
 _MUESTRA = 64 * 1024
 
+COMPRIMIDOS = frozenset({"zip", "rar", "7z"})
 
-def detectar_tipo(datos: bytes) -> str:
-    """Devuelve pdf|docx|xlsx|pptx|eml|html|csv|imagen|ole|desconocido. Nunca lanza: un
-    documento mutado o raro es `desconocido`."""
+
+def detectar_tipo(datos: bytes, extension: str = "") -> str:
+    """Devuelve pdf|docx|xlsx|pptx|eml|html|csv|imagen|ole|zip|rar|7z|zip_volumenes|desconocido.
+    Nunca lanza: un
+    documento mutado o raro es `desconocido`.
+
+    Orden de deteccion:
+    1. Firmas registradas (la mas larga primero) con ``datos.startswith``.
+    2. Deteccion interna actual (PDF, ZIP/OOXML, OLE, imagenes, texto).
+    3. Si (2) da "desconocido" o un zip generico, la extension registrada manda.
+    """
     try:
-        return _detectar(datos)
+        return _detectar(datos, extension)
     except Exception:  # noqa: BLE001 - el padre llama esto fuera de cualquier try
         return "desconocido"
 
 
-def _detectar(datos: bytes) -> str:
+def _detectar(datos: bytes, extension: str) -> str:
+    # 1) firmas registradas: la mas larga primero
+    for firma in sorted(registro._FIRMAS.keys(), key=len, reverse=True):
+        if datos.startswith(firma):
+            return registro._FIRMAS[firma]
+
+    # 2) deteccion interna
+    tipo = _detectar_interno(datos)
+    registrado = registro._EXTENSIONES_REGISTRADAS.get(extension.lower()) if extension else None
+    # 3) extension registrada: si no se reconocio, o si es un zip generico (.odt, .epub, .kmz son
+    # zip por dentro; sin esto un conversor registrado para ellos nunca correria).
+    if registrado is not None and tipo in ("desconocido", "zip"):
+        return registrado
+    return tipo
+
+
+def _detectar_interno(datos: bytes) -> str:
     if datos[:1024].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-"):
         return "pdf"
     if datos.startswith(_OLE):
         return "ole"
     if datos.startswith(_IMAGEN):
         return "imagen"
+    if datos.startswith(b"Rar!\x1a\x07\x00") or datos.startswith(b"Rar!\x1a\x07\x01\x00"):
+        return "rar"
+    if datos.startswith(b"7z\xbc\xaf\x27\x1c"):
+        return "7z"
     if datos.startswith(b"PK"):
         return _tipo_zip(datos)
     texto = _decodificar(datos[:_MUESTRA])
@@ -49,6 +80,8 @@ def _detectar(datos: bytes) -> str:
 
 
 def _tipo_zip(datos: bytes) -> str:
+    if datos.startswith(b"PK\x07\x08"):
+        return "zip_volumenes"
     try:
         with zipfile.ZipFile(io.BytesIO(datos)) as z:
             nombres = z.namelist()
@@ -57,7 +90,7 @@ def _tipo_zip(datos: bytes) -> str:
     for prefijo, tipo in (("word/", "docx"), ("xl/", "xlsx"), ("ppt/", "pptx")):
         if any(n.startswith(prefijo) for n in nombres):
             return tipo
-    return "desconocido"
+    return "zip"
 
 
 def _decodificar(muestra: bytes) -> str | None:
@@ -111,5 +144,16 @@ def _es_csv(texto: str, *, cortado: bool = False) -> bool:
         # Prosa ("Hola, mundo"): coma o punto y coma seguidos de espacio en todas las filas.
         if sep in ",;" and all(c.startswith(" ") for f in filas for c in f[1:]):
             continue
+        return True
+    return False
+
+
+def es_comprimido_por_firma(cabecera: bytes) -> bool:
+    """True si la cabecera (primeros 8 bytes) corresponde a un comprimido conocido."""
+    if cabecera.startswith(b"Rar!\x1a\x07\x00") or cabecera.startswith(b"Rar!\x1a\x07\x01\x00"):
+        return True
+    if cabecera.startswith(b"7z\xbc\xaf\x27\x1c"):
+        return True
+    if cabecera.startswith(b"PK\x03\x04") or cabecera.startswith(b"PK\x05\x06") or cabecera.startswith(b"PK\x07\x08"):
         return True
     return False

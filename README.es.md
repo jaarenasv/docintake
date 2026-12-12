@@ -68,7 +68,7 @@ ejecútelo. No encadene una descarga directamente a un intérprete de comandos.
 Linux y macOS:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.2/scripts/instalar-ocr.sh
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.0/scripts/instalar-ocr.sh
 bash instalar-ocr.sh
 ```
 
@@ -76,7 +76,7 @@ Windows (PowerShell):
 
 ```
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.2.2/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
@@ -182,11 +182,76 @@ m = convertir_carpeta(Path("origen"), Path("destino"), procesos=2)
 Escribe `destino/<ruta>.md` para los archivos `ok` y `parcial`, y `destino/manifiesto.json`
 (versión y, por archivo: `sha256`, `estado`, `avisos`, `md`). Es idempotente: no reconvierte lo que
 mantiene sha-256 y versión, salvo lo que dependía de algo que faltaba o falló por el entorno
-(`requiere_libreoffice`, `ocr_no_disponible`, `arranque_fallido`, `sin_espacio_temporal`,
+(`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`, `arranque_fallido`, `sin_espacio_temporal`,
 `escritura_fallida`), que se reintenta. Nunca sigue enlaces simbólicos ni, en Windows, junctions ni otros
 reparse points que redirigen a otro nombre (`enlace_simbolico`). No toca `origen` y los nombres
 raros (`../`, 200 caracteres, tildes) siempre quedan dentro de `destino`. Devuelve un `Manifiesto`
 (alias de tipo de ese `dict`).
+
+### Comprimidos
+
+```python
+from docintake import convertir_comprimido
+
+m = convertir_comprimido(Path("bases.zip"), Path("out"), procesos=2)
+```
+
+Expande el comprimido en una carpeta temporal privada y convierte su contenido como `convertir_carpeta`:
+escribe `out/manifiesto.json` (versión y, por ruta interna: `sha256`, `estado`, `avisos`, `md`).
+Las claves son las rutas internas del comprimido. Si el comprimido no se puede abrir, el manifiesto
+trae una sola entrada (el nombre del archivo) con su estado y aviso. Lanza `ValueError` si el origen
+no es zip, rar ni 7z, o si supera `comprimido_entrada_bytes`. Necesita la guarda
+`if __name__ == "__main__":` igual que `convertir_carpeta`.
+
+`convertir_carpeta` expande los comprimidos que encuentra: sus archivos salen en el manifiesto como
+`<ruta del comprimido>/<ruta interna>` (p. ej. `bases.zip/anexos/a.pdf`); la entrada del propio
+comprimido queda `ok` + `comprimido_expandido` sin `.md`, o con el estado y aviso de la falla.
+Comprimidos dentro de comprimidos se expanden hasta `anidacion` niveles (2); más allá, `rechazado` +
+`anidacion`. En una nueva corrida, un comprimido con el mismo SHA-256 no se vuelve a extraer y sus
+entradas internas se conservan; si cambió, las internas que ya no están se quitan y sus `.md` se
+borran. `requiere_7zip` se reintenta en la corrida siguiente.
+
+`convertir(archivo)` sobre un comprimido no expande: devuelve `no_soportado` + `es_comprimido` (usar
+`convertir_comprimido`).
+
+CLI: `python -m docintake convertir bases.zip --salida out` usa `convertir_comprimido`; imprime una
+línea por archivo como con una carpeta; `--json` imprime el manifiesto.
+
+.zip se abre con la biblioteca estándar de Python (`zipfile`), sin programa externo. .rar y .7z
+necesitan 7-Zip: docintake busca `DOCINTAKE_7Z` (vacía lo apaga); en Windows `NanaZipC` en el PATH y
+luego `7-Zip\7z.exe` en Program Files; después `7zz` y `7z` en las carpetas absolutas del PATH (nunca
+la carpeta actual). Instalación: Windows `winget install 7zip.7zip`; macOS `brew install sevenzip`;
+Debian/Ubuntu `sudo apt-get install 7zip 7zip-rar` (en Debian `7zip-rar` está en la sección non-free;
+sin él, los .rar no abren).
+
+Todo corre en el proceso hijo aislado, con el tope de tiempo. Nunca se pide contraseña: un comprimido
+cifrado sale `rechazado` + `cifrado`.
+
+Seguridad: antes de extraer se valida todo el listado; se rechazan rutas absolutas, con unidad de
+Windows, con `..`, con `:`, con caracteres de control o terminadas en punto o espacio; enlaces
+simbólicos y duros y dispositivos; si el total declarado supera el tope no se extrae nada. Después de
+extraer se revisa de nuevo el disco (sin enlaces, nada fuera, total real dentro del tope); si algo
+falla se borra todo. Dos entradas cuyo nombre solo difiere en mayúsculas: la primera gana en todos los
+sistemas y la otra sale `no_soportado` + `nombre_duplicado`.
+
+Riesgo que queda: un .rar o .7z cuyo listado mienta sobre los tamaños puede escribir más que el tope
+antes de la revisión posterior; lo acotan el plazo de tiempo, la carpeta temporal privada y esa
+revisión. Costo de disco: hasta `comprimido_bytes` (2 GiB) de temporal por comprimido y por proceso
+en paralelo.
+
+Comprimidos en varios volúmenes (`.part1.rar`, `.7z.001`, zip partido) salen `no_soportado` +
+`comprimido_por_volumenes`. `.tar`, `.gz`, `.bz2` no se soportan.
+
+| Caso | Resultado |
+|---|---|
+| zip | `ok` + `comprimido_expandido` (o estados internos). |
+| rar o 7z con 7-Zip | `ok` + `comprimido_expandido` (o estados internos). |
+| rar o 7z sin 7-Zip | `no_soportado` + `requiere_7zip`. |
+| cifrado | `rechazado` + `cifrado`. |
+| ruta insegura o enlace | `rechazado` + `ruta_insegura` o `enlace_en_comprimido`. |
+| demasiado grande o demasiados archivos | `rechazado` + `comprimido_demasiado_grande` o `demasiados_archivos`. |
+| por volúmenes | `no_soportado` + `comprimido_por_volumenes`. |
+| nombres que chocan (solo mayúsculas) | La primera gana; la otra `no_soportado` + `nombre_duplicado`. |
 
 ### Render de páginas
 
@@ -220,6 +285,45 @@ carpeta privada de trabajo y dentro del mismo tope de tiempo. Ese perfil apaga l
 | Otra extensión (p. ej. `.msg`) | `no_soportado` + `ole_no_reconocido`. |
 | LibreOffice no produjo nada | `no_soportado` + `conversion_fallida`. |
 
+### Conversores propios
+
+```python
+from pathlib import Path
+
+from docintake import Contexto, Conversion, Tramo, convertir, registrar
+
+
+def convertir_dwg(datos: bytes, contexto: Contexto) -> Conversion:
+    texto = f"Plano DWG de {len(datos)} bytes"
+    return Conversion("ok", [Tramo("pagina:1", texto)])
+
+
+if __name__ == "__main__":
+    registrar("dwg", convertir_dwg, extensiones=[".dwg"], firma=b"AC10")
+    r = convertir(Path("plano.dwg"), "plano.dwg")
+    print(r.estado)
+```
+
+`registrar(tipo, fn, *, extensiones=(), firma=None, reemplazar=False)`. `tipo` en `[a-z0-9_]+`.
+`fn(datos: bytes, contexto: Contexto) -> Conversion` debe ser una función definida a nivel de módulo
+(no lambda ni función anidada): corre en el hijo aislado con los mismos topes que los conversores
+internos. `extensiones` (cada una empieza con "." y tiene al menos 2 caracteres) y `firma` (2 a 64
+bytes del inicio del archivo) sirven para tipos nuevos. Orden de detección: firmas registradas, luego
+la detección interna, luego extensiones registradas (estas también ganan sobre un zip genérico: así
+`.odt` o `.epub` pueden tener su propio conversor). Registrar un tipo que ya existe lanza `ValueError`
+salvo `reemplazar=True`; reemplazar un tipo interno no acepta extensiones ni firma. Errores de uso:
+`ValueError` o `TypeError`.
+
+`Conversion(estado, tramos, avisos=[], paginas=None, hojas=None)`; `Contexto` trae `limites`,
+`extension`, `contrasena`, `trabajo` (carpeta privada del hijo) y `segundos_restantes()`.
+`Tramo(ref, texto)` viene de `docintake.tipos` (exportado como `docintake.Tramo`).
+
+El registro hecho dentro de la guarda `__main__` llega a los procesos de `convertir_carpeta` y
+`convertir_comprimido`.
+
+Estabilidad: cambiar la firma de `registrar` o los campos de `Conversion`/`Contexto` será un cambio
+incompatible (versión mayor).
+
 ## Línea de comandos
 
 ```
@@ -240,6 +344,11 @@ estado, ruta y avisos. `--json` imprime el `Resultado` sin el Markdown (archivo)
 | 0 | Todos los archivos salieron `ok` o `parcial`. |
 | 1 | Al menos un archivo salió con otro estado. |
 | 64 | Mal uso: la entrada no existe, `--salida` no es una carpeta o está dentro de la carpeta de entrada. |
+
+`python -m docintake convertir bases.zip --salida out` expande y convierte el comprimido con
+`convertir_comprimido`; imprime una línea por archivo interno; `--json` imprime el manifiesto.
+`python -m docintake doctor` informa además LibreOffice y 7-Zip (`[optional]` si faltan, con el
+comando para instalarlos); no cambian el código de salida, que sigue dependiendo solo del OCR.
 
 ## Estados
 
@@ -303,6 +412,18 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `convertido_con_libreoffice` | `.doc`/`.xls`/`.ppt` convertido al formato nuevo con LibreOffice antes de leerlo. |
 | `requiere_libreoffice` | `.doc`/`.xls`/`.ppt` y no se encontró LibreOffice: `no_soportado`. |
 | `ole_no_reconocido` | Binario Office antiguo con una extensión que no es `.doc`, `.dot`, `.xls`, `.xlt`, `.ppt`, `.pps` ni `.pot`: `no_soportado`. |
+| `es_comprimido` | `convertir` sobre un comprimido: `no_soportado`. |
+| `comprimido_expandido` | Comprimido expandido correctamente: `ok`. |
+| `requiere_7zip` | .rar o .7z y no se encuentra 7-Zip: `no_soportado`. |
+| `cifrado` | Comprimido cifrado: `rechazado`. |
+| `ruta_insegura` | Ruta insegura en el listado del comprimido: `rechazado`. |
+| `enlace_en_comprimido` | Enlace simbólico/duro o dispositivo en el comprimido: `rechazado`. |
+| `comprimido_demasiado_grande` | Total declarado o real supera `comprimido_bytes`, o el comprimido supera `comprimido_entrada_bytes`: `rechazado`. |
+| `demasiados_archivos` | Más de `comprimido_archivos` entradas: `rechazado`. |
+| `comprimido_corrupto` | Comprimido corrupto o truncado: `rechazado`. |
+| `comprimido_por_volumenes` | Comprimido por volúmenes: `no_soportado`. |
+| `nombre_duplicado` | Entrada interna cuyo nombre solo difiere en mayúsculas: `no_soportado`. |
+| `no_extraido` | Entrada interna listada que 7-Zip no escribió: `no_soportado`. |
 
 ## Límites
 
@@ -318,6 +439,9 @@ mayores lanzan `ValueError`.
 | `adjuntos` (por correo) | 20 |
 | `anidacion` (niveles de correo) | 2 |
 | `segundos` (por archivo; por correo con sus adjuntos) | 120 |
+| `comprimido_entrada_bytes` | 500 MiB |
+| `comprimido_bytes` | 2 GiB |
+| `comprimido_archivos` | 5 000 |
 
 Si `convertir` recibe un `Path` y el archivo supera `archivo_bytes`, se rechaza con un `stat`, sin
 leerlo: `procedencia.sha256` queda en `""`.

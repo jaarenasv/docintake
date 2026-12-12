@@ -2,6 +2,7 @@
 
 import time
 
+from docintake.registro import Conversion
 from docintake.tipos import Tramo
 
 time.sleep(20)
@@ -11,5 +12,5 @@ def fn(*_args):
     return 1
 
 
-def fn_conversor(datos, limites, opciones):
-    return ("ok", [Tramo("pagina:1", "x")], [], None, None)
+def fn_conversor(datos, contexto):
+    return Conversion(estado="ok", tramos=[Tramo("pagina:1", "x")], avisos=[], paginas=None, hojas=None)

@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.3.0 - 2026-12-11
+
+### Added
+
+- Archives: `.zip`, `.rar` and `.7z`. `convertir_comprimido(origen, destino, *, limites=None,
+  procesos=2, reciclar_cada=50)` expands an archive into a private temporary folder and converts its
+  contents like `convertir_carpeta`, with the internal paths as manifest keys. `convertir_carpeta`
+  expands the archives it finds (`bases.zip/anexos/a.pdf`); the archive entry itself comes out
+  `ok` + `comprimido_expandido`. Archives inside archives are expanded up to `anidacion` levels;
+  beyond that, `rechazado` + `anidacion`. A re-run does not extract an unchanged archive again.
+  `python -m docintake convertir bases.zip --salida out` uses `convertir_comprimido`.
+- `.zip` is read with `zipfile`; `.rar` and `.7z` need 7-Zip (`DOCINTAKE_7Z`; on Windows `NanaZipC`
+  or `7-Zip\7z.exe` in Program Files; then `7zz` or `7z` in the absolute folders of `PATH`, never the
+  current folder). Extraction runs in the isolated child, never asks for a password, validates the
+  whole listing first (absolute paths, drive letters, `..`, `:`, control characters, trailing dot or
+  space, links, devices, declared size) and checks the disk again afterwards.
+- New `Limites` fields, which can only be lowered: `comprimido_entrada_bytes` (500 MiB, the archive
+  itself), `comprimido_bytes` (2 GiB, total decompressed) and `comprimido_archivos` (5 000 entries).
+- New warnings: `es_comprimido`, `comprimido_expandido`, `requiere_7zip`, `cifrado`,
+  `ruta_insegura`, `enlace_en_comprimido`, `comprimido_demasiado_grande`, `demasiados_archivos`,
+  `comprimido_corrupto`, `comprimido_por_volumenes`, `nombre_duplicado` and `no_extraido`.
+- Custom converters, public and stable from this version: `registrar(tipo, fn, *, extensiones=(),
+  firma=None, reemplazar=False)`, with `Conversion` and `Contexto` exported. `fn(datos, contexto)`
+  must be a module-level function and runs in the isolated child with the same caps as the internal
+  converters. New types can be detected by extension or by a byte signature. Registering an existing
+  type raises `ValueError` unless `reemplazar=True`.
+- `diagnosticar()` and `python -m docintake doctor` also report LibreOffice and 7-Zip, with the
+  command to install them. They do not change the exit code of `doctor`, which still depends only on
+  the OCR components.
+
+### Changed
+
+- `convertir` on an archive returns `no_soportado` + `es_comprimido` instead of treating it as an
+  unknown file.
+- Converters receive `(datos, contexto)` and return a `Conversion` (before, a tuple). This only
+  affects code that used the internal registry.
+- `requiere_7zip` is retried by `convertir_carpeta`, like `requiere_libreoffice`.
+
+### Fixed
+
+- A converter registered in the script that calls `convertir_carpeta` did not reach its worker
+  processes (`spawn`); it does now, also from inside the `if __name__ == "__main__":` guard.
+
 ## 0.2.2 - 2026-12-11
 
 ### Added

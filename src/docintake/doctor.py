@@ -53,6 +53,14 @@ MANUAL_WINDOWS = {
 _COMPONENTES = ("tesseract", "spa", "eng", "osd", "ocrmypdf", "ghostscript")
 _OBLIGATORIOS = frozenset({"tesseract", "spa", "eng", "ocrmypdf", "ghostscript"})
 
+# Herramientas adicionales que solo se informan (no cambian el codigo de salida)
+_HERRAMIENTAS = ("libreoffice", "7zip")
+_COMANDOS_HERRAMIENTAS = {
+    "linux": {"libreoffice": "sudo apt-get install libreoffice-writer-nogui", "7zip": "sudo apt-get install 7zip 7zip-rar"},
+    "macos": {"libreoffice": "brew install --cask libreoffice", "7zip": "brew install sevenzip"},
+    "windows": {"libreoffice": "winget install TheDocumentFoundation.LibreOffice", "7zip": "winget install 7zip.7zip"},
+}
+
 
 @dataclass(frozen=True)
 class Componente:
@@ -242,6 +250,20 @@ def _falta_configs(idiomas: frozenset[str]) -> str | None:
     )
 
 
+def _herramienta(nombre: str, ruta: str | None, argumentos: list[str]) -> tuple[bool, str]:
+    if ruta is None:
+        if nombre == "libreoffice":
+            return False, "LibreOffice (soffice) not found"
+        return False, "7-Zip (7z, 7zz or NanaZipC) not found"
+    salida = _ejecutar([ruta, *argumentos], _SEGUNDOS)
+    if salida is None:
+        return True, f"{ruta} (version unknown)"
+    primera = _primera_linea(salida)
+    if primera:
+        return True, f"{ruta} ({primera})"
+    return True, ruta
+
+
 def diagnosticar_ocr(*, sistema: str | None = None) -> Diagnostico:
     """Estado de cada componente del OCR y el comando para instalar lo que falta.
 
@@ -309,3 +331,22 @@ def diagnosticar_ocr(*, sistema: str | None = None) -> Diagnostico:
     else:
         codigo = 0
     return Diagnostico(tuple(componentes), codigo, sistema)  # type: ignore[arg-type]
+
+
+def diagnosticar(*, sistema: str | None = None) -> Diagnostico:
+    """Diagnostico del OCR mas informacion de LibreOffice y 7-Zip (no cambian el codigo de salida)."""
+    base = diagnosticar_ocr(sistema=sistema)
+    componentes = list(base.componentes)
+    for nombre in _HERRAMIENTAS:
+        if nombre == "libreoffice":
+            from docintake.formatos.legado import buscar_soffice
+            ruta = buscar_soffice()
+            ok, detalle = _herramienta(nombre, ruta, ["--headless", "--version"])
+        else:
+            from docintake.comprimidos import buscar_7zip
+            ruta = buscar_7zip()
+            ok, detalle = _herramienta(nombre, ruta, [])
+        estado: EstadoComponente = "ok" if ok else "opcional_falta"
+        comando = None if ok else _COMANDOS_HERRAMIENTAS.get(base.sistema, {}).get(nombre)
+        componentes.append(Componente(nombre, estado, detalle, comando))
+    return Diagnostico(tuple(componentes), base.codigo, base.sistema)

@@ -11,7 +11,7 @@ from conftest import zip_con
         (zip_con("[Content_Types].xml", "word/document.xml"), "docx"),
         (zip_con("[Content_Types].xml", "xl/workbook.xml"), "xlsx"),
         (zip_con("[Content_Types].xml", "ppt/presentation.xml"), "pptx"),
-        (zip_con("otro.txt"), "desconocido"),
+        (zip_con("otro.txt"), "zip"),
         (b"PK\x03\x04truncado", "desconocido"),
         (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 16, "ole"),
         (b"\x89PNG\r\n\x1a\n" + b"\x00" * 8, "imagen"),
