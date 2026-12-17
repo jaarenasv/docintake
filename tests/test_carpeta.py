@@ -524,7 +524,31 @@ def test_cambiar_modo_reconvierte(tmp_path):
     o.mkdir()
     (o / "a.csv").write_text("a,b\n1,2\n", encoding="utf-8")
     convertir_carpeta(o, d, metadatos="basicos")
+    _viejo(d)
     mt = {p: p.stat().st_mtime_ns for p in d.rglob("*.md")}
     m2 = convertir_carpeta(o, d, metadatos="completos")
     assert m2["metadatos"] == "completos"
     assert {p: p.stat().st_mtime_ns for p in d.rglob("*.md")} != mt
+
+
+def test_modo_invalido_no_toca_nada(tmp_path):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / "a.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        convertir_carpeta(o, d, metadatos="todo")
+    assert not d.exists()
+
+
+def test_segunda_corrida_mismo_modo_reutiliza_no_reescribe(tmp_path):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / "a.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    m1 = convertir_carpeta(o, d, metadatos="basicos")
+    _viejo(d)
+    antes = (d / "manifiesto.json").read_bytes()
+    mt = {p: p.stat().st_mtime_ns for p in d.rglob("*.md")}
+    m2 = convertir_carpeta(o, d, metadatos="basicos")
+    assert m2 == m1
+    assert (d / "manifiesto.json").read_bytes() == antes
+    assert {p: p.stat().st_mtime_ns for p in d.rglob("*.md")} == mt

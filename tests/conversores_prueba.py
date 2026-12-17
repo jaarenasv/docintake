@@ -63,3 +63,8 @@ def meta_prueba(datos, contexto):
                       metadatos={"titulo": "Informe\x07 final", "autor": "Ana",
                                  "empresa": "X", "creado": "2024-01-02T03:04:05",
                                  "inventada": "no", "idioma": "es-CL"})
+
+
+def meta_lista(datos, contexto):
+    """Conversor de terceros que devuelve metadatos como lista (no dict)."""
+    return Conversion("ok", [Tramo("seccion:1", "x")], metadatos=["x"])

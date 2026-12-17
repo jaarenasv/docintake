@@ -45,7 +45,7 @@ from docintake import comprimidos
 from docintake import registro
 from docintake.aislamiento import MEMORIA_POR_DEFECTO, Falla, ejecutar_aislado
 from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
-from docintake.metadatos import Modo
+from docintake.metadatos import Modo, validar_modo
 from docintake.nucleo import _FALLAS, convertir
 from docintake.tipos import Limites
 
@@ -743,6 +743,7 @@ def convertir_carpeta(
     Usa procesos `spawn`, que vuelven a importar el script principal: el script que llama necesita la
     guarda `if __name__ == "__main__":`. Sin ella, el hijo lanza RuntimeError con ese mensaje (sale por stderr)
     al reimportar el script y cada archivo sale `rechazado` + `arranque_fallido` en el acto."""
+    validar_modo(metadatos)
     destino_r, previos, mismo_version, previos_lim, previo_metadatos = _preparar(procesos, reciclar_cada, destino)
     limites = limites or Limites()
     origen_r = Path(origen).resolve()
@@ -779,6 +780,7 @@ def convertir_comprimido(
     `convertir_carpeta`: mismo manifiesto, con las rutas internas del comprimido como claves. Si el
     comprimido no se puede abrir, el manifiesto trae una sola entrada (su nombre) con el estado y el
     aviso. Lanza ValueError si `origen` no es un comprimido. Necesita la misma guarda `__main__`."""
+    validar_modo(metadatos)
     destino_r, previos, mismo_version, previos_lim, previo_metadatos = _preparar(procesos, reciclar_cada, destino)
     limites = limites or Limites()
     origen_r = Path(origen).resolve()

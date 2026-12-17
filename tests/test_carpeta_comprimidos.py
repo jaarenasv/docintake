@@ -651,3 +651,12 @@ def test_partes_plazo(tmp_path, monkeypatch):
     with pytest.raises(carpeta.comprimidos._Falla, match="tiempo"):
         carpeta._copiar_volumenes(partes, trabajo, Limites(), fin=10)
     assert len(list(trabajo.iterdir())) == 1
+
+
+def test_convertir_comprimido_modo_invalido_no_toca_nada(tmp_path):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / "b.zip").write_bytes(b"PK\x03\x04" + b"\x00" * 20)
+    with pytest.raises(ValueError):
+        convertir_comprimido(o / "b.zip", d, metadatos="todo")
+    assert not d.exists()

@@ -5,6 +5,7 @@ import pytest
 
 from docintake import convertir, registro
 from docintake.metadatos import aplicar, fecha_iso
+from docintake.tipos import Resultado
 
 
 @pytest.fixture(autouse=True)
@@ -17,10 +18,6 @@ def registro_limpio():
 @pytest.fixture
 def registrar_meta(monkeypatch):
     registro.registrar("meta_prueba", cp.meta_prueba, extensiones=[".mp1"])
-
-
-CRUDOS = {"titulo": "Informe\x07 final", "autor": "Ana", "empresa": "X", "creado": "2024-01-02T03:04:05",
-          "inventada": "no", "idioma": "es-CL"}
 
 
 def test_basicos_por_defecto_sin_datos_personales(registrar_meta):
@@ -43,12 +40,45 @@ def test_saneado():
     assert aplicar({"titulo": 5, "creado": "", "zz": "x"}, "completos") is None
 
 
+def test_aplicar_no_dict_es_none():
+    assert aplicar(["x"], "completos") is None
+    assert aplicar("x", "completos") is None
+    assert aplicar(5, "basicos") is None
+
+
+def test_conversor_metadatos_no_dict_sale_none(registrar_meta):
+    registro.registrar("meta_lista", cp.meta_lista, extensiones=[".mp2"])
+    r = convertir(b"...", "a.mp2", metadatos="completos")
+    assert r.estado == "ok"
+    assert r.procedencia.metadatos is None
+
+
 @pytest.mark.parametrize("entrada,esperado", [
     ("D:20231201120000+03'00'", "2023-12-01T12:00:00+03:00"),
+    ("D:20231201120000Z", "2023-12-01T12:00:00+00:00"),
+    ("D:20231201120000", "2023-12-01T12:00:00"),
+    ("D:20231201", "2023-12-01"),
     ("Tue, 1 Aug 2023 10:00:00 -0400", "2023-08-01T10:00:00-04:00"),
-    ("2023-12-01", "2023-12-01"), ("basura", None)])
+    ("2023-12-01", "2023-12-01"),
+    ("2024-01-02T03:04:05", "2024-01-02T03:04:05"),
+    ("2024-01-02T03:04:05Z", "2024-01-02T03:04:05+00:00"),
+    ("2024-01-02T03:04:05+05:30", "2024-01-02T03:04:05+05:30"),
+    ("2024-01-02T03:04:05+0530", "2024-01-02T03:04:05+05:30"),
+    ("basura", None),
+    ("2023-13-45", None),
+    ("2023-02-30", None),
+])
 def test_fecha_iso(entrada, esperado):
     assert fecha_iso(entrada) == esperado
+
+
+def test_saneado_unicode_control():
+    assert aplicar({"titulo": "a\u202eb"}, "basicos") == {"titulo": "ab"}
+    assert aplicar({"titulo": "a\u200bb"}, "basicos") == {"titulo": "ab"}
+    assert aplicar({"titulo": "a\u2028b"}, "basicos") == {"titulo": "ab"}
+    assert aplicar({"titulo": "\ud800"}, "basicos") is None
+    r = aplicar({"titulo": "x"}, "basicos")
+    assert r["titulo"].encode("utf-8") is not None
 
 
 def test_json_ida_y_vuelta_y_json_viejo(registrar_meta):
@@ -57,6 +87,3 @@ def test_json_ida_y_vuelta_y_json_viejo(registrar_meta):
     assert Resultado.from_json(d).procedencia.metadatos == r.procedencia.metadatos
     del d["procedencia"]["metadatos"]
     assert Resultado.from_json(d).procedencia.metadatos is None
-
-
-from docintake.tipos import Resultado  # noqa: E402

@@ -9,8 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from docintake import __version__, diagnosticar_ocr
-from docintake.__main__ import _descarga_windows, _texto
+import conversores_prueba as cp
+from docintake import __version__, diagnosticar_ocr, registro
+from docintake.__main__ import _descarga_windows, _texto, main
 from ocr_falso import GS_REAL_EN_PROGRAM_FILES, aislar, instalar_falsos, quitar, quitar_ghostscript
 
 
@@ -230,14 +231,36 @@ def test_linea_escapa_controles():
     assert linea.startswith("ok") and "a\\x1b[31m\\udc80.html" in linea
 
 
-def test_cli_metadatos_completos_en_json(tmp_path):
-    entrada = tmp_path / "a.html"
-    entrada.write_text(HTML, encoding="utf-8")
-    r = _correr("convertir", str(entrada), "--salida", str(tmp_path / "out"),
-                "--json", "--metadatos", "completos")
-    assert r.returncode == 0, r.stderr
-    j = json.loads(r.stdout)
-    assert j["procedencia"]["metadatos"] is None
+def test_cli_metadatos_completos_en_json(tmp_path, capsys):
+    guardado = registro.estado()
+    try:
+        registro.registrar("meta_prueba", cp.meta_prueba, extensiones=[".mp1"])
+        entrada = tmp_path / "a.mp1"
+        entrada.write_text("x", encoding="utf-8")
+        codigo = main(["convertir", str(entrada), "--salida", str(tmp_path / "out"),
+                       "--json", "--metadatos", "completos"])
+        capturado = capsys.readouterr()
+        assert codigo == 0, capturado.err
+        j = json.loads(capturado.out)
+        assert j["procedencia"]["metadatos"]["titulo"] == "Informe final"
+    finally:
+        registro.restaurar(guardado)
+
+
+def test_cli_metadatos_por_defecto_no_sale_remitente(tmp_path, capsys):
+    guardado = registro.estado()
+    try:
+        registro.registrar("meta_prueba", cp.meta_prueba, extensiones=[".mp1"])
+        entrada = tmp_path / "a.mp1"
+        entrada.write_text("x", encoding="utf-8")
+        codigo = main(["convertir", str(entrada), "--salida", str(tmp_path / "out"), "--json"])
+        capturado = capsys.readouterr()
+        assert codigo == 0, capturado.err
+        j = json.loads(capturado.out)
+        assert j["procedencia"]["metadatos"]["titulo"] == "Informe final"
+        assert "remitente" not in j["procedencia"]["metadatos"]
+    finally:
+        registro.restaurar(guardado)
 
 
 def test_cli_metadatos_raro_sale_64(tmp_path):

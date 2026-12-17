@@ -14,7 +14,7 @@ from pathlib import Path
 from docintake import registro
 from docintake.aislamiento import MEMORIA_POR_DEFECTO, Falla, ejecutar_aislado, verificar_guarda
 from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
-from docintake.metadatos import aplicar, Modo
+from docintake.metadatos import aplicar, Modo, validar_modo
 from docintake.zipguard import revisar_zip
 from docintake.tipos import Bloque, Estado, Limites, Procedencia, Resultado, Tramo
 
@@ -97,8 +97,7 @@ def convertir(
         raise TypeError("datos debe ser bytes o Path")
     if contrasena is not None and not isinstance(contrasena, str):
         raise TypeError("contrasena debe ser str")
-    if metadatos not in ("ninguno", "basicos", "completos"):
-        raise ValueError("metadatos debe ser 'ninguno', 'basicos' o 'completos'")
+    validar_modo(metadatos)
     limites = limites or Limites()
     inicio = time.monotonic()
 
@@ -186,7 +185,7 @@ def convertir(
     if isinstance(salida, Falla):
         estado, codigo = _FALLAS.get(salida.codigo, ("no_soportado", "conversion_fallida"))
         return _final(nombre, sha, tipo, len(contenido), inicio, estado, [*avisos, codigo],
-                      metadatos=metadatos, metadatos_crudos=getattr(salida, "metadatos", None))
+                      metadatos=metadatos)
     avisos.extend(salida.avisos)
     markdown, bloques = armar_markdown(salida.tramos)
     if salida.estado in ("ok", "parcial") and not any(t.texto.strip() for t in salida.tramos):
