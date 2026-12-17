@@ -12,6 +12,7 @@ import io
 import re
 import zipfile
 
+from docintake.metadatos import de_ooxml
 from docintake.registro import Contexto, Conversion, registrar
 from docintake.tipos import Tramo
 from docintake.zipguard import revisar_zip
@@ -44,11 +45,11 @@ def _a_markdown(datos: bytes, extension: str, charset: str | None = None) -> str
     return md.convert_stream(io.BytesIO(datos), stream_info=info).markdown
 
 
-def _una_seccion(texto: str, estado="ok", avisos: list[str] | None = None) -> Conversion:
-    return Conversion(estado=estado, tramos=[Tramo("seccion:1", texto)], avisos=avisos or [], paginas=None, hojas=None)
+def _una_seccion(texto: str, estado="ok", avisos: list[str] | None = None, metadatos: dict | None = None) -> Conversion:
+    return Conversion(estado=estado, tramos=[Tramo("seccion:1", texto)], avisos=avisos or [], paginas=None, hojas=None, metadatos=metadatos)
 
 
-def _con_imagenes(md: str, embebidas: int = 0) -> Conversion:
+def _con_imagenes(md: str, embebidas: int = 0, metadatos: dict | None = None) -> Conversion:
     """Las imagenes con data: URI se cambian por `[imagen]` (nunca se vuelca base64) y se
     cuentan. Solo imagenes (menos de 20 alfanumericos de texto): `requiere_ocr`; texto mas
     imagenes: `parcial` con `imagenes_no_extraidas:<n>`."""
@@ -58,12 +59,12 @@ def _con_imagenes(md: str, embebidas: int = 0) -> Conversion:
     hay_imagen = n > 0 or _IMAGEN_MD.search(md) is not None
     solo_imagenes = sum(c.isalnum() for c in texto) < _MIN_ALNUM
     if n > 0 and solo_imagenes:
-        return Conversion(estado="requiere_ocr", tramos=[], avisos=[f"imagenes_no_extraidas:{n}"], paginas=None, hojas=None)
+        return Conversion(estado="requiere_ocr", tramos=[], avisos=[f"imagenes_no_extraidas:{n}"], paginas=None, hojas=None, metadatos=metadatos)
     if hay_imagen and solo_imagenes:
-        return Conversion(estado="requiere_ocr", tramos=[], avisos=[], paginas=None, hojas=None)
+        return Conversion(estado="requiere_ocr", tramos=[], avisos=[], paginas=None, hojas=None, metadatos=metadatos)
     if n > 0:
-        return _una_seccion(md, "parcial", [f"imagenes_no_extraidas:{n}"])
-    return _una_seccion(md)
+        return _una_seccion(md, "parcial", [f"imagenes_no_extraidas:{n}"], metadatos=metadatos)
+    return _una_seccion(md, metadatos=metadatos)
 
 
 def convertir_docx(datos: bytes, contexto: Contexto) -> Conversion:
@@ -76,7 +77,8 @@ def convertir_docx(datos: bytes, contexto: Contexto) -> Conversion:
             1 for e in z.namelist()
             if e.startswith("word/media/") and e.lower().endswith(_EXT_IMAGEN)
         )  # fmt: skip
-    return _con_imagenes(_a_markdown(datos, ".docx"), medios)
+        crudos = de_ooxml(z)
+    return _con_imagenes(_a_markdown(datos, ".docx"), medios, crudos)
 
 
 def convertir_html(datos: bytes, contexto: Contexto) -> Conversion:

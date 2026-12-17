@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 
+from docintake.metadatos import de_ooxml
 from docintake.formatos.tablas import tabla_markdown
 from docintake.registro import Contexto, Conversion, registrar
 from docintake.tipos import Tramo
@@ -109,8 +110,11 @@ def convertir_pptx(datos: bytes, contexto: Contexto) -> Conversion:
         estado = "rechazado" if aviso == "zip_grande" else "no_soportado"
         return Conversion(estado=estado, tramos=[], avisos=[aviso], paginas=None, hojas=None)
     from pptx import Presentation
+    import zipfile
 
     prs = Presentation(io.BytesIO(datos))
+    with zipfile.ZipFile(io.BytesIO(datos)) as z:
+        crudos = de_ooxml(z)
     tramos: list[Tramo] = []
     sin_texto: list[int] = []
     no_extraido: list[int] = []
@@ -130,8 +134,8 @@ def convertir_pptx(datos: bytes, contexto: Contexto) -> Conversion:
     if no_extraido:
         avisos.append("contenido_no_extraido:[" + ",".join(map(str, no_extraido)) + "]")
     if not tramos and not no_extraido:
-        return Conversion(estado="requiere_ocr", tramos=[], avisos=avisos, paginas=total, hojas=None)
-    return Conversion(estado="parcial" if avisos else "ok", tramos=tramos, avisos=avisos, paginas=total, hojas=None)
+        return Conversion(estado="requiere_ocr", tramos=[], avisos=avisos, paginas=total, hojas=None, metadatos=crudos)
+    return Conversion(estado="parcial" if avisos else "ok", tramos=tramos, avisos=avisos, paginas=total, hojas=None, metadatos=crudos)
 
 
 registrar("pptx", convertir_pptx)

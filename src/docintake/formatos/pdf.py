@@ -24,6 +24,7 @@ from __future__ import annotations
 import io
 import time
 
+from docintake.metadatos import de_pdf
 from docintake.ocr import ocr_pdf
 from docintake.registro import Contexto, Conversion, registrar
 from docintake.formatos.tablas import tabla_markdown as _tabla_markdown
@@ -116,6 +117,7 @@ def convertir_pdf(datos: bytes, contexto: Contexto) -> Conversion:
     if pdf is None:
         return Conversion(estado="no_soportado", tramos=[], avisos=["requiere_contrasena"], paginas=None, hojas=None)
     with pdf:
+        crudos = de_pdf(pdf)
         avisos: list[str] = []
         if restringido and getattr(pdf.doc, "encryption", None) is not None:
             avisos.append("pdf_restringido")  # cifrado, pero abre sin contrasena
@@ -157,7 +159,7 @@ def convertir_pdf(datos: bytes, contexto: Contexto) -> Conversion:
         )  # fmt: skip
         if isinstance(resultado, str):
             if resultado == "tiempo":
-                return Conversion(estado="rechazado", tramos=[], avisos=[*avisos, "tiempo"], paginas=total, hojas=None)
+                return Conversion(estado="rechazado", tramos=[], avisos=[*avisos, "tiempo"], paginas=total, hojas=None, metadatos=crudos)
             avisos.append(resultado)  # ocr_no_disponible | ocr_fallido
             sin_texto.extend(n for n in escaneos if n not in sin_texto)  # no se pudo leer
             sin_texto.sort()
@@ -183,9 +185,9 @@ def convertir_pdf(datos: bytes, contexto: Contexto) -> Conversion:
     if aproximadas:
         avisos.append("tablas_aproximadas")
     if procesadas and len(sin_texto) == procesadas:
-        return Conversion(estado="requiere_ocr", tramos=[], avisos=avisos, paginas=total, hojas=None)
+        return Conversion(estado="requiere_ocr", tramos=[], avisos=avisos, paginas=total, hojas=None, metadatos=crudos)
     parcial = bool(sin_texto) or total > procesadas
-    return Conversion(estado="parcial" if parcial else "ok", tramos=tramos, avisos=avisos, paginas=total, hojas=None)
+    return Conversion(estado="parcial" if parcial else "ok", tramos=tramos, avisos=avisos, paginas=total, hojas=None, metadatos=crudos)
 
 
 registrar("pdf", convertir_pdf)

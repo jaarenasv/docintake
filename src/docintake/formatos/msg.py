@@ -325,6 +325,17 @@ def convertir_msg(datos: bytes, contexto: Contexto) -> Conversion:
         # del try de abajo para que una falla de ole no se disfrace de `msg_ilegible`.
         return convertir_ole(datos, contexto)
     try:
+        lector_meta = _Lector(ole, [], contexto.limites, {}, _CABECERA_RAIZ)
+        crudos: dict[str, str] = {}
+        asunto = lector_meta.texto(0x0037)
+        if asunto:
+            crudos["titulo"] = asunto
+        fecha = lector_meta.fecha()
+        if fecha:
+            crudos["creado"] = fecha
+        remitente = lector_meta.texto(0x5D01) or lector_meta.texto(0x0C1A)
+        if remitente:
+            crudos["remitente"] = remitente
         ctx = eml._nuevo_ctx(contexto)
         estado, tramos, avisos = _mensaje(
             ole, [], _CABECERA_RAIZ, contexto.limites, registro_, ctx, 1
@@ -339,7 +350,7 @@ def convertir_msg(datos: bytes, contexto: Contexto) -> Conversion:
         avisos.append(f"adjuntos_omitidos:{ctx['omitidos']}")
     if ctx["anidacion"]:
         avisos.append("anidacion")
-    return Conversion(estado=estado, tramos=tramos, avisos=avisos, paginas=None, hojas=None)
+    return Conversion(estado=estado, tramos=tramos, avisos=avisos, paginas=None, hojas=None, metadatos=crudos)
 
 
 registrar("msg", convertir_msg)

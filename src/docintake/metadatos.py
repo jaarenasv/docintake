@@ -10,9 +10,13 @@ from __future__ import annotations
 
 import re
 import unicodedata
+import zipfile
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from typing import Literal
+
+from defusedxml import DefusedXmlException
+from defusedxml.ElementTree import fromstring
 
 Modo = Literal["ninguno", "basicos", "completos"]
 
@@ -200,3 +204,174 @@ def fecha_iso(valor: str | datetime) -> str | None:
     hh, mm = divmod(abs(total), 3600)
     mm //= 60
     return f"{dt.strftime('%Y-%m-%dT%H:%M:%S')}{sign}{hh:02d}:{mm:02d}"
+
+
+# Tope de lectura de cada parte de un documento de oficina (zip): 1 MiB + 1; si se pasa, se ignora.
+_LIMITE_PARTE = 1 << 20
+
+
+def _leer_parte(z: zipfile.ZipFile, nombre: str) -> bytes | None:
+    """Lee `nombre` del zip con tope de 1 MiB. Devuelve None si falta, no se lee o supera el tope."""
+    try:
+        with z.open(nombre) as f:
+            datos = f.read(_LIMITE_PARTE + 1)
+    except (KeyError, OSError, zipfile.BadZipFile, RuntimeError):
+        return None
+    if len(datos) > _LIMITE_PARTE:
+        return None
+    return datos
+
+
+def _parsear_xml(datos: bytes | None):
+    """Devuelve el raiz XML o None si no hay datos o el XML es invalido/hostil."""
+    if datos is None:
+        return None
+    try:
+        return fromstring(datos)
+    except (DefusedXmlException, ValueError, zipfile.BadZipFile):
+        return None
+
+
+def _texto_etiqueta(el, ns: str, nombre: str) -> str | None:
+    """Texto del primer elemento (en cualquier profundidad) con el nombre dado en el namespace `ns`."""
+    if el is None:
+        return None
+    hijo = el.find(f".//{{{ns}}}{nombre}")
+    if hijo is None:
+        return None
+    return "".join(hijo.itertext())
+
+
+# Namespaces OOXML (docProps).
+_NS_DC = "http://purl.org/dc/elements/1.1/"
+_NS_DCTERMS = "http://purl.org/dc/terms/"
+_NS_CP = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
+
+
+def de_ooxml(z: zipfile.ZipFile) -> dict[str, str]:
+    """Metadatos crudos de un OOXML (docx/xlsx/pptx): docProps/core.xml y docProps/app.xml.
+
+    Nunca lanza: devuelve {} ante cualquier falla. Las fechas ISO se dejan tal cual (el padre las
+    valida con fecha_iso).
+    """
+    crudos: dict[str, str] = {}
+    try:
+        core = _parsear_xml(_leer_parte(z, "docProps/core.xml"))
+        if core is not None:
+            v = _texto_etiqueta(core, _NS_DC, "title")
+            if v:
+                crudos["titulo"] = v
+            v = _texto_etiqueta(core, _NS_DCTERMS, "created")
+            if v:
+                crudos["creado"] = v
+            v = _texto_etiqueta(core, _NS_DCTERMS, "modified")
+            if v:
+                crudos["modificado"] = v
+            v = _texto_etiqueta(core, _NS_DC, "language")
+            if v:
+                crudos["idioma"] = v
+            v = _texto_etiqueta(core, _NS_DC, "creator")
+            if v:
+                crudos["autor"] = v
+            v = _texto_etiqueta(core, _NS_CP, "lastModifiedBy")
+            if v:
+                crudos["ultimo_autor"] = v
+        app = _parsear_xml(_leer_parte(z, "docProps/app.xml"))
+        if app is not None:
+            # app.xml usa el namespace por defecto de extended-properties; buscamos Company sin ns.
+            for hijo in app:
+                nombre = hijo.tag.rsplit("}", 1)[-1] if "}" in hijo.tag else hijo.tag
+                if nombre == "Company":
+                    v = "".join(hijo.itertext())
+                    if v:
+                        crudos["empresa"] = v
+                    break
+    except Exception:  # noqa: BLE001 - un lector de metadatos nunca lanza
+        return {}
+    return crudos
+
+
+# Namespaces OpenDocument.
+_NS_ODF_DC = "urn:oasis:names:tc:opendocument:xmlns:dc:1.0"
+_NS_ODF_META = "urn:oasis:names:tc:opendocument:xmlns:meta:1.0"
+
+
+def de_odf(z: zipfile.ZipFile) -> dict[str, str]:
+    """Metadatos crudos de un OpenDocument (odt/ods/odp): meta.xml.
+
+    Nunca lanza: devuelve {} ante cualquier falla.
+    """
+    crudos: dict[str, str] = {}
+    try:
+        meta = _parsear_xml(_leer_parte(z, "meta.xml"))
+        if meta is not None:
+            v = _texto_etiqueta(meta, _NS_ODF_DC, "title")
+            if v:
+                crudos["titulo"] = v
+            v = _texto_etiqueta(meta, _NS_ODF_META, "creation-date")
+            if v:
+                crudos["creado"] = v
+            v = _texto_etiqueta(meta, _NS_ODF_DC, "date")
+            if v:
+                crudos["modificado"] = v
+            v = _texto_etiqueta(meta, _NS_ODF_DC, "language")
+            if v:
+                crudos["idioma"] = v
+            v = _texto_etiqueta(meta, _NS_ODF_META, "initial-creator")
+            if v:
+                crudos["autor"] = v
+            v = _texto_etiqueta(meta, _NS_ODF_DC, "creator")
+            if v:
+                crudos["ultimo_autor"] = v
+    except Exception:  # noqa: BLE001 - un lector de metadatos nunca lanza
+        return {}
+    return crudos
+
+
+def de_pdf(pdf) -> dict[str, str]:
+    """Metadatos crudos de un PDF (pdfplumber): info, XMP y /Lang del catalogo.
+
+    Nunca lanza: devuelve {} ante cualquier falla. Las fechas PDF (D:...) se convierten con
+    fecha_iso porque no son ISO.
+    """
+    crudos: dict[str, str] = {}
+    try:
+        info = getattr(pdf, "metadata", None) or {}
+        for clave, destino in (("Title", "titulo"), ("Author", "autor"), ("CreationDate", "creado"), ("ModDate", "modificado")):
+            v = info.get(clave)
+            if isinstance(v, str) and v:
+                crudos[destino] = fecha_iso(v) if destino in ("creado", "modificado") else v
+        # Si falta el titulo, intentar XMP dc:title del catalogo (best effort).
+        if "titulo" not in crudos:
+            try:
+                catalog = getattr(pdf, "doc", None)
+                catalog = getattr(catalog, "catalog", None) if catalog is not None else None
+                if isinstance(catalog, dict):
+                    meta = catalog.get("/Metadata")
+                    if meta is not None:
+                        datos = meta.get_data()
+                        if datos:
+                            raiz = _parsear_xml(datos)
+                            if raiz is not None:
+                                for hijo in raiz:
+                                    nombre = hijo.tag.rsplit("}", 1)[-1] if "}" in hijo.tag else hijo.tag
+                                    if nombre == "title":
+                                        v = "".join(hijo.itertext())
+                                        if v:
+                                            crudos["titulo"] = v
+                                        break
+            except Exception:  # noqa: BLE001
+                pass
+        # Idioma desde /Lang del catalogo.
+        try:
+            catalog = getattr(pdf, "doc", None)
+            catalog = getattr(catalog, "catalog", None) if catalog is not None else None
+            if isinstance(catalog, dict):
+                lang = catalog.get("/Lang")
+                if isinstance(lang, str) and lang:
+                    crudos["idioma"] = lang
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception:  # noqa: BLE001 - un lector de metadatos nunca lanza
+        return {}
+    return crudos

@@ -22,6 +22,7 @@ from defusedxml.ElementTree import fromstring
 
 from docintake.formatos.tablas import tabla_markdown
 from docintake.formatos.xlsx import MAX_COLUMNAS
+from docintake.metadatos import de_odf
 from docintake.registro import Contexto, Conversion, registrar
 from docintake.tipos import Tramo
 from docintake.zipguard import revisar_zip
@@ -357,6 +358,11 @@ def convertir_odt(datos: bytes, contexto: Contexto) -> Conversion:
     cuerpo = _cuerpo(raiz, "text")
     if cuerpo is None:
         return _vacio(["xml_invalido"])
+    try:
+        with zipfile.ZipFile(io.BytesIO(datos)) as z:
+            crudos = de_odf(z)
+    except Exception:  # noqa: BLE001 - los metadatos nunca rompen la conversion
+        crudos = {}
     st = _Estado()
     items: list[tuple[str, str, int]] = []
     avisos: set[str] = set()
@@ -383,12 +389,12 @@ def convertir_odt(datos: bytes, contexto: Contexto) -> Conversion:
         lista.append(f"imagenes_no_extraidas:{st.imagenes}")
         if solo_imagenes:
             return Conversion(
-                estado="requiere_ocr", tramos=[], avisos=lista, paginas=None, hojas=None
+                estado="requiere_ocr", tramos=[], avisos=lista, paginas=None, hojas=None, metadatos=crudos
             )
     if not tramos:
         return _vacio(["sin_texto"])
     return Conversion(
-        estado="parcial" if lista else "ok", tramos=tramos, avisos=lista, paginas=None, hojas=None
+        estado="parcial" if lista else "ok", tramos=tramos, avisos=lista, paginas=None, hojas=None, metadatos=crudos
     )
 
 
@@ -400,6 +406,11 @@ def convertir_ods(datos: bytes, contexto: Contexto) -> Conversion:
     cuerpo = _cuerpo(raiz, "spreadsheet")
     if cuerpo is None:
         return _vacio(["xml_invalido"])
+    try:
+        with zipfile.ZipFile(io.BytesIO(datos)) as z:
+            crudos = de_odf(z)
+    except Exception:  # noqa: BLE001 - los metadatos nunca rompen la conversion
+        crudos = {}
     st = _Estado()
     tramos: list[Tramo] = []
     avisos: list[str] = []
@@ -421,6 +432,7 @@ def convertir_ods(datos: bytes, contexto: Contexto) -> Conversion:
         avisos=avisos,
         paginas=None,
         hojas=tuple(nombres),
+        metadatos=crudos,
     )
 
 
@@ -460,6 +472,11 @@ def convertir_odp(datos: bytes, contexto: Contexto) -> Conversion:
     cuerpo = _cuerpo(raiz, "presentation")
     if cuerpo is None:
         return _vacio(["xml_invalido"])
+    try:
+        with zipfile.ZipFile(io.BytesIO(datos)) as z:
+            crudos = de_odf(z)
+    except Exception:  # noqa: BLE001 - los metadatos nunca rompen la conversion
+        crudos = {}
     st = _Estado()
     avisos: set[str] = set()
     tramos: list[Tramo] = []
@@ -476,7 +493,7 @@ def convertir_odp(datos: bytes, contexto: Contexto) -> Conversion:
         lista.append("diapositivas_sin_texto:[" + ",".join(map(str, sin_texto)) + "]")
     if not tramos and sin_texto:
         return Conversion(
-            estado="requiere_ocr", tramos=[], avisos=lista, paginas=len(paginas), hojas=None
+            estado="requiere_ocr", tramos=[], avisos=lista, paginas=len(paginas), hojas=None, metadatos=crudos
         )
     return Conversion(
         estado="parcial" if lista else "ok",
@@ -484,6 +501,7 @@ def convertir_odp(datos: bytes, contexto: Contexto) -> Conversion:
         avisos=lista,
         paginas=len(paginas),
         hojas=None,
+        metadatos=crudos,
     )
 
 

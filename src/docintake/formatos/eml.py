@@ -23,6 +23,7 @@ from email.message import Message
 
 from docintake import registro
 from docintake.deteccion import _detectar_con, detectar_tipo
+from docintake.metadatos import fecha_iso
 from docintake.registro import Conversion, registrar
 from docintake.tipos import Limites, Tramo
 
@@ -204,15 +205,37 @@ def _nuevo_ctx(contexto: registro.Contexto) -> dict:
             "deteccion": contexto._extra.get("deteccion")}  # fmt: skip
 
 
+def _metadatos_eml(msg: Message) -> dict[str, str]:
+    """Metadatos crudos de un .eml: Subject, Date, From. Nunca lanza."""
+    crudos: dict[str, str] = {}
+    try:
+        asunto = msg["Subject"]
+        if asunto is not None:
+            crudos["titulo"] = str(asunto)
+        fecha = msg["Date"]
+        if fecha is not None:
+            iso = fecha_iso(str(fecha))
+            if iso is not None:
+                crudos["creado"] = iso
+        remitente = msg["From"]
+        if remitente is not None:
+            crudos["remitente"] = str(remitente)
+    except Exception:  # noqa: BLE001 - los metadatos de correo nunca lanzan
+        return {}
+    return crudos
+
+
 def convertir_eml(datos: bytes, contexto: registro.Contexto) -> Conversion:
     registro_ = contexto._registro or dict(registro._CONVERSORES)
     ctx = _nuevo_ctx(contexto)
+    msg = email.message_from_bytes(datos, policy=email.policy.default)
+    crudos = _metadatos_eml(msg)
     estado, tramos, avisos = _mensaje(datos, contexto.limites, registro_, ctx, 1)
     if ctx["omitidos"]:
         avisos.append(f"adjuntos_omitidos:{ctx['omitidos']}")
     if ctx["anidacion"]:
         avisos.append("anidacion")
-    return Conversion(estado=estado, tramos=tramos, avisos=avisos, paginas=None, hojas=None)
+    return Conversion(estado=estado, tramos=tramos, avisos=avisos, paginas=None, hojas=None, metadatos=crudos)
 
 
 registrar("eml", convertir_eml)

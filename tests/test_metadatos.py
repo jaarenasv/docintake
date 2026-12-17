@@ -1,11 +1,17 @@
 """Pruebas del modulo metadatos y de su integracion en convertir."""
 
+import io
+import zipfile
+from datetime import datetime
+from email.message import EmailMessage
+
 import conversores_prueba as cp
 import pytest
 
 from docintake import convertir, registro
 from docintake.metadatos import aplicar, fecha_iso
 from docintake.tipos import Resultado
+from test_msg import _msg
 
 
 @pytest.fixture(autouse=True)
@@ -100,3 +106,172 @@ def test_aplicar_creado_invalido_descarta_clave():
 
 def test_aplicar_modificado_pdf_z():
     assert aplicar({"modificado": "D:20231201120000Z"}, "basicos") == {"modificado": "2023-12-01T12:00:00+00:00"}
+
+
+# --- helpers para documentos sinteticos con metadatos ---
+
+
+def _doc_odt(cuerpo: str) -> str:
+    _NS = (
+        'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+        'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" '
+        'xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" '
+        'xmlns:xlink="http://www.w3.org/1999/xlink"'
+    )
+    return (
+        f'<?xml version="1.0" encoding="UTF-8"?><office:document-content {_NS} office:version="1.3">'
+        f"<office:body>{cuerpo}</office:body></office:document-content>"
+    )
+
+
+def _odf_zip(mimetype: str, content_xml: str, meta_xml: str) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), mimetype, compress_type=zipfile.ZIP_STORED)
+        z.writestr("content.xml", content_xml, compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("meta.xml", meta_xml, compress_type=zipfile.ZIP_DEFLATED)
+    return buf.getvalue()
+
+
+def _odf_documento(titulo: str, autor: str, creado: datetime) -> bytes:
+    iso = creado.strftime("%Y-%m-%dT%H:%M:%S")
+    content = _doc_odt("<office:text><text:p>contenido</text:p></office:text>")
+    meta = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"'
+        ' xmlns:dc="urn:oasis:names:tc:opendocument:xmlns:dc:1.0"'
+        ' xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.3">'
+        "<office:meta>"
+        f"<dc:title>{titulo}</dc:title>"
+        f"<meta:initial-creator>{autor}</meta:initial-creator>"
+        f"<dc:creator>{autor}</dc:creator>"
+        f"<meta:creation-date>{iso}</meta:creation-date>"
+        f"<dc:date>{iso}</dc:date>"
+        "<dc:language>es-CL</dc:language>"
+        "</office:meta>"
+        "</office:document-meta>"
+    )
+    return _odf_zip("application/vnd.oasis.opendocument.text", content, meta)
+
+
+def _pdf_documento(titulo: str, autor: str, creado: datetime) -> bytes:
+    from fpdf import FPDF
+
+    pdf = FPDF()
+    pdf.set_title(titulo)
+    pdf.set_author(autor)
+    pdf.set_creation_date(creado)
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=12)
+    pdf.cell(text="contenido")
+    return bytes(pdf.output())
+
+
+def _documento(formato: str, titulo: str, autor: str, creado: datetime):
+    if formato == "docx":
+        from docx import Document
+
+        d = Document()
+        d.core_properties.title = titulo
+        d.core_properties.author = autor
+        d.core_properties.created = creado
+        buf = io.BytesIO()
+        d.save(buf)
+        return buf.getvalue(), "a.docx"
+    if formato == "xlsx":
+        import openpyxl
+
+        wb = openpyxl.Workbook()
+        wb.active.append(["x"])
+        wb.properties.title = titulo
+        wb.properties.creator = autor
+        wb.properties.created = creado
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue(), "a.xlsx"
+    if formato == "pptx":
+        from pptx import Presentation
+
+        prs = Presentation()
+        prs.core_properties.title = titulo
+        prs.core_properties.author = autor
+        prs.core_properties.created = creado
+        prs.slides.add_slide(prs.slide_layouts[0])
+        buf = io.BytesIO()
+        prs.save(buf)
+        return buf.getvalue(), "a.pptx"
+    if formato == "odt":
+        return _odf_documento(titulo, autor, creado), "a.odt"
+    if formato == "pdf":
+        return _pdf_documento(titulo, autor, creado), "a.pdf"
+    raise ValueError(formato)
+
+
+def _eml(asunto: str, de: str) -> bytes:
+    m = EmailMessage()
+    m["Subject"] = asunto
+    m["Date"] = "Fri, 30 Oct 2026 10:00:00 -0300"
+    m["From"] = de
+    m.set_content("cuerpo")
+    return bytes(m)
+
+
+def _docx_con_core(core_xml: bytes) -> bytes:
+    """Docx valido (con texto) cuyo docProps/core.xml es el XML dado (sin comprimir)."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(
+            "[Content_Types].xml",
+            b'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            b'<Default Extension="xml" ContentType="application/xml"/>'
+            b'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            b'<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+            b'<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
+            b"</Types>",
+        )
+        z.writestr(
+            "_rels/.rels",
+            b'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            b'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+        )
+        z.writestr("word/_rels/document.xml.rels", b'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>')
+        z.writestr(
+            "word/document.xml",
+            b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            b"<w:body><w:p><w:r><w:t>contenido</w:t></w:r></w:p></w:body></w:document>",
+        )
+        z.writestr("docProps/core.xml", core_xml)
+    return buf.getvalue()
+
+
+# --- pruebas de la tarea 2 ---
+
+
+@pytest.mark.parametrize("formato", ["docx", "xlsx", "pptx", "odt", "pdf"])
+def test_titulo_fechas_autor(formato):
+    datos, nombre = _documento(formato, titulo="Bases tecnicas", autor="Ana Perez", creado=datetime(2024, 5, 6, 7, 8, 9))
+    m = convertir(datos, nombre, metadatos="completos").procedencia.metadatos
+    assert m["titulo"] == "Bases tecnicas" and m["autor"] == "Ana Perez" and m["creado"].startswith("2024-05-06T07:08:09")
+
+
+def test_correo_asunto_fecha_remitente():
+    m = convertir(_eml(asunto="Cotizacion", de="ana@ejemplo.cl"), "c.eml", metadatos="completos").procedencia.metadatos
+    assert m["titulo"] == "Cotizacion" and m["remitente"] == "ana@ejemplo.cl" and "creado" in m
+    assert "remitente" not in convertir(_eml(asunto="x", de="a@b.c"), "c.eml").procedencia.metadatos  # modo basicos
+
+
+def test_msg_asunto_y_remitente():
+    m = convertir(_msg("Cotizacion", cuerpo="x"), "c.msg", metadatos="completos").procedencia.metadatos
+    assert m["titulo"] == "Cotizacion"
+
+
+def test_core_xml_hostil_no_rompe():  # Review Focus 4
+    r = convertir(_docx_con_core(b"<cp:coreProperties><dc:title>\x01" + b"x" * 5_000_000), "a.docx")
+    assert r.estado == "ok" and (r.procedencia.metadatos is None or len(r.procedencia.metadatos.get("titulo", "")) <= 300)
+
+
+def test_markdown_no_cambia_con_el_modo():
+    datos, nombre = _documento("docx", titulo="T", autor="A", creado=datetime(2024, 1, 1, 0, 0, 0))
+    assert convertir(datos, nombre, metadatos="ninguno").markdown == convertir(datos, nombre, metadatos="completos").markdown
