@@ -122,3 +122,49 @@ def test_detecta_opendocument_por_mimetype(mimetype, esperado):
         z.writestr(zipfile.ZipInfo("mimetype"), mimetype, compress_type=zipfile.ZIP_STORED)
         z.writestr("content.xml", "<a/>")
     assert detectar_tipo(buf.getvalue()) == esperado
+
+
+def _tar_bytes(modo: str) -> bytes:
+    import tarfile
+    from io import BytesIO
+    buf = BytesIO()
+    with tarfile.open(fileobj=buf, mode=modo) as t:
+        info = tarfile.TarInfo("a.csv")
+        info.size = 1
+        t.addfile(info, BytesIO(b"x"))
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("datos", "esperado"),
+    [
+        (_tar_bytes("w"), "tar"),
+        (_tar_bytes("w:gz"), "gz"),
+        (_tar_bytes("w:bz2"), "bz2"),
+        (b"BZh9" + b"\x00" * 20, "bz2"),
+        (b"BZh0" + b"\x00" * 20, "desconocido"),
+        (b"BZhola mundo, esto es texto\n", "texto"),
+    ],
+)
+def test_tar_gz_bz2_por_firma(datos, esperado):
+    assert detectar_tipo(datos) == esperado
+
+
+def test_tar_v7_sin_ustar_es_desconocido():
+    datos = bytearray(_tar_bytes("w"))
+    datos[257:263] = b"\x00" * 6
+    assert detectar_tipo(bytes(datos)) == "desconocido"
+
+
+def test_tar_gana_al_texto_de_respaldo():
+    # La cabecera de un tar empieza por un nombre imprimible: no debe tomarse por texto.
+    assert detectar_tipo(_tar_bytes("w"), ".txt") == "tar"
+
+
+def test_es_comprimido_por_firma_512():
+    from docintake.deteccion import es_comprimido_por_firma
+    assert es_comprimido_por_firma(_tar_bytes("w")[:512])
+    assert es_comprimido_por_firma(b"\x1f\x8b\x08")
+    assert es_comprimido_por_firma(b"BZh9")
+    assert not es_comprimido_por_firma(b"BZhola")
+    assert not es_comprimido_por_firma(b"hola" * 200)

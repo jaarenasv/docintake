@@ -18,7 +18,7 @@ Manifiesto (`destino/manifiesto.json`, UTF-8, claves ordenadas, escritura atomic
   manifiesto previo y su `.md` existe. Un sha-256 vacio (rechazado por tamano sin leerlo)
   se reevalua siempre, porque solo cuesta un `stat`.
 - `origen` solo se lee; nada se escribe, mueve ni renombra alli.
-- Los comprimidos (zip, rar, 7z) se expanden y sus archivos salen como `<ruta del comprimido>/<ruta interna>`;
+- Los comprimidos (zip, rar, 7z, tar, gz, bz2) se expanden y sus archivos salen como `<ruta del comprimido>/<ruta interna>`;
   la entrada del comprimido queda `ok` + `comprimido_expandido` sin md, o con el estado de la falla.
 """
 
@@ -188,7 +188,7 @@ def _leer_archivo(ruta: str, limites: Limites) -> tuple[bytes | None, str | None
             return None, "no_regular"
         with os.fdopen(fd, "rb", closefd=False) as f:
             # Un comprimido tiene su propio tope de entrada: basta la firma para elegirlo.
-            cabecera = f.read(8)
+            cabecera = f.read(512)
             tope = (limites.comprimido_entrada_bytes if es_comprimido_por_firma(cabecera)
                     else limites.archivo_bytes)  # fmt: skip
             if st.st_size > tope:
@@ -313,7 +313,8 @@ def _estado_de(aviso: str) -> str:
     return "no_soportado" if aviso in _NO_SOPORTADO else "rechazado"
 
 
-def _extraer(datos: bytes, tipo: str, temporal: Path, limites: Limites) -> comprimidos.Extraccion:
+def _extraer(datos: bytes, tipo: str, temporal: Path, limites: Limites,
+             nombre: str = "contenido") -> comprimidos.Extraccion:
     """Extrae en `temporal/arbol` dentro de un hijo aislado; una falla del hijo sale como aviso."""
     arbol, trabajo = temporal / "arbol", temporal / "trabajo"
     try:
@@ -323,7 +324,7 @@ def _extraer(datos: bytes, tipo: str, temporal: Path, limites: Limites) -> compr
         return comprimidos.Extraccion([], {}, "sin_espacio_temporal")
     try:
         salida = ejecutar_aislado(
-            comprimidos.extraer, datos, tipo, arbol, trabajo, limites, time.monotonic() + limites.segundos,
+            comprimidos.extraer, datos, tipo, arbol, trabajo, limites, time.monotonic() + limites.segundos, nombre,
             segundos=limites.segundos, memoria_bytes=MEMORIA_POR_DEFECTO,
         )  # fmt: skip
     except OSError:  # sin procesos o sin memoria para lanzar el hijo: falla del entorno, no del documento
@@ -498,10 +499,10 @@ class _Corrida:
         tipo = detectar_tipo(datos, os.path.splitext(ruta.name)[1].lower())
         if tipo not in COMPRIMIDOS:
             return  # cambio entre la conversion y la relectura: queda como lo dejo el worker
-        self.desplegar(datos, tipo, clave, avisos, rel + "/", profundidad + 1)
+        self.desplegar(datos, tipo, clave, avisos, rel + "/", profundidad + 1, nombre=ruta.name)
 
     def desplegar(self, datos: bytes, tipo: str, clave: str, avisos: list[str], prefijo: str,
-                  profundidad: int, *, con_entrada: bool = True) -> None:
+                  profundidad: int, *, con_entrada: bool = True, nombre: str = "contenido") -> None:
         """Extrae `datos` en una carpeta temporal privada y convierte su arbol con `prefijo`.
         La entrada del comprimido (`clave`) queda `ok` + `comprimido_expandido` o con la falla;
         con `con_entrada=False` solo aparece si falla."""
@@ -521,7 +522,7 @@ class _Corrida:
             return
         try:
             limites = replace(self.limites, comprimido_bytes=self._resto[0], comprimido_archivos=self._resto[1])
-            salida = _extraer(datos, tipo, temporal, limites)
+            salida = _extraer(datos, tipo, temporal, limites, nombre)
             if salida.aviso is None:  # lo extraido se descuenta del presupuesto del comprimido de arriba
                 self._resto[0] -= sum(f.stat().st_size for f in (temporal / "arbol").rglob("*") if f.is_file())
                 self._resto[1] -= len(salida.archivos)
@@ -639,7 +640,7 @@ def convertir_comprimido(
     procesos: int = 2,
     reciclar_cada: int = 50,
 ) -> Manifiesto:
-    """Expande un `.zip`, `.rar` o `.7z` en una carpeta temporal privada y convierte su contenido como
+    """Expande un `.zip`, `.rar`, `.7z`, `.tar`, `.gz` o `.bz2` en una carpeta temporal privada y convierte su contenido como
     `convertir_carpeta`: mismo manifiesto, con las rutas internas del comprimido como claves. Si el
     comprimido no se puede abrir, el manifiesto trae una sola entrada (su nombre) con el estado y el
     aviso. Lanza ValueError si `origen` no es un comprimido. Necesita la misma guarda `__main__`."""
@@ -655,10 +656,10 @@ def convertir_comprimido(
         raise ValueError("origen supera comprimido_entrada_bytes")
     tipo = detectar_tipo(datos, origen_r.suffix.lower()) if datos is not None else ""
     if datos is None or tipo not in COMPRIMIDOS:
-        raise ValueError("origen no es un comprimido zip, rar o 7z")
+        raise ValueError("origen no es un comprimido zip, rar, 7z, tar, gz o bz2")
     destino_r.mkdir(parents=True, exist_ok=True)
     # origen_r es el propio archivo: _dentro nunca deja escribir ni borrar sobre el.
     corrida = _Corrida(destino_r, origen_r, limites, procesos, reciclar_cada, previos, mismo_version,
                        _mismos(previos_lim, limites))
-    corrida.desplegar(datos, tipo, _clave(origen_r.name), [], "", 1, con_entrada=False)
+    corrida.desplegar(datos, tipo, _clave(origen_r.name), [], "", 1, con_entrada=False, nombre=origen_r.name)
     return corrida.cerrar()

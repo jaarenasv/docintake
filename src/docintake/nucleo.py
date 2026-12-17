@@ -26,7 +26,8 @@ _EXTENSIONES = {
     ".txt": "texto", ".md": "texto", ".log": "texto", ".json": "json", ".xml": "xml",
     ".png": "imagen", ".jpg": "imagen", ".jpeg": "imagen", ".tif": "imagen", ".tiff": "imagen",
     ".doc": "ole", ".xls": "ole", ".ppt": "ole", ".msg": "msg",
-    ".zip": "zip", ".rar": "rar", ".7z": "7z",
+    ".zip": "zip", ".rar": "rar", ".7z": "7z", ".tar": "tar",
+    ".gz": "gz", ".tgz": "gz", ".bz2": "bz2", ".tbz2": "bz2",
 }  # fmt: skip
 
 _FALLAS = {
@@ -100,7 +101,7 @@ def convertir(
     if isinstance(datos, Path):
         tamano = datos.stat().st_size
         with datos.open("rb") as f:
-            cabecera = f.read(8)  # solo la firma: decide el tope sin leer el archivo
+            cabecera = f.read(512)  # solo la firma: decide el tope sin leer el archivo
         if tamano > _tope_entrada(cabecera, limites):
             # Sin leerlo: ni hash ni contenido; el sha-256 queda vacio.
             return _final(nombre, "", "desconocido", tamano, inicio,
@@ -109,7 +110,7 @@ def convertir(
     else:
         contenido = datos
     sha = hashlib.sha256(contenido).hexdigest()
-    if len(contenido) > _tope_entrada(contenido[:8], limites):
+    if len(contenido) > _tope_entrada(contenido[:512], limites):
         return _final(nombre, sha, "desconocido", len(contenido), inicio,
                       "rechazado", ["archivo_grande"])  # fmt: skip
 

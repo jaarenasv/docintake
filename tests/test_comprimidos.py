@@ -351,3 +351,240 @@ def test_7z_falso_carpeta_con_otras_mayusculas(tmp_path: Path, monkeypatch: pyte
 def test_7z_relativo_se_ignora(monkeypatch, valor):
     monkeypatch.setenv("DOCINTAKE_7Z", valor)
     assert buscar_7zip() is None
+
+
+# --- Tests tar, gz y bz2 ---
+def _tar(entradas: dict[str, bytes], modo: str = "w") -> bytes:
+    import tarfile
+    buf = BytesIO()
+    with tarfile.open(fileobj=buf, mode=modo) as t:
+        for nombre, contenido in entradas.items():
+            info = tarfile.TarInfo(nombre)
+            info.size = len(contenido)
+            t.addfile(info, BytesIO(contenido))
+    return buf.getvalue()
+
+
+def _tar_malo(tipo: str, modo: str = "w") -> bytes:
+    """Un tar con una entrada peligrosa (tipo explicito, sin tocar el disco) y una entrada buena."""
+    import tarfile
+    buf = BytesIO()
+    with tarfile.open(fileobj=buf, mode=modo) as t:
+        bueno = tarfile.TarInfo("bueno.txt")
+        bueno.size = 1
+        t.addfile(bueno, BytesIO(b"x"))
+        if tipo == "absoluta":
+            info = tarfile.TarInfo("/etc/x.txt")
+        elif tipo == "puntos":
+            info = tarfile.TarInfo("../x.txt")
+        else:
+            info = tarfile.TarInfo("m")
+            info.type = {"symlink": tarfile.SYMTYPE, "hardlink": tarfile.LNKTYPE, "fifo": tarfile.FIFOTYPE,
+                         "chr": tarfile.CHRTYPE, "blk": tarfile.BLKTYPE}[tipo]
+            info.linkname = "bueno.txt"
+        if info.isreg():
+            info.size = 1
+            t.addfile(info, BytesIO(b"x"))
+        else:
+            t.addfile(info)
+    return buf.getvalue()
+
+
+def _fin() -> float:
+    import time
+    return time.monotonic() + 60
+
+
+@pytest.mark.parametrize("modo", ["w", "w:gz", "w:bz2"])
+def test_tar_se_extrae(tmp_path: Path, modo: str):
+    tipo = {"w": "tar", "w:gz": "gz", "w:bz2": "bz2"}[modo]
+    r = _llamar(_tar({"x/a.csv": b"a,b\n1,2\n", "b.txt": b"B"}, modo), tipo, tmp_path)
+    assert r.aviso is None
+    assert r.archivos == ["b.txt", "x/a.csv"]
+    assert (tmp_path / "dest" / "x" / "a.csv").read_bytes() == b"a,b\n1,2\n"
+
+
+@pytest.mark.parametrize("modo", ["w", "w:gz", "w:bz2"])
+@pytest.mark.parametrize("tipo_malo", ["symlink", "hardlink", "absoluta", "puntos", "fifo", "chr", "blk"])
+def test_tar_peligroso_se_rechaza_entero(tmp_path: Path, tipo_malo: str, modo: str):
+    tipo = {"w": "tar", "w:gz": "gz", "w:bz2": "bz2"}[modo]
+    r = _llamar(_tar_malo(tipo_malo, modo), tipo, tmp_path)
+    assert r.aviso in ("enlace_en_comprimido", "ruta_insegura")
+    assert not any((tmp_path / "dest").iterdir())
+
+
+def test_tar_directorios_se_saltan(tmp_path: Path):
+    import tarfile
+    buf = BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        d = tarfile.TarInfo("./")
+        d.type = tarfile.DIRTYPE
+        t.addfile(d)
+        f = tarfile.TarInfo("./a.txt")
+        f.size = 1
+        t.addfile(f, BytesIO(b"A"))
+    r = _llamar(buf.getvalue(), "tar", tmp_path)
+    assert r.aviso is None and r.archivos == ["a.txt"]
+
+
+def test_tar_disperso_se_rechaza(tmp_path: Path):
+    import tarfile
+    buf = BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        info = tarfile.TarInfo("s.bin")
+        info.type = tarfile.GNUTYPE_SPARSE
+        t.addfile(info)
+    r = _llamar(buf.getvalue(), "tar", tmp_path)
+    assert r.aviso == "comprimido_corrupto"
+    assert not any((tmp_path / "dest").iterdir())
+
+
+def test_tar_tipo_raro_se_rechaza(tmp_path: Path):
+    import tarfile
+    buf = BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        info = tarfile.TarInfo("raro")
+        info.type = b"Z"
+        t.addfile(info)
+    r = _llamar(buf.getvalue(), "tar", tmp_path)
+    assert r.aviso is not None
+    assert not any((tmp_path / "dest").iterdir())
+
+
+def test_tar_truncado_es_corrupto(tmp_path: Path):
+    datos = _tar({"a.txt": b"A" * 5000}, "w:gz")
+    assert _llamar(datos[: len(datos) // 2], "gz", tmp_path).aviso == "comprimido_corrupto"
+    assert _llamar(_tar({"a.txt": b"A" * 5000})[:700], "tar", tmp_path / "otro").aviso == "comprimido_corrupto"
+
+
+def test_tar_duplicado_se_omite(tmp_path: Path):
+    import tarfile
+    buf = BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        for contenido in (b"1", b"2"):
+            info = tarfile.TarInfo("a.txt")
+            info.size = 1
+            t.addfile(info, BytesIO(contenido))
+    r = _llamar(buf.getvalue(), "tar", tmp_path)
+    assert r.archivos == ["a.txt"] and r.omitidos == {"a.txt": "nombre_duplicado"}
+    assert (tmp_path / "dest" / "a.txt").read_bytes() == b"1"
+
+
+def test_tar_tamano_declarado_excede(tmp_path: Path):
+    datos = _tar({"a.bin": b"\x00" * 3000})
+    r = _llamar(datos, "tar", tmp_path, Limites(comprimido_bytes=1000))
+    assert r.aviso == "comprimido_demasiado_grande" and not any((tmp_path / "dest").iterdir())
+
+
+def test_tar_demasiados_archivos(tmp_path: Path):
+    datos = _tar({f"f{i}.txt": b"x" for i in range(10)})
+    r = _llamar(datos, "tar", tmp_path, Limites(comprimido_archivos=5))
+    assert r.aviso == "demasiados_archivos" and not any((tmp_path / "dest").iterdir())
+
+
+def test_tar_gz_muchos_directorios_se_corta(tmp_path: Path):
+    # Miles de miembros diminutos (directorios): el conteo corta antes de descomprimir todo.
+    import tarfile
+    buf = BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for i in range(300):
+            d = tarfile.TarInfo(f"d{i}")
+            d.type = tarfile.DIRTYPE
+            t.addfile(d)
+    r = _llamar(buf.getvalue(), "gz", tmp_path, Limites(comprimido_archivos=50))
+    assert r.aviso == "demasiados_archivos"
+
+
+def test_tar_gz_flujo_enorme_con_tamanos_pequenos(tmp_path: Path):
+    # Registro de nombre largo (GNU) cuyo contenido enorme no cuenta como tamano de ningun miembro:
+    # `_aceptar` no lo ve, pero el tope de bytes descomprimidos lo corta.
+    import gzip
+    import tarfile
+    n = 4 * 2**20
+    largo = tarfile.TarInfo("././@LongLink")
+    largo.type = tarfile.GNUTYPE_LONGNAME
+    largo.size = n
+    miembro = tarfile.TarInfo("a.txt")
+    tar = (largo.tobuf(tarfile.GNU_FORMAT, "utf-8", "surrogateescape") + b"a" * (n - 1) + b"\x00"
+           + miembro.tobuf(tarfile.GNU_FORMAT, "utf-8", "surrogateescape") + b"\x00" * 1024)
+    r = _llamar(gzip.compress(tar), "gz", tmp_path, Limites(comprimido_bytes=2**20, comprimido_archivos=10))
+    assert r.aviso == "comprimido_demasiado_grande"
+    assert not any((tmp_path / "dest").iterdir())
+
+
+def test_tar_gz_plazo_vencido(tmp_path: Path):
+    import time
+    datos = _tar({"a.txt": b"A"}, "w:gz")
+    destino, trabajo = tmp_path / "d", tmp_path / "t"
+    r = extraer(datos, "gz", destino, trabajo, Limites(), time.monotonic() - 1)
+    assert r.aviso == "tiempo"
+
+
+def test_gz_de_un_archivo(tmp_path: Path):
+    import gzip
+    r = extraer(gzip.compress(b"a,b\n1,2\n"), "gz", tmp_path / "d", tmp_path / "t", Limites(), _fin(),
+                nombre="precios.csv.gz")
+    assert r.archivos == ["precios.csv"]
+    assert (tmp_path / "d" / "precios.csv").read_bytes() == b"a,b\n1,2\n"
+
+
+def test_bz2_de_un_archivo(tmp_path: Path):
+    import bz2
+    r = extraer(bz2.compress(b"hola"), "bz2", tmp_path / "d", tmp_path / "t", Limites(), _fin(), nombre="n.txt.bz2")
+    assert r.archivos == ["n.txt"]
+
+
+@pytest.mark.parametrize("nombre", ["", "..gz", "../x.gz", "a:b.gz", "con.gz", ".gz"])
+def test_gz_nombre_inseguro_cae_a_contenido(tmp_path: Path, nombre: str):
+    import gzip
+    r = extraer(gzip.compress(b"hola"), "gz", tmp_path / "d", tmp_path / "t", Limites(), _fin(), nombre=nombre)
+    assert r.aviso is None and r.archivos == ["contenido"]
+
+
+def test_gz_vacio_da_contenido_vacio(tmp_path: Path):
+    import gzip
+    r = extraer(gzip.compress(b""), "gz", tmp_path / "d", tmp_path / "t", Limites(), _fin())
+    assert r.aviso is None and r.archivos == ["contenido"]
+
+
+def test_gz_bomba(tmp_path: Path):
+    import gzip
+    datos = gzip.compress(b"\x00" * (3 * 2**20))
+    r = extraer(datos, "gz", tmp_path / "d", tmp_path / "t", Limites(comprimido_bytes=2**20), _fin(), nombre="x.gz")
+    assert r.aviso == "comprimido_demasiado_grande"
+    assert not any((tmp_path / "d").iterdir())
+
+
+def test_gz_corrupto(tmp_path: Path):
+    r = extraer(b"\x1f\x8b" + b"\x00" * 30, "gz", tmp_path / "d", tmp_path / "t", Limites(), _fin())
+    assert r.aviso == "comprimido_corrupto"
+    r = extraer(b"BZh9" + b"\x00" * 30, "bz2", tmp_path / "d2", tmp_path / "t2", Limites(), _fin())
+    assert r.aviso == "comprimido_corrupto"
+
+
+def test_gz_plazo_vencido_en_un_archivo(tmp_path: Path):
+    import gzip
+    import time
+    r = extraer(gzip.compress(b"hola"), "gz", tmp_path / "d", tmp_path / "t", Limites(), time.monotonic() - 1)
+    assert r.aviso == "tiempo"
+
+
+def test_bz2_tar_y_convertir_dice_es_comprimido():
+    from docintake import convertir
+    r = convertir(_tar({"a.csv": b"x"}, "w:bz2"), "a.tar.bz2")
+    assert "es_comprimido" in r.avisos
+    assert "extension_no_coincide" not in r.avisos
+
+
+@pytest.mark.parametrize(("nombre", "modo"), [("a.tar.gz", "w:gz"), ("a.tgz", "w:gz"), ("a.tbz2", "w:bz2"),
+                                              ("a.tar", "w"), ("a.gz", "w:gz")])
+def test_extension_de_tar_coincide(nombre: str, modo: str):
+    from docintake import convertir
+    r = convertir(_tar({"a.csv": b"x"}, modo), nombre)
+    assert "es_comprimido" in r.avisos
+    assert "extension_no_coincide" not in r.avisos
+
+
+def test_tar_plano_por_firma():
+    from docintake import detectar_tipo
+    assert detectar_tipo(_tar({"a.csv": b"x"}, "w")) == "tar"

@@ -228,7 +228,7 @@ def test_convertir_comprimido_rechaza_no_comprimido(tmp_path):
     txt_path = in_dir / "archivo.txt"
     txt_path.write_text("hola", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="origen no es un comprimido zip, rar o 7z"):
+    with pytest.raises(ValueError, match="origen no es un comprimido zip, rar, 7z, tar, gz o bz2"):
         convertir_comprimido(txt_path, out_dir)
 
 
@@ -448,3 +448,68 @@ def test_carpeta_docintake_tmp_del_usuario_no_se_toca(tmp_path, monkeypatch):
     assert m["archivos"]["b.zip/a.csv"]["estado"] == "ok"
     assert (d / ".docintake-tmp" / "mio.txt").read_text(encoding="utf-8") == "x"
     assert [p.name for p in d.iterdir() if p.name.startswith(".docintake-tmp")] == [".docintake-tmp"]
+
+
+def _tar(entradas: dict[str, bytes], modo: str = "w") -> bytes:
+    import io
+    import tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode=modo) as t:
+        for nombre, contenido in entradas.items():
+            info = tarfile.TarInfo(nombre)
+            info.size = len(contenido)
+            t.addfile(info, io.BytesIO(contenido))
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize(("nombre", "modo"), [("b.tar.gz", "w:gz"), ("b.tgz", "w:gz"), ("b.tar", "w"),
+                                              ("b.tar.bz2", "w:bz2")])
+def test_tar_se_expande(tmp_path, nombre, modo):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / nombre).write_bytes(_tar({"x/a.csv": b"a,b\n1,2\n"}, modo))
+    m = convertir_carpeta(o, d)
+    assert m["archivos"][nombre]["avisos"] == ["comprimido_expandido"]
+    assert m["archivos"][f"{nombre}/x/a.csv"]["estado"] == "ok"
+
+
+def test_gz_de_un_archivo_se_expande_con_su_nombre(tmp_path):
+    import gzip
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / "precios.csv.gz").write_bytes(gzip.compress(b"a,b\n1,2\n"))
+    m = convertir_carpeta(o, d)
+    assert m["archivos"]["precios.csv.gz"]["avisos"] == ["comprimido_expandido"]
+    assert m["archivos"]["precios.csv.gz/precios.csv"]["estado"] == "ok"
+
+
+def test_convertir_comprimido_tar_gz(tmp_path):
+    o = tmp_path / "x.tar.gz"
+    o.write_bytes(_tar({"a.csv": b"a,b\n1,2\n"}, "w:gz"))
+    m = convertir_comprimido(o, tmp_path / "d")
+    assert m["archivos"]["a.csv"]["estado"] == "ok"
+
+
+def test_convertir_comprimido_gz_simple(tmp_path):
+    import gzip
+    o = tmp_path / "datos.csv.gz"
+    o.write_bytes(gzip.compress(b"a,b\n1,2\n"))
+    m = convertir_comprimido(o, tmp_path / "d")
+    assert m["archivos"]["datos.csv"]["estado"] == "ok"
+
+
+def test_tar_peligroso_en_carpeta_sale_rechazado(tmp_path):
+    import io
+    import tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        info = tarfile.TarInfo("l")
+        info.type = tarfile.SYMTYPE
+        info.linkname = "/etc/passwd"
+        t.addfile(info)
+    o = tmp_path / "o"
+    o.mkdir()
+    (o / "m.tgz").write_bytes(buf.getvalue())
+    m = convertir_carpeta(o, tmp_path / "d")
+    assert m["archivos"]["m.tgz"]["estado"] == "rechazado"
+    assert "enlace_en_comprimido" in m["archivos"]["m.tgz"]["avisos"]

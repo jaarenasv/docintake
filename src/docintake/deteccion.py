@@ -21,11 +21,12 @@ _CABECERAS_CORREO = {
 _SEPARADORES = (",", ";", "\t", "|")
 _MUESTRA = 64 * 1024
 
-COMPRIMIDOS = frozenset({"zip", "rar", "7z"})
+COMPRIMIDOS = frozenset({"zip", "rar", "7z", "tar", "gz", "bz2"})
+_GZ = b"\x1f\x8b"
 
 
 def detectar_tipo(datos: bytes, extension: str = "") -> str:
-    """Devuelve pdf|docx|xlsx|pptx|odt|ods|odp|eml|html|csv|rtf|texto|json|xml|imagen|msg|ole|zip|rar|7z|zip_volumenes|desconocido.
+    """Devuelve pdf|docx|xlsx|pptx|odt|ods|odp|eml|html|csv|rtf|texto|json|xml|imagen|msg|ole|zip|rar|7z|tar|gz|bz2|zip_volumenes|desconocido.
     Nunca lanza: un
     documento mutado o raro es `desconocido`.
 
@@ -80,6 +81,13 @@ def _detectar_interno(datos: bytes) -> str:
         return "7z"
     if datos.startswith(b"PK"):
         return _tipo_zip(datos)
+    # Antes del respaldo de texto: la cabecera de un tar empieza por un nombre imprimible.
+    if datos.startswith(_GZ):
+        return "gz"
+    if _es_bz2(datos):
+        return "bz2"
+    if _es_tar(datos):
+        return "tar"
     if datos[:1024].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"{\\rtf"):
         return "rtf"
     texto = _decodificar(datos[:_MUESTRA])
@@ -207,8 +215,19 @@ def _es_csv(texto: str, *, cortado: bool = False) -> bool:
     return False
 
 
+def _es_bz2(datos: bytes) -> bool:
+    return datos.startswith(b"BZh") and datos[3:4] in (b"1", b"2", b"3", b"4", b"5", b"6", b"7", b"8", b"9")
+
+
+def _es_tar(datos: bytes) -> bool:
+    """Tar con la marca `ustar` en el byte 257 (un tar v7 sin ella no se reconoce)."""
+    return datos[257:262] == b"ustar"
+
+
 def es_comprimido_por_firma(cabecera: bytes) -> bool:
-    """True si la cabecera (primeros 8 bytes) corresponde a un comprimido conocido."""
+    """True si la cabecera (primeros 512 bytes) corresponde a un comprimido conocido."""
+    if cabecera.startswith(_GZ) or _es_bz2(cabecera) or _es_tar(cabecera):
+        return True
     if cabecera.startswith(b"Rar!\x1a\x07\x00") or cabecera.startswith(b"Rar!\x1a\x07\x01\x00"):
         return True
     if cabecera.startswith(b"7z\xbc\xaf\x27\x1c"):

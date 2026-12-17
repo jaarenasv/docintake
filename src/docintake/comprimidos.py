@@ -1,4 +1,4 @@
-"""Motor de extraccion seguro de comprimidos (zip, rar, 7z).
+"""Motor de extraccion seguro de comprimidos (zip, rar, 7z, tar, gz, bz2).
 
 Corre dentro de un proceso hijo aislado. Valida todo el listado antes de escribir, no sigue
 enlaces, limita tamano y cantidad, y rechaza entradas cifradas o peligrosas. Tras extraer con
@@ -7,17 +7,21 @@ enlaces, limita tamano y cantidad, y rechaza entradas cifradas o peligrosas. Tra
 
 from __future__ import annotations
 
+import bz2
+import gzip
 import io
 import os
 import re
 import shutil
 import subprocess
+import tarfile
 import time
 import zipfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
+from docintake.deteccion import _es_tar
 from docintake.formatos.legado import _en_path
 from docintake.tipos import Limites
 
@@ -123,18 +127,24 @@ def _plazo(fin: float) -> None:
         raise _Falla("tiempo")
 
 
-def extraer(datos: bytes, tipo: str, destino: Path, trabajo: Path, limites: Limites, fin: float) -> Extraccion:
-    """Extrae `datos` (tipo "zip", "rar" o "7z") en `destino`. `trabajo` es una carpeta privada
-    para el comprimido de entrada; `fin` es un plazo absoluto de `time.monotonic()`."""
+def extraer(datos: bytes, tipo: str, destino: Path, trabajo: Path, limites: Limites, fin: float,
+            nombre: str = "contenido") -> Extraccion:
+    """Extrae `datos` (tipo "zip", "rar", "7z", "tar", "gz" o "bz2") en `destino`. `trabajo` es una
+    carpeta privada para el comprimido de entrada; `fin` es un plazo absoluto de `time.monotonic()`;
+    `nombre` es el del comprimido: da nombre al archivo unico de un `.gz`/`.bz2` que no es un tar."""
     destino.mkdir(parents=True, exist_ok=True)
     trabajo.mkdir(parents=True, exist_ok=True)
     try:
-        if tipo not in ("zip", "rar", "7z"):
+        if tipo not in ("zip", "rar", "7z", "tar", "gz", "bz2"):
             raise _Falla("comprimido_corrupto")
         if len(datos) > limites.comprimido_entrada_bytes:
             raise _Falla("comprimido_demasiado_grande")
         if tipo == "zip":
             archivos, omitidos = _extraer_zip(datos, destino, limites, fin)
+        elif tipo == "tar":
+            archivos, omitidos = _extraer_tar(datos, tipo, destino, limites, fin)
+        elif tipo in ("gz", "bz2"):
+            archivos, omitidos = _extraer_comprimido_simple(datos, tipo, destino, limites, fin, nombre)
         else:
             archivos, omitidos = _extraer_con_7zip(datos, tipo, destino, trabajo, limites, fin)
     except _Falla as falla:
@@ -213,6 +223,160 @@ def _extraer_zip_abierto(z: zipfile.ZipFile, destino: Path, limites: Limites,
         else:  # nombre reservado de Windows (NUL, CON...): fue a un dispositivo
             omitidos[ruta] = "no_extraido"
     return escritas, omitidos
+
+
+
+# --- tar, gz y bz2: biblioteca estandar, sin programa externo ------------------------------------
+
+
+class _Lector:
+    """Envuelve el flujo ya descomprimido de un tar y lo acota: cuenta los bytes que `tarfile` consume
+    (tambien los que salta) y vigila el plazo. Un tar comprimido con cabeceras que declaran poco pero
+    con un flujo enorme, o con millones de miembros diminutos, se corta aqui y no al final."""
+
+    def __init__(self, base: io.BufferedIOBase | io.BytesIO, tope: int, fin: float) -> None:
+        self._base = base
+        self._tope = tope
+        self._fin = fin
+        self._leidos = 0
+
+    def read(self, n: int | None = -1) -> bytes:
+        _plazo(self._fin)
+        n = _BLOQUE if n is None or n < 0 else min(n, _BLOQUE)
+        bloque = self._base.read(n)
+        self._leidos += len(bloque)
+        if self._leidos > self._tope:
+            raise _Falla("comprimido_demasiado_grande")
+        return bloque
+
+
+def _abrir_base(datos: bytes, tipo: str) -> io.BufferedIOBase | io.BytesIO:
+    crudo = io.BytesIO(datos)
+    if tipo == "gz":
+        return gzip.GzipFile(fileobj=crudo)
+    if tipo == "bz2":
+        return bz2.BZ2File(crudo)
+    return crudo
+
+
+def _abrir_tar(datos: bytes, tipo: str, limites: Limites, fin: float) -> tarfile.TarFile:
+    """Tar en modo flujo (`r|`) sobre el contenido descomprimido por nosotros y acotado en bytes."""
+    tope = limites.comprimido_bytes + (limites.comprimido_archivos + 2) * 1536 + 20 * 1024
+    return tarfile.open(fileobj=_Lector(_abrir_base(datos, tipo), tope, fin), mode="r|")  # type: ignore[call-overload]
+
+
+_ERRORES_TAR = (tarfile.TarError, OSError, EOFError, zlib.error)
+
+
+def _extraer_tar(datos: bytes, tipo: str, destino: Path, limites: Limites,
+                 fin: float) -> tuple[list[str], dict[str, str]]:
+    """Valida todo el listado (sin escribir) y despues copia cada miembro regular con `extractfile`.
+    El flujo se recorre dos veces, las dos acotadas por `_Lector`; no se usa `extractall`."""
+    validas: dict[int, str] = {}
+    vistos: set[str] = set()
+    omitidos: dict[str, str] = {}
+    total = [0]
+    try:
+        with _abrir_tar(datos, tipo, limites, fin) as tar:
+            for indice, m in enumerate(tar):
+                _plazo(fin)
+                if indice >= limites.comprimido_archivos:  # directorios incluidos: tambien cuestan
+                    raise _Falla("demasiados_archivos")
+                if m.issparse() or any(k.startswith("GNU.sparse") for k in m.pax_headers):
+                    raise _Falla("comprimido_corrupto")
+                if m.isdir():
+                    continue
+                if not m.isreg():  # enlaces, dispositivos, fifos y tipos desconocidos
+                    raise _Falla("enlace_en_comprimido")
+                ruta = _ruta_segura(m.name)
+                if ruta is None:
+                    raise _Falla("ruta_insegura")
+                if _aceptar(ruta, m.size, vistos, omitidos, total, limites):
+                    validas[indice] = ruta
+        return _copiar_tar(datos, tipo, destino, limites, fin, validas, omitidos)
+    except _ERRORES_TAR as e:
+        raise _Falla("comprimido_corrupto") from e
+
+
+def _copiar_tar(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: float,
+                validas: dict[int, str], omitidos: dict[str, str]) -> tuple[list[str], dict[str, str]]:
+    escritas: list[str] = []
+    real = 0
+    if not validas:
+        return escritas, omitidos
+    ultimo = max(validas)
+    with _abrir_tar(datos, tipo, limites, fin) as tar:
+        for indice, m in enumerate(tar):
+            if indice > ultimo:
+                break
+            ruta = validas.get(indice)
+            if ruta is None:
+                continue
+            if not m.isreg() or m.issparse():
+                raise _Falla("comprimido_corrupto")  # el flujo cambio entre las dos pasadas
+            origen = tar.extractfile(m)
+            if origen is None:
+                raise _Falla("comprimido_corrupto")
+            salida = destino / ruta
+            try:  # un nombre que este sistema no admite no tumba el resto
+                salida.parent.mkdir(parents=True, exist_ok=True)
+                f = open(salida, "xb")
+            except OSError:
+                omitidos[ruta] = "no_extraido"
+                continue
+            leido = 0
+            with origen, f:
+                while bloque := origen.read(_BLOQUE):
+                    _plazo(fin)
+                    leido += len(bloque)
+                    real += len(bloque)
+                    if leido > m.size or real > limites.comprimido_bytes:
+                        raise _Falla("comprimido_demasiado_grande")
+                    f.write(bloque)
+            if leido != m.size:
+                raise _Falla("comprimido_corrupto")  # tar truncado
+            if salida.is_file() and not salida.is_symlink():
+                escritas.append(ruta)
+            else:  # nombre reservado de Windows: fue a un dispositivo
+                omitidos[ruta] = "no_extraido"
+    return escritas, omitidos
+
+
+def _nombre_unico(nombre: str) -> str:
+    """Nombre del archivo de un `.gz`/`.bz2` simple: el del comprimido sin su ultimo sufijo. Si queda
+    vacio, oculto o inseguro, `contenido`."""
+    base = os.path.splitext(nombre)[0] if nombre else ""
+    ruta = _ruta_segura(base) if base else None
+    if ruta is None or "/" in ruta or ruta.startswith("."):
+        return "contenido"
+    return ruta
+
+
+def _extraer_comprimido_simple(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: float,
+                               nombre: str) -> tuple[list[str], dict[str, str]]:
+    """`.gz`/`.bz2`: si lo descomprimido empieza como tar se expande como tar; si no, es un archivo unico."""
+    try:
+        with _abrir_base(datos, tipo) as lector:
+            cabecera = lector.read(512)
+        if _es_tar(cabecera):
+            return _extraer_tar(datos, tipo, destino, limites, fin)
+        return _extraer_un_archivo(datos, tipo, destino, limites, fin, nombre)
+    except (OSError, EOFError, zlib.error) as e:
+        raise _Falla("comprimido_corrupto") from e
+
+
+def _extraer_un_archivo(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: float,
+                        nombre: str) -> tuple[list[str], dict[str, str]]:
+    ruta = _nombre_unico(nombre)
+    real = 0
+    with _abrir_base(datos, tipo) as origen, open(destino / ruta, "xb") as f:
+        while bloque := origen.read(_BLOQUE):
+            _plazo(fin)
+            real += len(bloque)
+            if real > limites.comprimido_bytes:
+                raise _Falla("comprimido_demasiado_grande")
+            f.write(bloque)
+    return [ruta], {}
 
 
 # --- rar y 7z: 7-Zip externo ---------------------------------------------------------------------
