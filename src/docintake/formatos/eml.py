@@ -16,12 +16,13 @@ from __future__ import annotations
 
 import email
 import math
+import os
 import time
 import email.policy
 from email.message import Message
 
 from docintake import registro
-from docintake.deteccion import detectar_tipo
+from docintake.deteccion import _detectar_con, detectar_tipo
 from docintake.registro import Conversion, registrar
 from docintake.tipos import Limites, Tramo
 
@@ -82,14 +83,26 @@ def _cuerpo(msg: Message, registro_: dict, limites: Limites) -> tuple[str, list[
     return "\n\n".join(t for t in textos if t), avisos
 
 
+def _tipo_adjunto(datos: bytes, extension: str, ctx: dict) -> str:
+    """Tipo del adjunto con las firmas y extensiones registradas en el padre (o las del modulo)."""
+    tablas = ctx.get("deteccion")
+    try:
+        if isinstance(tablas, dict):
+            return _detectar_con(datos, extension, tablas["firmas"], tablas["extensiones"])
+        return detectar_tipo(datos, extension)
+    except Exception:  # noqa: BLE001 - un adjunto raro es desconocido, nunca una excepcion
+        return "desconocido"
+
+
 def _convertir_adjunto(
-    datos: bytes, forzar_eml: bool, limites: Limites, registro_: dict, ctx: dict, profundidad: int
+    datos: bytes, forzar_eml: bool, limites: Limites, registro_: dict, ctx: dict, profundidad: int,
+    extension: str = "",
 ) -> tuple[str, list[Tramo], list[str]]:
     """(estado, tramos, avisos) de un adjunto. Estado: ok|parcial|requiere_ocr|no_soportado|
     rechazado."""
     if len(datos) > limites.archivo_bytes:
         return "rechazado", [], []
-    tipo = "eml" if forzar_eml else detectar_tipo(datos)
+    tipo = "eml" if forzar_eml else _tipo_adjunto(datos, extension, ctx)
     if tipo == "imagen" and registro_.get("imagen") is None:
         return "requiere_ocr", [], []
     if tipo == "eml":
@@ -102,7 +115,7 @@ def _convertir_adjunto(
         # Sin contrasena: la del consumidor es del documento principal, no de sus adjuntos.
         contexto_hijo = registro.Contexto(
             limites=limites,
-            extension="",
+            extension=extension,
             contrasena=None,
             trabajo=ctx["trabajo"],
             _fin=ctx["fin"],
@@ -160,7 +173,8 @@ def _mensaje(
             )  # fmt: skip
         else:
             estado, internos, av_internos = _convertir_adjunto(
-                contenido, es_eml, limites, registro_, ctx, profundidad
+                contenido, es_eml, limites, registro_, ctx, profundidad,
+                os.path.splitext(parte.get_filename() or "")[1].lower(),
             )
         if es_texto and estado == "ok":
             tramos.append(Tramo(ref, f"Adjunto {n}: {nombre}\n\n{_texto(parte).strip()}"))
@@ -179,7 +193,8 @@ def convertir_eml(datos: bytes, contexto: registro.Contexto) -> Conversion:
     ctx = {"vistos": 0, "omitidos": 0, "anidacion": False,
            "fin": (contexto._fin if contexto._fin != math.inf
                    else time.monotonic() + contexto.limites.segundos),
-           "trabajo": contexto.trabajo}  # fmt: skip
+           "trabajo": contexto.trabajo,
+           "deteccion": contexto._extra.get("deteccion")}  # fmt: skip
     estado, tramos, avisos = _mensaje(datos, contexto.limites, registro_, ctx, 1)
     if ctx["omitidos"]:
         avisos.append(f"adjuntos_omitidos:{ctx['omitidos']}")

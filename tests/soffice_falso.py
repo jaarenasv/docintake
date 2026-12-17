@@ -25,7 +25,7 @@ formato = args[args.index("--convert-to") + 1]
 salida = args[args.index("--outdir") + 1]
 entrada = args[-1]
 base = os.path.splitext(os.path.basename(entrada))[0]
-if os.environ.get("FALSO_DOCX"):
+if os.environ.get("FALSO_DOCX") and (not os.environ.get("FALSO_SOLO_SI") or os.environ["FALSO_SOLO_SI"].encode() in open(entrada, "rb").read()):
     shutil.copy(os.environ["FALSO_DOCX"], os.path.join(salida, base + "." + formato))
 '''
 

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.1 - 2026-12-16
+
+### Fixed
+
+- `convertir_carpeta` and `convertir_comprimido` retry a `rechazado` entry when the `limites` differ
+  from the previous run, also for entries inside an expanded archive. Before, a file rejected by a
+  cap stayed rejected after raising the cap, as long as it did not change.
+- Converters added with `registrar` now apply to `.eml` attachments, by signature and by the
+  attachment's extension, like a standalone file. The extension also reaches the converter's
+  `Contexto`, so a `.doc`, `.xls` or `.ppt` attachment now goes through LibreOffice like a standalone
+  file (before: `ole_no_reconocido`), each in its own working folder. An attachment without a
+  filename behaves as before.
+- If the system temporary folder is `origen` or inside it, `convertir_carpeta` extracts archives
+  and creates its working folders in a new `destino/.docintake-tmp-*` folder (removed at the end),
+  not in `origen`. External programs (LibreOffice, 7-Zip) still follow `TMP`/`TEMP`. The folder
+  walk also skips the temporary folders of the run.
+
+### Changed
+
+- `DOCINTAKE_7Z` and `DOCINTAKE_SOFFICE` need an absolute path. A relative value is ignored, as if
+  the program were not installed (`requiere_7zip` / `requiere_libreoffice`), and `doctor` says why.
+  Empty still turns the program off.
+- The manifest has a new key, `limites`, with the `Limites` of the run.
+- Documented: `.epub`, `.jar` and other zip files without a converter of their own are expanded like
+  any `.zip`; a converter registered by extension takes priority.
+
 ## 0.3.0 - 2026-12-11
 
 ### Added

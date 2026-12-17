@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -40,10 +41,11 @@ def _en_path(nombre: str) -> str | None:
 
 def buscar_soffice() -> str | None:
     """`DOCINTAKE_SOFFICE` (vacia: ninguno); en Windows, la carpeta de instalacion estandar; despues
-    `soffice` o `libreoffice` en las carpetas absolutas del PATH."""
+    `soffice` o `libreoffice` en las carpetas absolutas del PATH. Una `DOCINTAKE_SOFFICE` que no es
+    ruta absoluta se ignora (como si no hubiera LibreOffice)."""
     elegido = os.environ.get("DOCINTAKE_SOFFICE")
     if elegido is not None:
-        return elegido or None
+        return elegido if elegido and os.path.isabs(elegido) else None
     if os.name == "nt":
         for var in ("ProgramFiles", "ProgramFiles(x86)"):
             raiz = os.environ.get(var)
@@ -96,6 +98,12 @@ def convertir_ole(datos: bytes, contexto: Contexto) -> Conversion:
         return Conversion(estado="no_soportado", tramos=[], avisos=["requiere_libreoffice"], paginas=None, hojas=None)
     trabajo = contexto.trabajo
     if trabajo is None:
+        return Conversion(estado="no_soportado", tramos=[], avisos=["conversion_fallida"], paginas=None, hojas=None)
+    # Carpeta propia por llamada: los adjuntos de un mismo correo comparten `contexto.trabajo`, y una
+    # salida de la llamada anterior no puede pasar por la de esta.
+    try:
+        trabajo = Path(tempfile.mkdtemp(prefix="ole-", dir=trabajo))
+    except OSError:
         return Conversion(estado="no_soportado", tramos=[], avisos=["conversion_fallida"], paginas=None, hojas=None)
     # Nunca el nombre del usuario en la linea de comandos: un nombre fijo evita espacios, tildes y
     # nombres que empiezan con '-'.

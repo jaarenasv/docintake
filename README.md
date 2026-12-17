@@ -65,7 +65,7 @@ read it, then run it. Do not pipe a download straight into a shell.
 Linux and macOS:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.0/scripts/instalar-ocr.sh
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.1/scripts/instalar-ocr.sh
 bash instalar-ocr.sh
 ```
 
@@ -73,7 +73,7 @@ Windows (PowerShell):
 
 ```
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.1/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
@@ -177,10 +177,12 @@ m = convertir_carpeta(Path("origen"), Path("destino"), procesos=2)
 ```
 
 Writes `destino/<path>.md` for the files that came out `ok` or `parcial`, and
-`destino/manifiesto.json` (version and, per file: `sha256`, `estado`, `avisos`, `md`). It is
+`destino/manifiesto.json` (version, the `limites` of the run and, per file: `sha256`, `estado`, `avisos`, `md`). It is
 idempotent: it does not reconvert what keeps the same SHA-256 and version, except what depended on
 something missing or failed because of the environment (`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`,
-`arranque_fallido`, `sin_espacio_temporal`, `escritura_fallida`), which is retried. Symbolic links and, on
+`arranque_fallido`, `sin_espacio_temporal`, `escritura_fallida`), which is retried. A `rechazado` entry is
+also retried when the `limites` differ from the previous run (or the manifest has none). If the system
+temporary folder is `origen` or inside it, archives are extracted in a new `destino/.docintake-tmp-*` folder, removed at the end. Symbolic links and, on
 Windows, junctions and other name-surrogate reparse points are never followed (`enlace_simbolico`).
 It never touches `origen`, and odd names (`../`, 200 characters, accents) always stay inside
 `destino`. The return value is a `Manifiesto` (type alias of that `dict`).
@@ -206,7 +208,8 @@ or 7z, or if it exceeds `comprimido_entrada_bytes`. Needs the `if __name__ == "_
 expand up to `anidacion` levels (2); beyond that, `rechazado` + `anidacion`. On a new run, an archive
 with the same SHA-256 is not re-extracted and its internal entries are kept; if it changed, internal
 entries that no longer exist are removed and their `.md` files deleted. `requiere_7zip` is retried on
-the next run.
+the next run. `.epub`, `.jar` and other zip files without a converter of their own are expanded like
+any `.zip`; a converter registered by extension for them takes priority.
 
 `convertir(archivo)` on an archive does not expand: it returns `no_soportado` + `es_comprimido` (use
 `convertir_comprimido`).
@@ -215,7 +218,7 @@ CLI: `python -m docintake convertir bases.zip --salida out` uses `convertir_comp
 line per file like a folder; `--json` prints the manifest.
 
 .zip uses the Python standard library (`zipfile`), no external program. .rar and .7z need 7-Zip:
-docintake looks for `DOCINTAKE_7Z` (empty turns it off); on Windows `NanaZipC` in `PATH` then
+docintake looks for `DOCINTAKE_7Z` (an absolute path; empty turns it off, a relative path is ignored); on Windows `NanaZipC` in `PATH` then
 `7-Zip\7z.exe` in Program Files; then `7zz` and `7z` in the absolute folders of `PATH` (never the
 current folder). Install: Windows `winget install 7zip.7zip`; macOS `brew install sevenzip`; Debian/Ubuntu
 `sudo apt-get install 7zip 7zip-rar` (on Debian `7zip-rar` is in non-free; without it .rar do not open).
@@ -269,7 +272,7 @@ non-existent pages) raises `ValueError`.
 `.docx`, `.xlsx` or `.pptx`, then as usual, and the result carries `convertido_con_libreoffice`.
 docintake looks for LibreOffice in the standard Windows install folder, then for `soffice` or
 `libreoffice` in the absolute folders of `PATH` (never the current folder; on Windows only an
-`.exe`); the `DOCINTAKE_SOFFICE` variable points to another binary (empty turns it off). A `.doc`
+`.exe`); the `DOCINTAKE_SOFFICE` variable points to another binary by absolute path (empty turns it off, a relative path is ignored). A `.doc`
 with a password does not open: it comes out `no_soportado` + `conversion_fallida`. LibreOffice runs inside the isolated child, with its own profile in the private
 working folder and within the same time cap. That profile turns off what a hostile document could use: active OLE content and DDE, links from untrusted documents, and macros.
 

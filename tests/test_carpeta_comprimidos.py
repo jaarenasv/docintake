@@ -5,11 +5,14 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import zipfile
+from pathlib import Path
 
 import pytest
 
-from docintake import convertir_comprimido
+from docintake import Limites, convertir_comprimido
+from docintake import carpeta
 from docintake.carpeta import convertir_carpeta
 
 
@@ -341,3 +344,107 @@ def test_anidados_comparten_el_tope_del_comprimido_de_arriba(tmp_path):
     assert m["archivos"]["z1.zip/z2.zip"]["estado"] == "rechazado"
     assert "comprimido_demasiado_grande" in m["archivos"]["z1.zip/z2.zip"]["avisos"]
     assert "z1.zip/z2.zip/b.csv" not in m["archivos"]
+
+
+def test_rechazo_por_tope_se_reintenta_al_cambiar_limites(tmp_path):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / "b.zip").write_bytes(_zip({"a.csv": b"a,b\n1,2\n", "c.csv": b"a,b\n3,4\n"}))
+    m1 = convertir_carpeta(o, d, limites=Limites(comprimido_archivos=1))
+    assert m1["archivos"]["b.zip"]["estado"] == "rechazado"
+    assert "demasiados_archivos" in m1["archivos"]["b.zip"]["avisos"]
+    assert m1["limites"]["comprimido_archivos"] == 1
+    m2 = convertir_carpeta(o, d)  # limites por defecto: cambiaron
+    assert m2["archivos"]["b.zip"]["estado"] == "ok"
+    assert m2["archivos"]["b.zip/a.csv"]["estado"] == "ok"
+
+
+def test_mismos_limites_reutiliza_el_rechazo(tmp_path, caplog):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / "b.zip").write_bytes(_zip({"a.csv": b"a,b\n1,2\n", "c.csv": b"a,b\n3,4\n"}))
+    lim = Limites(comprimido_archivos=1)
+    convertir_carpeta(o, d, limites=lim)
+    caplog.set_level("INFO", logger="docintake")
+    convertir_carpeta(o, d, limites=lim)
+    assert "reconvertidos=0" in caplog.text
+
+
+def test_rechazo_interno_se_reintenta_al_cambiar_limites(tmp_path):
+    # El comprimido se expande; una entrada interna sale rechazada por archivo_bytes.
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    grande = b"a,b\n" + b"1,2\n" * 200
+    (o / "b.zip").write_bytes(_zip({"g.csv": grande, "p.csv": b"a,b\n1,2\n"}))
+    m1 = convertir_carpeta(o, d, limites=Limites(archivo_bytes=500))
+    assert m1["archivos"]["b.zip"]["estado"] == "ok"
+    assert m1["archivos"]["b.zip/g.csv"]["estado"] == "rechazado"
+    m2 = convertir_carpeta(o, d)
+    assert m2["archivos"]["b.zip/g.csv"]["estado"] == "ok"
+
+
+def test_temporal_del_sistema_dentro_de_origen(tmp_path, monkeypatch):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(o / "tmp"))
+    (o / "b.zip").write_bytes(_zip({"a.csv": b"a,b\n1,2\n"}))
+    creados = []
+    real = tempfile.mkdtemp
+
+    def espia(*a, **k):
+        p = real(*a, **k)
+        creados.append(Path(p).resolve())
+        return p
+
+    monkeypatch.setattr(carpeta.tempfile, "mkdtemp", espia)
+    m = convertir_carpeta(o, d)
+    assert m["archivos"]["b.zip/a.csv"]["estado"] == "ok"
+    assert creados and not any(p.is_relative_to(o.resolve()) for p in creados)
+    assert not any(p.name.startswith(".docintake-tmp") for p in d.iterdir())
+    assert list((o / "tmp").iterdir()) == []
+
+
+def test_origen_es_el_temporal_del_sistema(tmp_path, monkeypatch):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(o))
+    assert carpeta._base_temporal(o.resolve(), d.resolve()) == d.resolve()
+
+
+def test_temporal_fuera_de_origen_usa_el_del_sistema(tmp_path, monkeypatch):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    assert carpeta._base_temporal(o.resolve(), d.resolve()) is None
+
+
+def test_trabajar_usa_el_temporal_indicado(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    base = tmp_path / "base"
+    base.mkdir()
+    f = tmp_path / "a.csv"
+    f.write_text("a,b\n1,2\n", encoding="utf-8")
+    carpeta._trabajar(str(f), "a.csv", Limites(), None, str(base))
+    assert tempfile.gettempdir() == str(base)
+
+
+def test_listar_excluye_temporales_de_la_corrida(tmp_path):
+    (tmp_path / "docintake-comprimido-x").mkdir()
+    (tmp_path / "docintake-comprimido-x" / "a.csv").write_text("x", encoding="utf-8")
+    (tmp_path / "b.csv").write_text("x", encoding="utf-8")
+    archivos, _, _ = carpeta._listar(tmp_path, frozenset({(tmp_path / "docintake-comprimido-x").resolve()}))
+    assert archivos == ["b.csv"]
+
+
+def test_carpeta_docintake_tmp_del_usuario_no_se_toca(tmp_path, monkeypatch):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (d / ".docintake-tmp").mkdir(parents=True)
+    (d / ".docintake-tmp" / "mio.txt").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(tempfile, "tempdir", str(o))
+    (o / "b.zip").write_bytes(_zip({"a.csv": b"a,b\n1,2\n"}))
+    m = convertir_carpeta(o, d)
+    assert m["archivos"]["b.zip/a.csv"]["estado"] == "ok"
+    assert (d / ".docintake-tmp" / "mio.txt").read_text(encoding="utf-8") == "x"
+    assert [p.name for p in d.iterdir() if p.name.startswith(".docintake-tmp")] == [".docintake-tmp"]

@@ -68,7 +68,7 @@ ejecútelo. No encadene una descarga directamente a un intérprete de comandos.
 Linux y macOS:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.0/scripts/instalar-ocr.sh
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.1/scripts/instalar-ocr.sh
 bash instalar-ocr.sh
 ```
 
@@ -76,7 +76,7 @@ Windows (PowerShell):
 
 ```
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.1/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
@@ -180,10 +180,12 @@ m = convertir_carpeta(Path("origen"), Path("destino"), procesos=2)
 ```
 
 Escribe `destino/<ruta>.md` para los archivos `ok` y `parcial`, y `destino/manifiesto.json`
-(versión y, por archivo: `sha256`, `estado`, `avisos`, `md`). Es idempotente: no reconvierte lo que
+(versión, los `limites` de la corrida y, por archivo: `sha256`, `estado`, `avisos`, `md`). Es idempotente: no reconvierte lo que
 mantiene sha-256 y versión, salvo lo que dependía de algo que faltaba o falló por el entorno
 (`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`, `arranque_fallido`, `sin_espacio_temporal`,
-`escritura_fallida`), que se reintenta. Nunca sigue enlaces simbólicos ni, en Windows, junctions ni otros
+`escritura_fallida`), que se reintenta. Una entrada `rechazado` también se reintenta si los `limites`
+difieren de la corrida anterior (o el manifiesto no los trae). Si la carpeta temporal del sistema es
+`origen` o está dentro, los comprimidos se extraen en una carpeta nueva `destino/.docintake-tmp-*`, que se borra al final. Nunca sigue enlaces simbólicos ni, en Windows, junctions ni otros
 reparse points que redirigen a otro nombre (`enlace_simbolico`). No toca `origen` y los nombres
 raros (`../`, 200 caracteres, tildes) siempre quedan dentro de `destino`. Devuelve un `Manifiesto`
 (alias de tipo de ese `dict`).
@@ -209,7 +211,8 @@ comprimido queda `ok` + `comprimido_expandido` sin `.md`, o con el estado y avis
 Comprimidos dentro de comprimidos se expanden hasta `anidacion` niveles (2); más allá, `rechazado` +
 `anidacion`. En una nueva corrida, un comprimido con el mismo SHA-256 no se vuelve a extraer y sus
 entradas internas se conservan; si cambió, las internas que ya no están se quitan y sus `.md` se
-borran. `requiere_7zip` se reintenta en la corrida siguiente.
+borran. `requiere_7zip` se reintenta en la corrida siguiente. `.epub`, `.jar` y otros zip sin conversor
+propio se expanden como cualquier `.zip`; un conversor registrado por extensión para ellos tiene prioridad.
 
 `convertir(archivo)` sobre un comprimido no expande: devuelve `no_soportado` + `es_comprimido` (usar
 `convertir_comprimido`).
@@ -218,7 +221,7 @@ CLI: `python -m docintake convertir bases.zip --salida out` usa `convertir_compr
 línea por archivo como con una carpeta; `--json` imprime el manifiesto.
 
 .zip se abre con la biblioteca estándar de Python (`zipfile`), sin programa externo. .rar y .7z
-necesitan 7-Zip: docintake busca `DOCINTAKE_7Z` (vacía lo apaga); en Windows `NanaZipC` en el PATH y
+necesitan 7-Zip: docintake busca `DOCINTAKE_7Z` (ruta absoluta; vacía lo apaga y una relativa se ignora); en Windows `NanaZipC` en el PATH y
 luego `7-Zip\7z.exe` en Program Files; después `7zz` y `7z` en las carpetas absolutas del PATH (nunca
 la carpeta actual). Instalación: Windows `winget install 7zip.7zip`; macOS `brew install sevenzip`;
 Debian/Ubuntu `sudo apt-get install 7zip 7zip-rar` (en Debian `7zip-rar` está en la sección non-free;
@@ -274,7 +277,7 @@ páginas vacías o inexistentes) lanza `ValueError`.
 `.xlsx` o `.pptx` y después como siempre, y el resultado lleva `convertido_con_libreoffice`.
 docintake busca LibreOffice en la carpeta de instalación estándar de Windows y después `soffice` o
 `libreoffice` en las carpetas absolutas del `PATH` (nunca en el directorio actual; en Windows solo un
-`.exe`); la variable `DOCINTAKE_SOFFICE` apunta a otro binario (vacía lo desactiva). Un `.doc` con
+`.exe`); la variable `DOCINTAKE_SOFFICE` apunta a otro binario con ruta absoluta (vacía lo desactiva y una relativa se ignora). Un `.doc` con
 contraseña no se abre: sale `no_soportado` + `conversion_fallida`. LibreOffice corre dentro del hijo aislado, con un perfil propio en la
 carpeta privada de trabajo y dentro del mismo tope de tiempo. Ese perfil apaga lo que podría usar un documento hostil: el contenido OLE activo y el DDE, los enlaces de documentos sin confianza y las macros.
 

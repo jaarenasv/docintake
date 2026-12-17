@@ -250,8 +250,15 @@ def _falta_configs(idiomas: frozenset[str]) -> str | None:
     )
 
 
+_VARIABLES = {"libreoffice": "DOCINTAKE_SOFFICE", "7zip": "DOCINTAKE_7Z"}
+
+
 def _herramienta(nombre: str, ruta: str | None, argumentos: list[str]) -> tuple[bool, str]:
     if ruta is None:
+        variable = _VARIABLES.get(nombre)
+        valor = os.environ.get(variable) if variable else None
+        if valor and not os.path.isabs(valor):
+            return False, f"{variable} ignored: not an absolute path"
         if nombre == "libreoffice":
             return False, "LibreOffice (soffice) not found"
         return False, "7-Zip (7z, 7zz or NanaZipC) not found"

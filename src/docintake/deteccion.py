@@ -39,14 +39,21 @@ def detectar_tipo(datos: bytes, extension: str = "") -> str:
 
 
 def _detectar(datos: bytes, extension: str) -> str:
+    return _detectar_con(datos, extension, registro._FIRMAS, registro._EXTENSIONES_REGISTRADAS)
+
+
+def _detectar_con(
+    datos: bytes, extension: str, firmas: dict[bytes, str], extensiones: dict[str, str]
+) -> str:
+    """`_detectar` con tablas de registro explicitas: el hijo aislado recibe las del padre."""
     # 1) firmas registradas: la mas larga primero
-    for firma in sorted(registro._FIRMAS.keys(), key=len, reverse=True):
+    for firma in sorted(firmas.keys(), key=len, reverse=True):
         if datos.startswith(firma):
-            return registro._FIRMAS[firma]
+            return firmas[firma]
 
     # 2) deteccion interna
     tipo = _detectar_interno(datos)
-    registrado = registro._EXTENSIONES_REGISTRADAS.get(extension.lower()) if extension else None
+    registrado = extensiones.get(extension.lower()) if extension else None
     # 3) extension registrada: si no se reconocio, o si es un zip generico (.odt, .epub, .kmz son
     # zip por dentro; sin esto un conversor registrado para ellos nunca correria).
     if registrado is not None and tipo in ("desconocido", "zip"):
