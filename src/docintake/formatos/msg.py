@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 
@@ -73,7 +74,7 @@ class _Lector:
             if tam > self.limites.archivo_bytes - self.ctx.get("leido", 0):
                 raise _Tope
             datos = self.ole.openstream(ruta).read(tam)
-        except _Tope:
+        except (_Tope, MemoryError):
             raise
         except Exception:  # noqa: BLE001 - un stream roto es un stream ausente
             return None
@@ -325,17 +326,25 @@ def convertir_msg(datos: bytes, contexto: Contexto) -> Conversion:
         # del try de abajo para que una falla de ole no se disfrace de `msg_ilegible`.
         return convertir_ole(datos, contexto)
     try:
-        lector_meta = _Lector(ole, [], contexto.limites, {}, _CABECERA_RAIZ)
-        crudos: dict[str, str] = {}
-        asunto = lector_meta.texto(0x0037)
-        if asunto:
-            crudos["titulo"] = asunto
-        fecha = lector_meta.fecha()
-        if fecha:
-            crudos["creado"] = fecha
-        remitente = lector_meta.texto(0x5D01) or lector_meta.texto(0x0C1A)
-        if remitente:
-            crudos["remitente"] = remitente
+        try:
+            limites_meta = replace(
+                contexto.limites, archivo_bytes=min(contexto.limites.archivo_bytes, 1 << 20)
+            )
+            lector_meta = _Lector(ole, [], limites_meta, {}, _CABECERA_RAIZ)
+            crudos: dict[str, str] = {}
+            asunto = lector_meta.texto(0x0037)
+            if asunto:
+                crudos["titulo"] = asunto
+            fecha = lector_meta.fecha()
+            if fecha:
+                crudos["creado"] = fecha
+            remitente = lector_meta.texto(0x5D01) or lector_meta.texto(0x0C1A)
+            if remitente:
+                crudos["remitente"] = remitente
+        except MemoryError:
+            raise
+        except Exception:  # noqa: BLE001 - los metadatos son opcionales
+            crudos = {}
         ctx = eml._nuevo_ctx(contexto)
         estado, tramos, avisos = _mensaje(
             ole, [], _CABECERA_RAIZ, contexto.limites, registro_, ctx, 1

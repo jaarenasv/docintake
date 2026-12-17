@@ -131,7 +131,7 @@ def _odf_zip(mimetype: str, content_xml: str, meta_xml: str) -> bytes:
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr(zipfile.ZipInfo("mimetype"), mimetype, compress_type=zipfile.ZIP_STORED)
         z.writestr("content.xml", content_xml, compress_type=zipfile.ZIP_DEFLATED)
-        z.writestr("meta.xml", meta_xml, compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("meta.xml", meta_xml, compress_type=zipfile.ZIP_STORED)
     return buf.getvalue()
 
 
@@ -218,7 +218,7 @@ def _eml(asunto: str, de: str) -> bytes:
     return bytes(m)
 
 
-def _docx_con_core(core_xml: bytes) -> bytes:
+def _docx_con_core(core_xml: bytes, app_xml: bytes | None = None) -> bytes:
     """Docx valido (con texto) cuyo docProps/core.xml es el XML dado (sin comprimir)."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
@@ -243,6 +243,8 @@ def _docx_con_core(core_xml: bytes) -> bytes:
             b"<w:body><w:p><w:r><w:t>contenido</w:t></w:r></w:p></w:body></w:document>",
         )
         z.writestr("docProps/core.xml", core_xml)
+        if app_xml is not None:
+            z.writestr("docProps/app.xml", app_xml)
     return buf.getvalue()
 
 
@@ -262,7 +264,8 @@ def test_correo_asunto_fecha_remitente():
     assert "remitente" not in convertir(_eml(asunto="x", de="a@b.c"), "c.eml").procedencia.metadatos  # modo basicos
 
 
-def test_msg_asunto_y_remitente():
+def test_msg_asunto_y_remitente(monkeypatch):
+    monkeypatch.setenv("DOCINTAKE_SOFFICE", "")
     m = convertir(_msg("Cotizacion", cuerpo="x"), "c.msg", metadatos="completos").procedencia.metadatos
     assert m["titulo"] == "Cotizacion"
 
@@ -275,3 +278,185 @@ def test_core_xml_hostil_no_rompe():  # Review Focus 4
 def test_markdown_no_cambia_con_el_modo():
     datos, nombre = _documento("docx", titulo="T", autor="A", creado=datetime(2024, 1, 1, 0, 0, 0))
     assert convertir(datos, nombre, metadatos="ninguno").markdown == convertir(datos, nombre, metadatos="completos").markdown
+
+
+# --- helpers para pruebas de la corrección 1 ---
+
+
+def _pdf_con_lang(lang: str) -> tuple[bytes, str]:
+    from fpdf import FPDF
+
+    pdf = FPDF()
+    pdf.set_lang(lang)
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=12)
+    pdf.cell(text="contenido")
+    return bytes(pdf.output()), "a.pdf"
+
+
+def _pdf_sin_titulo_con_xmp(titulo_xmp: str) -> tuple[bytes, str]:
+    from fpdf import FPDF
+
+    pdf = FPDF()
+    pdf.set_xmp_metadata(
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"'
+        ' xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<rdf:Description rdf:about=""><dc:title><rdf:Alt><rdf:li xml:lang="x-default">'
+        + titulo_xmp +
+        "</rdf:li></rdf:Alt></dc:title></rdf:Description></rdf:RDF>"
+    )
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=12)
+    pdf.cell(text="contenido")
+    return bytes(pdf.output()), "a.pdf"
+
+
+def _pdf_hostil(titulo: str, creation_date: str) -> tuple[bytes, str]:
+    import re
+
+    from fpdf import FPDF
+
+    pdf = FPDF()
+    pdf.set_title(titulo)
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=12)
+    pdf.cell(text="contenido")
+    datos = bytes(pdf.output())
+    datos = re.sub(rb"/CreationDate \([^)]*\)", b"/CreationDate (" + creation_date.encode() + b")", datos)
+    return datos, "a.pdf"
+
+
+def _odf_hostil(titulo: str, creado: str) -> bytes:
+    content = _doc_odt("<office:text><text:p>contenido</text:p></office:text>")
+    meta = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"'
+        ' xmlns:dc="urn:oasis:names:tc:opendocument:xmlns:dc:1.0"'
+        ' xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.3">'
+        "<office:meta>"
+        f"<dc:title>{titulo}</dc:title>"
+        f"<meta:creation-date>{creado}</meta:creation-date>"
+        "</office:meta>"
+        "</office:document-meta>"
+    )
+    return _odf_zip("application/vnd.oasis.opendocument.text", content, meta)
+
+
+def _eml_hostil(asunto: str, fecha: str) -> bytes:
+    # Dos cabeceras cortas en la muestra inicial y asunto ASCII plegado.
+    cabecera = f"From: ana@ejemplo.cl\r\nDate: {fecha}\r\nSubject: "
+    plegado = "\r\n ".join(asunto[i:i + 900] for i in range(0, len(asunto), 900))
+    return (cabecera + plegado + "\r\n\r\ncuerpo").encode("ascii")
+
+
+# --- pruebas de la corrección 1 ---
+
+
+def test_pdf_idioma_desde_lang():
+    datos, nombre = _pdf_con_lang("es-CL")
+    m = convertir(datos, nombre, metadatos="basicos").procedencia.metadatos
+    assert m is not None and m["idioma"] == "es-CL"
+
+
+def test_pdf_titulo_desde_xmp():
+    datos, nombre = _pdf_sin_titulo_con_xmp("Titulo XMP")
+    m = convertir(datos, nombre, metadatos="completos").procedencia.metadatos
+    assert m is not None and m["titulo"] == "Titulo XMP"
+
+
+def test_pdf_titulo_hostil_2mb():
+    datos, nombre = _pdf_hostil("x" * 2_000_000, "basura")
+    r = convertir(datos, nombre, metadatos="completos")
+    assert r.estado == "ok"
+    m = r.procedencia.metadatos
+    assert m is not None
+    assert 0 < len(m["titulo"]) <= 300
+    assert "creado" not in m
+
+
+def test_odf_titulo_hostil_2mb():
+    datos = _odf_hostil("x" * 2_000_000, "basura")
+    r = convertir(datos, "a.odt", metadatos="completos")
+    assert r.estado == "ok"
+    # La parte completa supera el tope de 1 MiB.
+    assert r.procedencia.metadatos is None
+
+
+def test_odf_titulo_hostil_bajo_tope_de_parte():
+    datos = _odf_hostil("x" * 200_000, "basura")
+    r = convertir(datos, "a.odt", metadatos="completos")
+    assert r.estado == "ok"
+    m = r.procedencia.metadatos
+    assert m is not None and len(m["titulo"]) <= 300
+    assert "creado" not in m
+
+
+def test_eml_asunto_hostil_2mb():
+    datos = _eml_hostil("x" * 2_000_000, "basura")
+    r = convertir(datos, "c.eml", metadatos="completos")
+    assert r.estado == "ok"
+    m = r.procedencia.metadatos
+    assert m is not None
+    assert 0 < len(m["titulo"]) <= 300
+    assert "creado" not in m
+
+
+def test_core_xml_roto_no_pierde_empresa():
+    core_xml = b"<cp:coreProperties><dc:title>\x01"
+    app_xml = b'<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Company>Mi Empresa</Company></Properties>'
+    datos = _docx_con_core(core_xml, app_xml)
+    r = convertir(datos, "a.docx", metadatos="completos")
+    assert r.estado == "ok"
+    m = r.procedencia.metadatos
+    assert m is not None
+    assert m.get("empresa") == "Mi Empresa"
+
+
+def test_msg_remitente_ilegible_en_metadatos(monkeypatch):
+    from docintake import Limites
+    from docintake.formatos import msg
+
+    monkeypatch.setenv("DOCINTAKE_SOFFICE", "")
+    texto = msg._Lector.texto
+
+    def texto_con_fallo(self, id_):
+        # Solo falla el lector auxiliar, el del cuerpo lleva el contexto de adjuntos.
+        if id_ == 0x0C1A and "omitidos" not in self.ctx:
+            raise msg._Tope
+        return texto(self, id_)
+
+    monkeypatch.setattr(msg._Lector, "texto", texto_con_fallo)
+    datos = _msg("Asunto", cuerpo="contenido", remitente="Ana")
+    r = msg.convertir_msg(datos, registro.Contexto(Limites(), extension=".msg"))
+    assert r.estado == "ok"
+    assert "contenido" in r.tramos[0].texto
+    assert r.metadatos == {}
+
+
+def test_eml_parseo_unico():
+    from unittest.mock import patch
+
+    from docintake import Limites
+    from docintake.formatos import eml
+
+    datos = _eml_hostil("Asunto", "basura")
+    with patch.object(eml.email, "message_from_bytes", wraps=eml.email.message_from_bytes) as parsear:
+        eml.convertir_eml(datos, registro.Contexto(Limites()))
+    assert parsear.call_count == 1
+
+
+@pytest.mark.parametrize(("longitud", "carga"), [(2**20 + 1, 1), (1, 2**20 + 1)])
+def test_pdf_xmp_excesivo_no_se_decodifica(longitud, carga):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from pdfminer.psparser import LIT
+
+    from docintake.metadatos import de_pdf
+
+    stream = Mock(rawdata=b"x" * carga)
+    stream.get.return_value = longitud
+    doc = SimpleNamespace(catalog={"Metadata": stream, "Lang": LIT("es-CL")})
+    pdf = SimpleNamespace(doc=doc, metadata={"CreationDate": "basura", "ModDate": "basura"})
+    assert de_pdf(pdf) == {"idioma": "es-CL"}
+    stream.get_data.assert_not_called()

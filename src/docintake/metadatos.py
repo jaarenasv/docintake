@@ -17,6 +17,7 @@ from typing import Literal
 
 from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import fromstring
+from xml.etree.ElementTree import ParseError
 
 Modo = Literal["ninguno", "basicos", "completos"]
 
@@ -228,7 +229,7 @@ def _parsear_xml(datos: bytes | None):
         return None
     try:
         return fromstring(datos)
-    except (DefusedXmlException, ValueError, zipfile.BadZipFile):
+    except (DefusedXmlException, ValueError, zipfile.BadZipFile, ParseError):
         return None
 
 
@@ -251,8 +252,9 @@ _NS_CP = "http://schemas.openxmlformats.org/package/2006/metadata/core-propertie
 def de_ooxml(z: zipfile.ZipFile) -> dict[str, str]:
     """Metadatos crudos de un OOXML (docx/xlsx/pptx): docProps/core.xml y docProps/app.xml.
 
-    Nunca lanza: devuelve {} ante cualquier falla. Las fechas ISO se dejan tal cual (el padre las
-    valida con fecha_iso).
+    Nunca lanza: devuelve {} ante cualquier falla. Cada parte se lee en su propio try para que un
+    core.xml mal formado no impida leer Company de app.xml. Las fechas ISO se dejan tal cual (el
+    padre las valida con fecha_iso).
     """
     crudos: dict[str, str] = {}
     try:
@@ -276,6 +278,9 @@ def de_ooxml(z: zipfile.ZipFile) -> dict[str, str]:
             v = _texto_etiqueta(core, _NS_CP, "lastModifiedBy")
             if v:
                 crudos["ultimo_autor"] = v
+    except Exception:  # noqa: BLE001 - un lector de metadatos nunca lanza
+        pass
+    try:
         app = _parsear_xml(_leer_parte(z, "docProps/app.xml"))
         if app is not None:
             # app.xml usa el namespace por defecto de extended-properties; buscamos Company sin ns.
@@ -287,7 +292,7 @@ def de_ooxml(z: zipfile.ZipFile) -> dict[str, str]:
                         crudos["empresa"] = v
                     break
     except Exception:  # noqa: BLE001 - un lector de metadatos nunca lanza
-        return {}
+        pass
     return crudos
 
 
@@ -328,50 +333,67 @@ def de_odf(z: zipfile.ZipFile) -> dict[str, str]:
     return crudos
 
 
+def _titulo_xmp(stream) -> str | None:
+    from pdfminer.pdftypes import resolve1
+
+    stream = resolve1(stream)
+    if stream is None:
+        return None
+    longitud = resolve1(stream.get("Length"))
+    if longitud is not None and longitud > _LIMITE_PARTE:
+        return None
+    if len(stream.rawdata or b"") > _LIMITE_PARTE:
+        return None
+    datos = stream.get_data()
+    if len(datos) > _LIMITE_PARTE:
+        return None
+    raiz = _parsear_xml(datos)
+    if raiz is None:
+        return None
+    ns = {"dc": _NS_DC, "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#"}
+    return raiz.findtext(".//dc:title/rdf:Alt/rdf:li", namespaces=ns)
+
+
 def de_pdf(pdf) -> dict[str, str]:
-    """Metadatos crudos de un PDF (pdfplumber): info, XMP y /Lang del catalogo.
+    """Metadatos crudos de un PDF (pdfplumber): info, XMP y Lang del catalogo.
 
     Nunca lanza: devuelve {} ante cualquier falla. Las fechas PDF (D:...) se convierten con
-    fecha_iso porque no son ISO.
+    fecha_iso porque no son ISO. En pdfminer las claves del catalogo no llevan barra: son
+    "Lang" y "Metadata" (no "/Lang").
     """
+    from pdfminer.pdftypes import resolve1
+
     crudos: dict[str, str] = {}
     try:
         info = getattr(pdf, "metadata", None) or {}
         for clave, destino in (("Title", "titulo"), ("Author", "autor"), ("CreationDate", "creado"), ("ModDate", "modificado")):
             v = info.get(clave)
             if isinstance(v, str) and v:
-                crudos[destino] = fecha_iso(v) if destino in ("creado", "modificado") else v
-        # Si falta el titulo, intentar XMP dc:title del catalogo (best effort).
-        if "titulo" not in crudos:
-            try:
-                catalog = getattr(pdf, "doc", None)
-                catalog = getattr(catalog, "catalog", None) if catalog is not None else None
-                if isinstance(catalog, dict):
-                    meta = catalog.get("/Metadata")
-                    if meta is not None:
-                        datos = meta.get_data()
-                        if datos:
-                            raiz = _parsear_xml(datos)
-                            if raiz is not None:
-                                for hijo in raiz:
-                                    nombre = hijo.tag.rsplit("}", 1)[-1] if "}" in hijo.tag else hijo.tag
-                                    if nombre == "title":
-                                        v = "".join(hijo.itertext())
-                                        if v:
-                                            crudos["titulo"] = v
-                                        break
-            except Exception:  # noqa: BLE001
-                pass
-        # Idioma desde /Lang del catalogo.
+                if destino in ("creado", "modificado"):
+                    f = fecha_iso(v)
+                    if f is not None:
+                        crudos[destino] = f
+                else:
+                    crudos[destino] = v
+    except Exception:  # noqa: BLE001
+        pass
+    if "titulo" not in crudos:
         try:
-            catalog = getattr(pdf, "doc", None)
-            catalog = getattr(catalog, "catalog", None) if catalog is not None else None
-            if isinstance(catalog, dict):
-                lang = catalog.get("/Lang")
-                if isinstance(lang, str) and lang:
-                    crudos["idioma"] = lang
+            titulo = _titulo_xmp(pdf.doc.catalog.get("Metadata"))
+            if titulo:
+                crudos["titulo"] = titulo
         except Exception:  # noqa: BLE001
             pass
-    except Exception:  # noqa: BLE001 - un lector de metadatos nunca lanza
-        return {}
+    try:
+        from pdfminer.psparser import PSLiteral
+
+        lang = resolve1(pdf.doc.catalog.get("Lang"))
+        if isinstance(lang, PSLiteral):
+            lang = lang.name
+        if isinstance(lang, bytes):
+            lang = lang.decode("utf-8", "replace")
+        if isinstance(lang, str) and lang:
+            crudos["idioma"] = lang
+    except Exception:  # noqa: BLE001
+        pass
     return crudos

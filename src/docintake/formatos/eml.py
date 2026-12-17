@@ -114,7 +114,8 @@ def _convertir_adjunto(
     if tipo == "imagen" and registro_.get("imagen") is None:
         return "requiere_ocr", [], []
     if tipo == "eml":
-        estado, tramos, avisos = _mensaje(datos, limites, registro_, ctx, profundidad + 1)
+        mensaje = email.message_from_bytes(datos, policy=email.policy.default)
+        estado, tramos, avisos = _mensaje(mensaje, limites, registro_, ctx, profundidad + 1)
         return estado, tramos, avisos
     fn = registro_.get(tipo)
     if fn is None:
@@ -141,9 +142,8 @@ def _convertir_adjunto(
 
 
 def _mensaje(
-    datos: bytes, limites: Limites, registro_: dict, ctx: dict, profundidad: int
+    msg: Message, limites: Limites, registro_: dict, ctx: dict, profundidad: int
 ) -> tuple[str, list[Tramo], list[str]]:
-    msg = email.message_from_bytes(datos, policy=email.policy.default)
     cabecera = [f"**{es}:** {_linea(msg[en])}" for es, en in _ENCABEZADOS if msg[en] is not None]
     cuerpo, avisos = _cuerpo(msg, registro_, limites)
     texto = "\n".join(cabecera) + ("\n\n" + cuerpo if cuerpo else "")
@@ -230,7 +230,7 @@ def convertir_eml(datos: bytes, contexto: registro.Contexto) -> Conversion:
     ctx = _nuevo_ctx(contexto)
     msg = email.message_from_bytes(datos, policy=email.policy.default)
     crudos = _metadatos_eml(msg)
-    estado, tramos, avisos = _mensaje(datos, contexto.limites, registro_, ctx, 1)
+    estado, tramos, avisos = _mensaje(msg, contexto.limites, registro_, ctx, 1)
     if ctx["omitidos"]:
         avisos.append(f"adjuntos_omitidos:{ctx['omitidos']}")
     if ctx["anidacion"]:
