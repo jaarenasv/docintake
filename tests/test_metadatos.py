@@ -78,7 +78,8 @@ def test_saneado_unicode_control():
     assert aplicar({"titulo": "a\u2028b"}, "basicos") == {"titulo": "ab"}
     assert aplicar({"titulo": "\ud800"}, "basicos") is None
     r = aplicar({"titulo": "x"}, "basicos")
-    assert r["titulo"].encode("utf-8") is not None
+    assert r["titulo"].encode("utf-8")
+    assert r["titulo"] == "x"
 
 
 def test_json_ida_y_vuelta_y_json_viejo(registrar_meta):
@@ -87,3 +88,15 @@ def test_json_ida_y_vuelta_y_json_viejo(registrar_meta):
     assert Resultado.from_json(d).procedencia.metadatos == r.procedencia.metadatos
     del d["procedencia"]["metadatos"]
     assert Resultado.from_json(d).procedencia.metadatos is None
+
+
+def test_aplicar_creado_basura_es_none():
+    assert aplicar({"creado": "basura"}, "basicos") is None
+
+
+def test_aplicar_creado_invalido_descarta_clave():
+    assert aplicar({"creado": "2023-13-45", "titulo": "T"}, "basicos") == {"titulo": "T"}
+
+
+def test_aplicar_modificado_pdf_z():
+    assert aplicar({"modificado": "D:20231201120000Z"}, "basicos") == {"modificado": "2023-12-01T12:00:00+00:00"}

@@ -21,7 +21,6 @@ COMPLETOS = BASICOS + ("autor", "ultimo_autor", "empresa", "remitente")
 
 _MODOS_VALIDOS = ("ninguno", "basicos", "completos")
 _MAX = 300
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 _PDF_FECHA = re.compile(
     r"^D:(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})([+-])(\d{2})'(\d{2})'$"
@@ -78,9 +77,18 @@ def aplicar(crudos: dict | None, modo: Modo) -> dict[str, str] | None:
         return None
     resultado: dict[str, str] = {}
     for clave in claves:
-        valor = _sano(crudos.get(clave))
-        if valor:
-            resultado[clave] = valor
+        if clave in ("creado", "modificado"):
+            valor = crudos.get(clave)
+            if not isinstance(valor, (str, datetime)):
+                continue
+            fecha = fecha_iso(valor)
+            if fecha is None:
+                continue
+            resultado[clave] = fecha
+        else:
+            valor = _sano(crudos.get(clave))
+            if valor:
+                resultado[clave] = valor
     return resultado or None
 
 

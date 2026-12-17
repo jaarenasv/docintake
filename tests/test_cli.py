@@ -259,6 +259,7 @@ def test_cli_metadatos_por_defecto_no_sale_remitente(tmp_path, capsys):
         j = json.loads(capturado.out)
         assert j["procedencia"]["metadatos"]["titulo"] == "Informe final"
         assert "remitente" not in j["procedencia"]["metadatos"]
+        assert "autor" not in j["procedencia"]["metadatos"]
     finally:
         registro.restaurar(guardado)
 
