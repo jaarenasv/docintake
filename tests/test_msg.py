@@ -152,14 +152,13 @@ def test_msg_cifrado_solo_encabezados():
     assert r.estado == "parcial" and "cifrado" in r.avisos and "secreto" not in r.markdown
 
 
-def test_ole_con_la_cadena_pero_sin_msg_cae_a_ole():  # Review Focus 4
+def test_ole_con_la_cadena_pero_sin_msg_cae_a_ole(monkeypatch):  # Review Focus 4
+    monkeypatch.setenv("DOCINTAKE_SOFFICE", "")  # sin abrir el LibreOffice real de la maquina
     datos = crear_ole({"WordDocument": "__substg1.0_".encode("utf-16-le") + b"\x00" * 600})
     r = convertir(datos, "a.doc")
     assert r.procedencia.tipo == "msg" and "msg_ilegible" not in r.avisos
     assert "extension_no_coincide" not in r.avisos
-    assert r.avisos and r.avisos[-1] in (
-        "requiere_libreoffice", "convertido_con_libreoffice", "conversion_fallida",
-    )  # fmt: skip
+    assert r.estado == "no_soportado" and r.avisos[-1] == "requiere_libreoffice"
 
 
 def test_msg_ilegible():
