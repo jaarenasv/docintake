@@ -21,7 +21,7 @@ _log = logging.getLogger("docintake")
 
 _EXTENSIONES = {
     ".pdf": "pdf", ".docx": "docx", ".xlsx": "xlsx", ".pptx": "pptx", ".eml": "eml",
-    ".html": "html", ".htm": "html", ".csv": "csv",
+    ".html": "html", ".htm": "html", ".csv": "csv", ".rtf": "rtf",
     ".txt": "texto", ".md": "texto", ".log": "texto", ".json": "json", ".xml": "xml",
     ".png": "imagen", ".jpg": "imagen", ".jpeg": "imagen", ".tif": "imagen", ".tiff": "imagen",
     ".doc": "ole", ".xls": "ole", ".ppt": "ole",

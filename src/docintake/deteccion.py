@@ -23,7 +23,7 @@ COMPRIMIDOS = frozenset({"zip", "rar", "7z"})
 
 
 def detectar_tipo(datos: bytes, extension: str = "") -> str:
-    """Devuelve pdf|docx|xlsx|pptx|eml|html|csv|texto|json|xml|imagen|ole|zip|rar|7z|zip_volumenes|desconocido.
+    """Devuelve pdf|docx|xlsx|pptx|eml|html|csv|rtf|texto|json|xml|imagen|ole|zip|rar|7z|zip_volumenes|desconocido.
     Nunca lanza: un
     documento mutado o raro es `desconocido`.
 
@@ -78,6 +78,8 @@ def _detectar_interno(datos: bytes) -> str:
         return "7z"
     if datos.startswith(b"PK"):
         return _tipo_zip(datos)
+    if datos[:1024].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"{\\rtf"):
+        return "rtf"
     texto = _decodificar(datos[:_MUESTRA])
     if texto is None or not texto.strip():
         return "desconocido"
