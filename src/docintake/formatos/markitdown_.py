@@ -12,8 +12,9 @@ import csv
 import io
 import re
 import zipfile
+from dataclasses import replace
 
-from docintake.formatos import incrustadas
+from docintake.formatos import docx_partes, incrustadas
 from docintake.metadatos import de_ooxml
 from docintake.registro import Contexto, Conversion, registrar
 from docintake.tipos import Tramo
@@ -105,7 +106,33 @@ def convertir_docx(datos: bytes, contexto: Contexto) -> Conversion:
             if e.startswith("word/media/") and e.lower().endswith(_EXT_IMAGEN)
         )  # fmt: skip
         crudos = de_ooxml(z)
-    return _con_imagenes(_a_markdown(datos, ".docx"), contexto, medios, crudos)
+        encabezado, pie = docx_partes.encabezados_y_pies(z)
+        comentarios = docx_partes.comentarios(z, contexto._extra.get("metadatos") == "completos")
+        cambios = docx_partes.tiene_cambios(z)
+        cuerpo, notas, omitida = docx_partes.preparar(z)
+    try:
+        md = _a_markdown(cuerpo, ".docx")
+    except Exception:
+        return Conversion(estado="no_soportado", tramos=[], avisos=["docx_ilegible"], metadatos=crudos)
+    resultado = _con_imagenes(md, contexto, medios, crudos)
+    avisos = resultado.avisos.copy()
+    if cambios:
+        avisos.append("cambios_sin_aceptar")
+    if omitida:
+        avisos.append("parte_ilegible")
+    tramos = []
+    if encabezado:
+        tramos.append(Tramo("encabezado", encabezado))
+    if resultado.tramos:
+        tramos.extend(docx_partes.secciones(resultado.tramos[0].texto))
+    if notas:
+        tramos.append(Tramo("notas", "Notas:\n\n" + "\n".join(notas)))
+    if comentarios:
+        tramos.append(Tramo("comentarios", "Comentarios:\n\n" + "\n".join(comentarios)))
+    if pie:
+        tramos.append(Tramo("pie", pie))
+    estado = "parcial" if omitida and resultado.estado == "ok" else resultado.estado
+    return replace(resultado, estado=estado, tramos=tramos, avisos=avisos)
 
 
 def convertir_html(datos: bytes, contexto: Contexto) -> Conversion:
