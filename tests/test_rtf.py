@@ -92,3 +92,20 @@ def test_rtf_bin_negativo_o_enorme_no_cuelga(rtf):
     hilo.join(5)
     assert not hilo.is_alive(), "el escaner no avanza con \\bin negativo"
     assert isinstance(modulo.rtf_a_texto(rtf.decode("latin-1")), str)
+
+
+def test_rtf_bin_con_miles_de_digitos_no_revienta():
+    from docintake.formatos.rtf import rtf_a_texto
+
+    rtf = rb"{\rtf1 Hola mundo {\pict\bin" + b"9" * 5000 + rb" x} fin}"
+    assert isinstance(rtf_a_texto(rtf.decode("latin-1")), str)
+    r = convertir(rtf, "a.rtf")
+    assert r.estado in ("ok", "parcial", "no_soportado", "requiere_ocr")
+
+
+def test_rtf_malformado_en_copia_conserva_el_texto():
+    from docintake.formatos.rtf import rtf_a_texto
+
+    rtf = r"{\rtf1 Hola mundo {\*\shppict{\pict\pngblip ab}}{\nonshppict{\pict\bin x}} fin}"
+    texto = rtf_a_texto(rtf)
+    assert "Hola mundo" in texto and "fin" in texto

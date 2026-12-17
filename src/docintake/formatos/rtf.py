@@ -11,7 +11,7 @@ from docintake.tipos import Tramo
 
 _ANSICPG = re.compile(rb"\\ansicpg(\d{3,5})")
 _BIN = re.compile(rb"\\bin(\d+)")
-_CONTROL = re.compile(rb"\\([a-zA-Z]+)(-?\d+)? ?")
+_CONTROL = re.compile(rb"\\([a-zA-Z]+)(-?\d{1,10})? ?")
 _UC_SIN_ARG = re.compile(r"\\uc(?![-\d])")
 _U_FUERA_DE_RANGO = re.compile(r"\\u-?\d{7,}\??")
 _MIN_ALNUM = 20
@@ -19,7 +19,7 @@ _MIN_ALNUM = 20
 _COPIAS = (b"nonshppict", b"shprslt")
 
 
-def _imagenes(datos: bytes) -> list[tuple[int, int]]:
+def _imagenes(datos: bytes, incluir_copias: bool = False) -> list[tuple[int, int]]:
     """Tramos (inicio, fin) de los grupos con `\\pict` que son imagenes distintas.
 
     Recorre las llaves respetando escapes (`\\\\`, `\\{`, `\\}`) y los `\\binN`; ignora los `\\pict` que
@@ -28,11 +28,13 @@ def _imagenes(datos: bytes) -> list[tuple[int, int]]:
     i, profundidad = 0, 0
     copia = None  # profundidad del grupo de copia en que estamos
     abiertos: list[tuple[int, int]] = []  # (profundidad, inicio) de picts abiertos
+    llaves: list[int] = []  # posicion de cada "{" abierta
     salida: list[tuple[int, int]] = []
     while i < n:
         c = datos[i : i + 1]
         if c == b"{":
             profundidad += 1
+            llaves.append(i)
             i += 1
         elif c == b"}":
             if abiertos and abiertos[-1][0] == profundidad:
@@ -40,6 +42,8 @@ def _imagenes(datos: bytes) -> list[tuple[int, int]]:
             if copia == profundidad:
                 copia = None
             profundidad -= 1
+            if llaves:
+                llaves.pop()
             i += 1
         elif c == b"\\":
             m = _CONTROL.match(datos, i)
@@ -47,10 +51,10 @@ def _imagenes(datos: bytes) -> list[tuple[int, int]]:
                 i += 2
                 continue
             nombre = m.group(1)
-            if nombre in _COPIAS and copia is None:
+            if nombre in _COPIAS and copia is None and not incluir_copias:
                 copia = profundidad
             elif nombre == b"pict" and copia is None:
-                abiertos.append((profundidad, i))
+                abiertos.append((profundidad, llaves[-1] if llaves else i))
             elif nombre == b"bin" and m.group(2) and not m.group(2).startswith(b"-"):
                 i = max(m.end(), min(m.end() + int(m.group(2)), n))
                 continue
@@ -66,7 +70,7 @@ def _sin_imagenes(rtf: str) -> str:
     """Quita los grupos `\\pict` (y los `\\bin` inutilizables) para reintentar con striprtf."""
     datos = rtf.encode("latin-1", errors="replace")
     trozos, pos = [], 0
-    for ini, fin in sorted(_imagenes(datos)):
+    for ini, fin in sorted(_imagenes(datos, incluir_copias=True)):
         if ini >= pos:
             trozos.append(datos[pos:ini])
             pos = fin
@@ -82,10 +86,10 @@ def rtf_a_texto(rtf: str, codificacion: str = "cp1252") -> str:
         return rtf_to_text(rtf, encoding=codificacion, errors="replace")
     except (ValueError, TypeError, OverflowError, LookupError, IndexError):
         pass
-    limpio = _U_FUERA_DE_RANGO.sub("", _UC_SIN_ARG.sub("", _sin_imagenes(rtf)))
     try:
+        limpio = _U_FUERA_DE_RANGO.sub("", _UC_SIN_ARG.sub("", _sin_imagenes(rtf)))
         return rtf_to_text(limpio, encoding=codificacion, errors="replace")
-    except (ValueError, TypeError, OverflowError, LookupError, IndexError):
+    except Exception:  # noqa: BLE001 - contrato: nunca lanza con un RTF mal formado
         return ""
 
 
