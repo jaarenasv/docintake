@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from docintake import ocr
 from docintake.formatos import imagen
+from docintake.formatos.tablas import _celda
 from docintake.registro import Contexto
 from docintake.tipos import Estado
 
@@ -82,10 +83,15 @@ def leer(imagenes: list[bytes], contexto: Contexto) -> Lectura:
 def reemplazar(md: str, marcador: str, textos: dict[int, str]) -> str:
     partes = md.split(marcador)
     salida = [partes[0]]
+    en_tabla = False
     for n, parte in enumerate(partes[1:], 1):
-        if n in textos:
+        anterior = partes[n - 1]
+        if n == 1 or "\n" in anterior:
+            en_tabla = anterior.rpartition("\n")[2].startswith("|")
+        if n in textos and en_tabla:
+            salida.append(f"[imagen {n}] {_celda(textos[n])}")
+        elif n in textos:
             texto = "\n> ".join(textos[n].splitlines())
-            anterior = partes[n - 1]
             if anterior and not anterior.endswith("\n"):
                 salida.append("\n\n")
             elif not anterior and n > 1 and n - 1 not in textos:

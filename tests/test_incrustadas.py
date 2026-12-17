@@ -154,3 +154,10 @@ def test_rechaza_carga_cruda_excesiva_y_mime_no_admitido():
 
     assert not _decodificar_imagen("image/png;base64," + " " * 10000 + "YWJj", 3)
     assert not _decodificar_imagen("image/postscript;base64,YWJj", 3)
+
+
+def test_dos_imagenes_en_fila():
+    from docintake.formatos.incrustadas import reemplazar
+
+    md = reemplazar("| @ | @ |", "@", {1: "a\nb", 2: "c|d"})
+    assert md == r"| [imagen 1] a b | [imagen 2] c\|d |"

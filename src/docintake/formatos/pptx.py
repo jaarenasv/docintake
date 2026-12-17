@@ -68,7 +68,7 @@ def _grafico(chart) -> str:
     return f"{titulo}\n\n{tabla}" if titulo else tabla
 
 
-def _diapositiva(slide, marcador: str, imagenes: list[bytes]) -> tuple[str, bool, dict[int, int]]:
+def _diapositiva(slide, marcador: str, imagenes: list[bytes], tope: int) -> tuple[str, bool, dict[int, int]]:
     """Markdown, graficos perdidos y superficie por indice global de imagen."""
     from pptx.shapes.graphfrm import GraphicFrame
 
@@ -82,7 +82,7 @@ def _diapositiva(slide, marcador: str, imagenes: list[bytes]) -> tuple[str, bool
     for f in formas:
         if _es_imagen(f):
             try:
-                blob = f.image.blob
+                blob = f.image.blob if len(imagenes) < tope else b""
             except Exception:  # noqa: BLE001 - imagen rota o externa
                 blob = b""
             imagenes.append(blob)
@@ -123,7 +123,10 @@ def convertir_pptx(datos: bytes, contexto: Contexto) -> Conversion:
 
     marcador = f"\0imagen:{uuid.uuid4().hex}\0"
     imagenes: list[bytes] = []
-    slides = [_diapositiva(slide, marcador, imagenes) for slide in prs.slides]
+    slides = [
+        _diapositiva(slide, marcador, imagenes, contexto.limites.imagenes_ocr)
+        for slide in prs.slides
+    ]
     total = len(slides)
     area = float(prs.slide_width or 0) * float(prs.slide_height or 0)
     lectura = incrustadas.leer(imagenes, contexto)

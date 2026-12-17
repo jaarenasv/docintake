@@ -1,6 +1,7 @@
 import io
 import zipfile
 
+import pytest
 from ocr_falso import textos
 
 from docintake import Limites, convertir
@@ -359,10 +360,20 @@ def test_odt_imagen_leida(falsos, monkeypatch):
     assert "> [imagen 1] Detalle de armadura viga V-12 estribos" in r.markdown
 
 
-def test_odt_href_fuera_del_paquete_no_se_lee(falsos, monkeypatch):
-    r = convertir(_odt_con_imagen("../../secreto.png", None), "a.odt")
+@pytest.mark.parametrize("href", [
+    "../../secreto.png", "%2e%2e/x", "http://x/a.png", "/x.png", r"C:\x.png", "C:/x.png",
+])
+def test_odt_href_fuera_del_paquete_no_se_lee(href):
+    from unittest.mock import Mock
+
+    from docintake.formatos import odf
+
+    paquete = Mock()
+    assert odf._leer_imagen(paquete, href) == b""
+    paquete.read.assert_not_called()
+    r = convertir(_odt_con_imagen(href, None), "a.odt")
     assert "[imagen]" in r.markdown
-    assert r.estado in ("ok", "parcial", "requiere_ocr")
+    assert r.estado == "parcial"
 
 
 def _odp_con_imagen_y_texto() -> bytes:
@@ -389,3 +400,51 @@ def test_odp_imagen_y_diapositiva_sin_texto(falsos, monkeypatch):
     assert "diapositivas_sin_texto" not in " ".join(r.avisos), r.avisos
     assert "> [imagen 1] Plano de planta escala 1:100 nivel 2" in r.markdown
     assert "Titulo uno" in r.markdown
+
+
+@pytest.mark.parametrize("tope", [0, 1])
+def test_odp_logo(tope):
+    xml = _doc(
+        '<office:presentation><draw:page><draw:frame><draw:text-box>'
+        '<text:p>Informe</text:p></draw:text-box></draw:frame>'
+        '<draw:frame><draw:image xlink:href="logo.png"/></draw:frame>'
+        '</draw:page></office:presentation>'
+    )
+    r = convertir(_odf(ODP, xml), "a.odp", limites=Limites(imagenes_ocr=tope))
+    assert r.estado == "ok"
+    assert list(r.avisos) == (["imagenes_no_extraidas:1"] if tope else [])
+
+
+def test_odt_imagen_descartada(monkeypatch):
+    from docintake.formatos import odf
+    from docintake.registro import Contexto
+
+    def recorrer(el, st, salida, tope, avisos):
+        st.hrefs.append("logo.png")
+        salida.append(("p", "Breve", 0))
+
+    monkeypatch.setattr(odf, "_recorrer", recorrer)
+    r = odf.convertir_odt(_odf(ODT, SOLO_IMAGEN), Contexto(Limites()))
+    assert r.estado == "ok"
+
+
+def test_odt_href_codificado():
+    from docintake.formatos import odf
+
+    datos = _odt_con_imagen("Pictures/mi img.png", b"png")
+    with zipfile.ZipFile(io.BytesIO(datos)) as z:
+        assert odf._leer_imagen(z, "Pictures/mi%20img.png") == b"png"
+
+
+def test_odt_imagen_en_celda(falsos, monkeypatch):
+    textos(monkeypatch, p1="Detalle de armadura | viga estribos")
+    xml = _doc(
+        '<office:text><table:table><table:table-row><table:table-cell>'
+        '<text:p><draw:frame><draw:image xlink:href="a.png"/></draw:frame></text:p>'
+        '</table:table-cell></table:table-row></table:table></office:text>'
+    )
+    buf = io.BytesIO(_odf(ODT, xml))
+    with zipfile.ZipFile(buf, "a") as z:
+        z.writestr("a.png", _png_pequeno())
+    r = convertir(buf.getvalue(), "a.odt")
+    assert r"| [imagen 1] Detalle de armadura \| viga estribos |" in r.markdown

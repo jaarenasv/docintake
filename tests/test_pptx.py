@@ -205,3 +205,27 @@ def test_pptx_ocr_global_y_cobertura(falsos, monkeypatch):
     r = convertir(_guardar(prs), "a.pptx")
     assert "contenido_no_extraido:[1]" in r.avisos
     assert "> [imagen 2] Cronograma" in r.markdown
+
+
+def test_pptx_tope_de_blobs(monkeypatch):
+    from pptx.shapes.picture import Picture
+
+    from docintake.formatos import pptx
+    from docintake.registro import Contexto
+
+    prs = Presentation()
+    for _ in range(2):
+        prs.slides.add_slide(prs.slide_layouts[6]).shapes.add_picture(io.BytesIO(_png()), 0, 0)
+    datos = _guardar(prs)
+    original = Picture.image
+    accesos = []
+
+    def imagen(f):
+        accesos.append(f)
+        return original.__get__(f)
+
+    monkeypatch.setattr(Picture, "image", property(imagen))
+    for tope in (0, 1):
+        accesos.clear()
+        pptx.convertir_pptx(datos, Contexto(Limites(imagenes_ocr=tope)))
+        assert len(accesos) == tope

@@ -17,12 +17,13 @@ import uuid
 import zipfile
 import zlib
 from collections.abc import Iterator
+from urllib.parse import unquote
 from xml.etree.ElementTree import Element, ParseError
 
 from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 
-from docintake.formatos import incrustadas
+from docintake.formatos import imagen, incrustadas
 from docintake.formatos.tablas import tabla_markdown
 from docintake.formatos.xlsx import MAX_COLUMNAS
 from docintake.metadatos import de_odf
@@ -95,6 +96,7 @@ class _Estado:
 
 
 def _leer_imagen(z: zipfile.ZipFile, href: str) -> bytes:
+    href = unquote(href)
     if not href or href.startswith("/") or "\\" in href or ":" in href or ".." in href.split("/"):
         return b""
     try:
@@ -105,7 +107,7 @@ def _leer_imagen(z: zipfile.ZipFile, href: str) -> bytes:
 
 def _ocr(datos: bytes, contexto: Contexto, st: _Estado, bloques: list[str]):
     if not st.hrefs:
-        return bloques, "ok", []
+        return bloques, incrustadas.Lectura(), 0
     separador = f"\n{uuid.uuid4().hex}\n"
     marcador = "\0imagen\0"
     imagenes: list[bytes] = []
@@ -124,8 +126,7 @@ def _ocr(datos: bytes, contexto: Contexto, st: _Estado, bloques: list[str]):
     lectura = incrustadas.leer(imagenes, contexto)
     md = incrustadas.reemplazar(md, marcador, lectura.textos)
     finales = md.split(separador)
-    estado, avisos = incrustadas.avisos_y_estado(lectura, len(imagenes), "\n".join(finales))
-    return finales, estado, avisos
+    return finales, lectura, len(imagenes)
 
 
 def _entero(valor: str | None, defecto: int = 1) -> int:
@@ -422,14 +423,16 @@ def convertir_odt(datos: bytes, contexto: Contexto) -> Conversion:
         if not bloques:
             bloques.append([])
         bloques[-1].append("Notas:\n" + "\n".join(notas))
-    textos, estado, extras = _ocr(datos, contexto, st, ["\n\n".join(b) for b in bloques])
+    textos, lectura, total = _ocr(datos, contexto, st, ["\n\n".join(b) for b in bloques])
     tramos = [Tramo(f"seccion:{i}", t) for i, t in enumerate(textos, 1)]
+    md = "\n".join(textos)
+    estado, extras = incrustadas.avisos_y_estado(lectura, total, md)
     lista = sorted(avisos) + extras
-    if st.hrefs and not any(a.startswith("ocr_imagenes:") for a in extras):
-        if sum(c.isalnum() for t in textos for c in t.replace(_IMAGEN, "")) < 20:
-            return Conversion(
-                estado="requiere_ocr", tramos=[], avisos=lista, paginas=None, hojas=None, metadatos=crudos
-            )
+    # En ODT un titulo breve por si solo tampoco basta como cuerpo legible.
+    if total and not lectura.textos and sum(c.isalnum() for c in md.replace(_IMAGEN, "")) < imagen._MIN_ALNUM:
+        return Conversion(
+            estado="requiere_ocr", tramos=[], avisos=lista, paginas=None, hojas=None, metadatos=crudos
+        )
     if not tramos:
         return _vacio(["sin_texto"])
     return Conversion(
@@ -522,7 +525,11 @@ def convertir_odp(datos: bytes, contexto: Contexto) -> Conversion:
     sin_texto: list[int] = []
     paginas = cuerpo.findall(_PAGINA)
     bloques = [_pagina(p, st, contexto.limites.filas_hoja, avisos) for p in paginas]
-    textos, estado, extras = _ocr(datos, contexto, st, [md for md, _ in bloques])
+    textos, lectura, total = _ocr(datos, contexto, st, [md for md, _ in bloques])
+    # Como en PPTX, los logos sin leer no degradan diapositivas con texto.
+    extras = []
+    if contexto.limites.imagenes_ocr:
+        _, extras = incrustadas.avisos_y_estado(lectura, total, "\n".join(textos))
     for n, (md, (_, imagenes)) in enumerate(zip(textos, bloques), 1):
         if imagenes and not md.replace(_IMAGEN, "").strip():
             sin_texto.append(n)
@@ -536,7 +543,7 @@ def convertir_odp(datos: bytes, contexto: Contexto) -> Conversion:
             estado="requiere_ocr", tramos=[], avisos=lista, paginas=len(paginas), hojas=None, metadatos=crudos
         )
     return Conversion(
-        estado="parcial" if avisos or sin_texto else estado,
+        estado="parcial" if avisos or sin_texto or lectura.incompleto else "ok",
         tramos=tramos,
         avisos=lista,
         paginas=len(paginas),
