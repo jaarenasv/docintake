@@ -4,7 +4,8 @@
 
 # docintake
 
-Convierte documentos (PDF, DOCX, XLSX, PPTX, correo, HTML, CSV e imágenes) a Markdown con
+Convierte documentos (PDF, DOCX, XLSX, PPTX, OpenDocument, RTF, correo incluido `.msg` de Outlook,
+HTML, CSV, texto plano, JSON, XML e imágenes) a Markdown con
 procedencia: `sha256`, tipo detectado por contenido, páginas u hojas, y bloques que ubican cada
 tramo en el original. Es la dirección de entrada (documento a Markdown). Los `.doc`, `.xls` y
 `.ppt` antiguos también se convierten si LibreOffice está instalado (ver
@@ -169,7 +170,8 @@ r.to_json()                                                    # y Resultado.fro
 fin)`.
 
 `detectar_tipo(datos) -> str` devuelve el tipo detectado por la firma del contenido (`pdf`, `docx`,
-`xlsx`, `pptx`, `eml`, `html`, `csv`, `imagen`, `ole` o `desconocido`), sin convertir.
+`xlsx`, `pptx`, `eml`, `html`, `csv`, `imagen`, `ole`, `texto`, `json`, `xml`, `rtf`, `odt`, `ods`,
+`odp`, `msg`, `tar`, `gz`, `bz2` o `desconocido`), sin convertir.
 
 ### Carpetas
 
@@ -227,6 +229,13 @@ la carpeta actual). Instalación: Windows `winget install 7zip.7zip`; macOS `bre
 Debian/Ubuntu `sudo apt-get install 7zip 7zip-rar` (en Debian `7zip-rar` está en la sección non-free;
 sin él, los .rar no abren).
 
+`.tar`, `.tar.gz`/`.tgz` y `.tar.bz2`/`.tbz2` se expanden como zip (sin 7-Zip). Un `.gz` o `.bz2`
+con un solo archivo se expande a ese archivo (con el nombre del comprimido sin su último sufijo).
+Mismas reglas
+de seguridad que zip: enlaces, archivos especiales, rutas absolutas o `..` rechazan el comprimido
+entero (`rechazado` + `enlace_en_comprimido` o `ruta_insegura`); descompresión sobre
+`comprimido_bytes` → `rechazado` + `comprimido_demasiado_grande`.
+
 Todo corre en el proceso hijo aislado, con el tope de tiempo. Nunca se pide contraseña: un comprimido
 cifrado sale `rechazado` + `cifrado`.
 
@@ -242,8 +251,17 @@ antes de la revisión posterior; lo acotan el plazo de tiempo, la carpeta tempor
 revisión. Costo de disco: hasta `comprimido_bytes` (2 GiB) de temporal por comprimido y por proceso
 en paralelo.
 
-Comprimidos en varios volúmenes (`.part1.rar`, `.7z.001`, zip partido) salen `no_soportado` +
-`comprimido_por_volumenes`. `.tar`, `.gz`, `.bz2` no se soportan.
+Comprimidos en varios volúmenes en `convertir_carpeta`: los juegos `nombre.7z.001`, `nombre.7z.002`,
+... y `nombre.part1.rar`, `nombre.part2.rar`, ... de una misma carpeta se extraen juntos con 7-Zip.
+La parte 1 lleva el resultado del comprimido (`comprimido_expandido` si va bien); las partes
+2..n aparecen en el manifiesto con `volumen_de_comprimido` y el estado del grupo (ok solo si el
+conjunto se extrajo completo; si no, el estado de la parte 1 y su aviso de fallo). Una parte que
+falta → parte 1 `no_soportado` + `volumen_faltante`. Más partes que `comprimido_archivos` →
+`no_soportado` + `demasiados_volumenes`. ZIP partido (`.zip.001`, `.z01`) no se soporta.
+Al pasar solo la primera parte a `convertir()`, el resultado es `no_soportado` con
+`comprimido_por_volumenes` para un 7z con nombre terminado en `.7z.001` o `es_comprimido` para
+un RAR con nombre terminado en `.part1.rar`. Con 7-Zip, `convertir_comprimido()` puede devolver
+`rechazado` con `comprimido_corrupto` al abrir solo la primera parte de un 7z dividido.
 
 | Caso | Resultado |
 |---|---|
@@ -253,7 +271,8 @@ Comprimidos en varios volúmenes (`.part1.rar`, `.7z.001`, zip partido) salen `n
 | cifrado | `rechazado` + `cifrado`. |
 | ruta insegura o enlace | `rechazado` + `ruta_insegura` o `enlace_en_comprimido`. |
 | demasiado grande o demasiados archivos | `rechazado` + `comprimido_demasiado_grande` o `demasiados_archivos`. |
-| por volúmenes | `no_soportado` + `comprimido_por_volumenes`. |
+| varios volúmenes (`.7z.001` / `.part1.rar`) | Parte 1 `ok` + `comprimido_expandido` (o fallo); partes 2..n `volumen_de_comprimido` con estado del grupo. |
+| zip partido | `no_soportado` + `comprimido_por_volumenes`. |
 | nombres que chocan (solo mayúsculas) | La primera gana; la otra `no_soportado` + `nombre_duplicado`. |
 
 ### Render de páginas
@@ -270,6 +289,27 @@ except RenderFallido as e:
 Para las páginas que el texto no cubre (planos, escaneos). El mal uso (`dpi` fuera de 1..300,
 páginas vacías o inexistentes) lanza `ValueError`.
 
+### Otros formatos
+
+El texto plano (`.txt`, `.md`, `.log` y texto sin extensión) es tipo `texto` y pasa al Markdown tal
+cual. `.json` y `.xml` (tipos `json`, `xml`) van en un bloque de código cercado. Otros archivos de
+texto conservan su propio tipo (`csv`, `eml`, `html`).
+
+RTF (tipo `rtf`) se convierte a texto plano; las imágenes incrustadas no se extraen. Un RTF sin
+texto sale `no_soportado` + `sin_texto`.
+
+OpenDocument (tipos `odt`, `ods`, `odp`): en `.odt`, párrafos, títulos, listas y tablas; en `.ods`,
+las hojas como tablas, con el mismo tope `filas_hoja` y los avisos `filas_truncadas:<hoja>` /
+`columnas_truncadas:<hoja>` que XLSX; en `.odp`, las diapositivas con sus notas del orador. Su XML
+se lee con `defusedxml`. No se expanden como comprimidos zip.
+
+El `.msg` de Outlook (tipo `msg`) se convierte como un `.eml`: el mismo bloque de encabezados
+(`De`, `Para`, `Fecha`, `Asunto`), el cuerpo (texto plano, HTML o RTF comprimido), los adjuntos
+convertidos como los de un `.eml` y los mensajes incrustados contados en `anidacion`; rigen los
+mismos límites `adjuntos` y `anidacion`. Un mensaje S/MIME entrega solo los encabezados: `parcial`
++ `cifrado`. Un `.msg` ilegible sale `no_soportado` + `msg_ilegible`. Un `.msg` adjunto a un `.eml`
+también se convierte como mensaje.
+
 ### Archivos Office antiguos
 
 `.doc`, `.xls` y `.ppt` (el formato binario anterior a 2007, detectado como `ole`), y sus plantillas
@@ -285,7 +325,7 @@ carpeta privada de trabajo y dentro del mismo tope de tiempo. Ese perfil apaga l
 |---|---|
 | LibreOffice instalado | El estado del archivo convertido, más `convertido_con_libreoffice`. |
 | No se encuentra LibreOffice | `no_soportado` + `requiere_libreoffice`. |
-| Otra extensión (p. ej. `.msg`) | `no_soportado` + `ole_no_reconocido`. |
+| Otra extensión (p. ej. `.pub`) | `no_soportado` + `ole_no_reconocido`. |
 | LibreOffice no produjo nada | `no_soportado` + `conversion_fallida`. |
 
 ### Conversores propios
@@ -312,8 +352,10 @@ if __name__ == "__main__":
 (no lambda ni función anidada): corre en el hijo aislado con los mismos topes que los conversores
 internos. `extensiones` (cada una empieza con "." y tiene al menos 2 caracteres) y `firma` (2 a 64
 bytes del inicio del archivo) sirven para tipos nuevos. Orden de detección: firmas registradas, luego
-la detección interna, luego extensiones registradas (estas también ganan sobre un zip genérico: así
-`.odt` o `.epub` pueden tener su propio conversor). Registrar un tipo que ya existe lanza `ValueError`
+la detección interna y luego las extensiones registradas. Estas tienen prioridad sobre un zip
+genérico como `.epub` y sobre la detección final de texto, JSON o XML. Para sustituir un conversor
+identificado por contenido, usa por ejemplo `registrar("odt", fn, reemplazar=True)`.
+Registrar un tipo que ya existe lanza `ValueError`
 salvo `reemplazar=True`; reemplazar un tipo interno no acepta extensiones ni firma. Errores de uso:
 `ValueError` o `TypeError`.
 
@@ -418,7 +460,7 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `es_comprimido` | `convertir` sobre un comprimido: `no_soportado`. |
 | `comprimido_expandido` | Comprimido expandido correctamente: `ok`. |
 | `requiere_7zip` | .rar o .7z y no se encuentra 7-Zip: `no_soportado`. |
-| `cifrado` | Comprimido cifrado: `rechazado`. |
+| `cifrado` | Comprimido cifrado: `rechazado`. `.msg` S/MIME: solo encabezados, `parcial`. |
 | `ruta_insegura` | Ruta insegura en el listado del comprimido: `rechazado`. |
 | `enlace_en_comprimido` | Enlace simbólico/duro o dispositivo en el comprimido: `rechazado`. |
 | `comprimido_demasiado_grande` | Total declarado o real supera `comprimido_bytes`, o el comprimido supera `comprimido_entrada_bytes`: `rechazado`. |
@@ -427,6 +469,13 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `comprimido_por_volumenes` | Comprimido por volúmenes: `no_soportado`. |
 | `nombre_duplicado` | Entrada interna cuyo nombre solo difiere en mayúsculas: `no_soportado`. |
 | `no_extraido` | Entrada interna listada que 7-Zip no escribió: `no_soportado`. |
+| `msg_ilegible` | Un `.msg` cuya estructura no se puede leer: `no_soportado`. |
+| `cuerpo_no_extraido` | No se pudo extraer el cuerpo de un `.msg` (p. ej. un cuerpo RTF comprimido corrupto): `parcial`. |
+| `xml_invalido` | Un archivo OpenDocument con XML inválido o inseguro: `no_soportado`. |
+| `sin_content_xml` | Paquete OpenDocument sin `content.xml` (`no_soportado`). |
+| `volumen_de_comprimido` | Parte 2..n de un comprimido en varios volúmenes, con el estado del juego completo. |
+| `volumen_faltante` | Falta una parte de un comprimido en varios volúmenes: parte 1 `no_soportado`. |
+| `demasiados_volumenes` | Más volúmenes que `comprimido_archivos`: parte 1 `no_soportado`. |
 
 ## Límites
 

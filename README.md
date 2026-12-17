@@ -4,7 +4,8 @@
 
 # docintake
 
-Convert documents (PDF, DOCX, XLSX, PPTX, email, HTML, CSV and images) to Markdown with provenance:
+Convert documents (PDF, DOCX, XLSX, PPTX, OpenDocument, RTF, email including Outlook `.msg`, HTML,
+CSV, plain text, JSON, XML and images) to Markdown with provenance:
 `sha256`, the type detected from the content, pages or sheets, and blocks that locate each span in
 the original. It is the input direction (document to Markdown). Old `.doc`, `.xls` and `.ppt` files
 are converted too when LibreOffice is installed (see [Legacy Office files](#legacy-office-files)).
@@ -166,7 +167,8 @@ r.to_json()                                                    # and Resultado.f
 fin)`.
 
 `detectar_tipo(datos) -> str` returns the type detected from the content signature (`pdf`, `docx`,
-`xlsx`, `pptx`, `eml`, `html`, `csv`, `imagen`, `ole` or `desconocido`), without converting.
+`xlsx`, `pptx`, `eml`, `html`, `csv`, `imagen`, `ole`, `texto`, `json`, `xml`, `rtf`, `odt`, `ods`,
+`odp`, `msg`, `tar`, `gz`, `bz2` or `desconocido`), without converting.
 
 ### Folders
 
@@ -223,6 +225,13 @@ docintake looks for `DOCINTAKE_7Z` (an absolute path; empty turns it off, a rela
 current folder). Install: Windows `winget install 7zip.7zip`; macOS `brew install sevenzip`; Debian/Ubuntu
 `sudo apt-get install 7zip 7zip-rar` (on Debian `7zip-rar` is in non-free; without it .rar do not open).
 
+`.tar`, `.tar.gz`/`.tgz` and `.tar.bz2`/`.tbz2` are expanded like zip (no 7-Zip needed). A `.gz` or
+`.bz2` holding a single file is expanded to that one file (named after the archive without its last
+suffix). Same
+safety rules as zip: links, special files, absolute paths or `..` reject the whole archive
+(`rechazado` + `enlace_en_comprimido` or `ruta_insegura`); decompression over `comprimido_bytes` →
+`rechazado` + `comprimido_demasiado_grande`.
+
 Everything runs in the isolated child process, with the time cap. No password is ever asked: an
 encrypted archive comes out `rechazado` + `cifrado`.
 
@@ -237,8 +246,17 @@ Residual risk: a .rar or .7z whose listing lies about sizes can write more than 
 post-check; bounded by the time cap, the private temporary folder and that check. Disk cost: up to
 `comprimido_bytes` (2 GiB) of temporary space per archive and per parallel process.
 
-Multi-volume archives (`.part1.rar`, `.7z.001`, split zip) come out `no_soportado` +
-`comprimido_por_volumenes`. `.tar`, `.gz`, `.bz2` are not supported.
+Multi-volume archives in `convertir_carpeta`: volume sets `name.7z.001`, `name.7z.002`, ... and
+`name.part1.rar`, `name.part2.rar`, ... in the same folder are extracted together with 7-Zip. Part 1
+carries the archive's result (`comprimido_expandido` on success); parts 2..n appear
+in the manifest with `volumen_de_comprimido` and the group's status (ok only when the set extracted
+completely; otherwise part 1's status and its failure warning). A missing part → part 1
+`no_soportado` + `volumen_faltante`. More parts than `comprimido_archivos` → `no_soportado` +
+`demasiados_volumenes`. Split ZIP (`.zip.001`, `.z01`) is not supported.
+Given only the first part, `convertir()` returns `no_soportado` with
+`comprimido_por_volumenes` for 7z data named `*.7z.001` or `es_comprimido` for RAR data
+named `*.part1.rar`. With 7-Zip, `convertir_comprimido()` can return `rechazado` with
+`comprimido_corrupto` when opening only the first part of a split 7z archive.
 
 | Case | Result |
 |---|---|
@@ -248,7 +266,8 @@ Multi-volume archives (`.part1.rar`, `.7z.001`, split zip) come out `no_soportad
 | encrypted | `rechazado` + `cifrado`. |
 | unsafe path or link | `rechazado` + `ruta_insegura` or `enlace_en_comprimido`. |
 | too large or too many files | `rechazado` + `comprimido_demasiado_grande` or `demasiados_archivos`. |
-| multi-volume | `no_soportado` + `comprimido_por_volumenes`. |
+| multi-volume (`.7z.001` / `.part1.rar`) | Part 1 `ok` + `comprimido_expandido` (or failure); parts 2..n `volumen_de_comprimido` with group status. |
+| split zip | `no_soportado` + `comprimido_por_volumenes`. |
 | clashing names (case only) | First wins; the other `no_soportado` + `nombre_duplicado`. |
 
 ### Page rendering
@@ -265,6 +284,27 @@ except RenderFallido as e:
 For pages that the text does not cover (drawings, scans). Misuse (`dpi` outside 1..300, empty or
 non-existent pages) raises `ValueError`.
 
+### Other formats
+
+Plain text (`.txt`, `.md`, `.log` and extensionless text) is type `texto` and goes into the
+Markdown as is. `.json` and `.xml` (types `json`, `xml`) go into a fenced code block. Other
+text-like files keep their own type (`csv`, `eml`, `html`).
+
+RTF (type `rtf`) is converted to plain text; embedded pictures are not extracted. An RTF with no
+text comes out `no_soportado` + `sin_texto`.
+
+OpenDocument (types `odt`, `ods`, `odp`): `.odt` paragraphs, headings, lists and tables; `.ods`
+sheets as tables, with the same `filas_hoja` cap and `filas_truncadas:<sheet>` /
+`columnas_truncadas:<sheet>` warnings as XLSX; `.odp` slides with their speaker notes. Their XML is
+parsed with `defusedxml`. They are not expanded as zip archives.
+
+Outlook `.msg` (type `msg`) is converted like `.eml`: the same header block (`De`, `Para`, `Fecha`,
+`Asunto`), the body (plain text, HTML or compressed RTF), attachments converted like `.eml`
+attachments, and embedded messages counted toward `anidacion`; the same `adjuntos` and `anidacion`
+limits apply. An S/MIME message gives only the headers: `parcial` + `cifrado`. An unreadable `.msg`
+comes out `no_soportado` + `msg_ilegible`. A `.msg` attached to an `.eml` is converted as a message
+too.
+
 ### Legacy Office files
 
 `.doc`, `.xls` and `.ppt` (the binary format before 2007, detected as `ole`), and their templates
@@ -280,7 +320,7 @@ working folder and within the same time cap. That profile turns off what a hosti
 |---|---|
 | LibreOffice installed | The status of the converted file, plus `convertido_con_libreoffice`. |
 | LibreOffice not found | `no_soportado` + `requiere_libreoffice`. |
-| Another extension (e.g. `.msg`) | `no_soportado` + `ole_no_reconocido`. |
+| Another extension (e.g. `.pub`) | `no_soportado` + `ole_no_reconocido`. |
 | LibreOffice produced nothing | `no_soportado` + `conversion_fallida`. |
 
 ### Custom converters
@@ -307,8 +347,9 @@ if __name__ == "__main__":
 nested function): it runs in the isolated child with the same caps as internal converters.
 `extensiones` (each starts with "." and has at least 2 characters) and `firma` (2 to 64 bytes from
 the start of the file) are for new types. Detection order: registered signatures, then internal
-detection, then registered extensions (these also win over a plain zip, so `.odt` or `.epub` can
-have their own converter). Registering an existing type raises `ValueError` unless
+detection, then registered extensions. These take precedence over a plain zip such as `.epub`
+and the final text, JSON or XML fallback. To replace a converter selected by content, use
+for example `registrar("odt", fn, reemplazar=True)`. Registering an existing type raises `ValueError` unless
 `reemplazar=True`; replacing an internal type does not accept extensions or signature. Usage errors:
 `ValueError` or `TypeError`.
 
@@ -411,7 +452,7 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 | `es_comprimido` | `convertir` on an archive: `no_soportado`. |
 | `comprimido_expandido` | Archive expanded successfully: `ok`. |
 | `requiere_7zip` | .rar or .7z and 7-Zip not found: `no_soportado`. |
-| `cifrado` | Encrypted archive: `rechazado`. |
+| `cifrado` | Encrypted archive: `rechazado`. S/MIME `.msg`: headers only, `parcial`. |
 | `ruta_insegura` | Unsafe path in archive listing: `rechazado`. |
 | `enlace_en_comprimido` | Symbolic/hard link or device in archive: `rechazado`. |
 | `comprimido_demasiado_grande` | Declared or real total exceeds `comprimido_bytes`, or archive exceeds `comprimido_entrada_bytes`: `rechazado`. |
@@ -420,6 +461,13 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 | `comprimido_por_volumenes` | Multi-volume archive: `no_soportado`. |
 | `nombre_duplicado` | Internal entry name differs only in case: `no_soportado`. |
 | `no_extraido` | Listed internal entry that 7-Zip did not write: `no_soportado`. |
+| `msg_ilegible` | A `.msg` whose structure cannot be read: `no_soportado`. |
+| `cuerpo_no_extraido` | The body of a `.msg` (e.g. a corrupt compressed RTF body) could not be extracted: `parcial`. |
+| `xml_invalido` | An OpenDocument file whose XML is invalid or unsafe: `no_soportado`. |
+| `sin_content_xml` | OpenDocument package without `content.xml` (`no_soportado`). |
+| `volumen_de_comprimido` | Part 2..n of a multi-volume set, with the status of the whole set. |
+| `volumen_faltante` | A volume of a multi-volume set is missing: part 1 `no_soportado`. |
+| `demasiados_volumenes` | More volumes than `comprimido_archivos`: part 1 `no_soportado`. |
 
 ## Limits
 

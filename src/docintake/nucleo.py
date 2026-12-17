@@ -21,10 +21,13 @@ _log = logging.getLogger("docintake")
 
 _EXTENSIONES = {
     ".pdf": "pdf", ".docx": "docx", ".xlsx": "xlsx", ".pptx": "pptx", ".eml": "eml",
-    ".html": "html", ".htm": "html", ".csv": "csv",
+    ".html": "html", ".htm": "html", ".csv": "csv", ".rtf": "rtf",
+    ".odt": "odt", ".ods": "ods", ".odp": "odp",
+    ".txt": "texto", ".md": "texto", ".log": "texto", ".json": "json", ".xml": "xml",
     ".png": "imagen", ".jpg": "imagen", ".jpeg": "imagen", ".tif": "imagen", ".tiff": "imagen",
-    ".doc": "ole", ".xls": "ole", ".ppt": "ole",
-    ".zip": "zip", ".rar": "rar", ".7z": "7z",
+    ".doc": "ole", ".xls": "ole", ".ppt": "ole", ".msg": "msg",
+    ".zip": "zip", ".rar": "rar", ".7z": "7z", ".tar": "tar",
+    ".gz": "gz", ".tgz": "gz", ".bz2": "bz2", ".tbz2": "bz2",
 }  # fmt: skip
 
 _FALLAS = {
@@ -98,7 +101,7 @@ def convertir(
     if isinstance(datos, Path):
         tamano = datos.stat().st_size
         with datos.open("rb") as f:
-            cabecera = f.read(8)  # solo la firma: decide el tope sin leer el archivo
+            cabecera = f.read(512)  # solo la firma: decide el tope sin leer el archivo
         if tamano > _tope_entrada(cabecera, limites):
             # Sin leerlo: ni hash ni contenido; el sha-256 queda vacio.
             return _final(nombre, "", "desconocido", tamano, inicio,
@@ -107,7 +110,7 @@ def convertir(
     else:
         contenido = datos
     sha = hashlib.sha256(contenido).hexdigest()
-    if len(contenido) > _tope_entrada(contenido[:8], limites):
+    if len(contenido) > _tope_entrada(contenido[:512], limites):
         return _final(nombre, sha, "desconocido", len(contenido), inicio,
                       "rechazado", ["archivo_grande"])  # fmt: skip
 
@@ -119,9 +122,13 @@ def convertir(
                       "rechazado", ["archivo_grande"])  # fmt: skip
     avisos: list[str] = []
     esperado = _EXTENSIONES.get(ext) or registro._EXTENSIONES_REGISTRADAS.get(ext)
-    if esperado is not None and esperado != tipo:
+    compatibles = {esperado, tipo} in ({"msg", "ole"}, {"texto", "csv"})
+    if esperado is not None and esperado != tipo and not compatibles:
         avisos.append("extension_no_coincide")
 
+    if tipo == "7z" and nombre.lower().endswith(".7z.001"):
+        return _final(nombre, sha, tipo, len(contenido), inicio,
+                      "no_soportado", [*avisos, "comprimido_por_volumenes"])
     if tipo in COMPRIMIDOS:
         return _final(nombre, sha, tipo, len(contenido), inicio,
                       "no_soportado", [*avisos, "es_comprimido"])  # fmt: skip

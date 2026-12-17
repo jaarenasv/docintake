@@ -118,10 +118,10 @@ def _mostrar_manifiesto(manifiesto: dict, como_json: bool) -> int:
 
 
 def _es_comprimido(ruta: Path) -> bool:
-    """zip, rar o 7z. Un .docx tambien empieza con PK: si la firma coincide se mira el archivo entero
+    """zip, rar, 7z, tar, gz o bz2. Un .docx tambien empieza con PK: si la firma coincide se mira el archivo entero
     (hasta el tope de comprimidos; uno mas grande lo rechaza `convertir_comprimido`)."""
     with ruta.open("rb") as f:
-        cabecera = f.read(8)
+        cabecera = f.read(512)
         if not es_comprimido_por_firma(cabecera):
             return False
         if ruta.stat().st_size > Limites().comprimido_entrada_bytes:
