@@ -290,3 +290,41 @@ def test_odp_notas_al_pie_se_emiten():
     )
     r = convertir(_odf(ODP, xml), "a.odp")
     assert "[1]" in r.markdown and "Pie de la diapositiva" in r.markdown
+
+
+def test_ods_relleno_de_celdas_vacias_se_cobra_al_presupuesto(monkeypatch):
+    from types import SimpleNamespace
+
+    from docintake.formatos import odf
+
+    fila = (
+        '<table:table-row><table:table-cell table:number-columns-repeated="999"/>'
+        "<table:table-cell><text:p>x</text:p></table:table-cell></table:table-row>"
+    )
+    hojas = "".join(f'<table:table table:name="H{i}">{fila * 300}</table:table>' for i in range(5))
+    xml = _doc(f"<office:spreadsheet>{hojas}</office:spreadsheet>")
+    monkeypatch.setattr(odf, "_PRESUPUESTO", 100_000)
+    c = odf.convertir_ods(_odf(ODS, xml), SimpleNamespace(limites=Limites()))
+    assert c.estado == "parcial"
+    assert any(a.startswith(("filas_truncadas:", "columnas_truncadas:")) for a in c.avisos)
+    # Cota derivada del presupuesto: lo materializado nunca supera un pequeno multiplo de el.
+    assert sum(len(t.texto) for t in c.tramos) < 2 * 100_000
+
+
+def test_ods_filas_estrechas_con_una_ancha_se_cobran_al_ancho_final(monkeypatch):
+    from types import SimpleNamespace
+
+    from docintake.formatos import odf
+
+    ancha = '<table:table-row><table:table-cell table:number-columns-repeated="900"><text:p>w</text:p></table:table-cell></table:table-row>'
+    estrecha = (
+        "<table:table-row><table:table-cell><text:p>n</text:p></table:table-cell></table:table-row>"
+    )
+    hojas = "".join(
+        f'<table:table table:name="H{i}">{ancha}{estrecha * 1500}</table:table>' for i in range(4)
+    )
+    xml = _doc(f"<office:spreadsheet>{hojas}</office:spreadsheet>")
+    monkeypatch.setattr(odf, "_PRESUPUESTO", 150_000)
+    c = odf.convertir_ods(_odf(ODS, xml), SimpleNamespace(limites=Limites()))
+    assert c.estado == "parcial" and any(a.startswith("filas_truncadas:") for a in c.avisos)
+    assert sum(len(t.texto) for t in c.tramos) < 2 * 150_000

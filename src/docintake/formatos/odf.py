@@ -72,6 +72,7 @@ _OMITIR = frozenset(
 # multiplicaria un archivo diminuto. Agotado, se trunca con los avisos de filas/columnas.
 _PRESUPUESTO = 20 * 2**20
 _COSTO_CELDA = 3  # separador " | " de la tabla Markdown
+_COSTO_FILA = 4  # "| " + " |" + salto de linea de cada fila
 
 
 class _Estado:
@@ -166,9 +167,13 @@ def _celdas(fila: Element, st: _Estado) -> tuple[list[str], bool]:
         if len(celdas) + pend >= MAX_COLUMNAS:
             trunc = True
             break
+        costo = len(texto) + _COSTO_CELDA
+        if st.restante < pend * _COSTO_CELDA + costo:  # el relleno tambien se cobra
+            trunc = True
+            break
+        st.restante -= pend * _COSTO_CELDA
         celdas.extend([""] * pend)
         pend = 0
-        costo = len(texto) + _COSTO_CELDA
         n = min(rep, MAX_COLUMNAS - len(celdas), max(st.restante // costo, 0))
         trunc = trunc or rep > n
         st.restante -= n * costo
@@ -190,10 +195,14 @@ def _tabla_filas(tabla: Element, st: _Estado, tope: int) -> tuple[list[list[str]
     """(filas, filas_truncadas, columnas_truncadas). Encabezado + `tope` filas de datos. Las filas
     vacias repetidas se acumulan como cuenta y solo se materializan si despues viene contenido."""
     maximo = tope + 1
+    inicio = st.restante
     filas: list[list[str]] = []
     pend = 0
     f_trunc = c_trunc = False
     for fila in _filas_xml(tabla):
+        if st.restante <= 0:  # presupuesto agotado: no se lee mas contenido
+            f_trunc = True
+            break
         rep = _entero(fila.get(_FILAS_REP))
         celdas, ct = _celdas(fila, st)
         c_trunc = c_trunc or ct
@@ -213,11 +222,30 @@ def _tabla_filas(tabla: Element, st: _Estado, tope: int) -> tuple[list[list[str]
         costo = max(sum(len(c) + _COSTO_CELDA for c in celdas), 1)
         n = min(rep, maximo - len(filas), 1 + max(st.restante // costo, 0))
         f_trunc = f_trunc or rep > n
-        st.restante -= (n - 1) * costo
+        st.restante -= (n - 1) * costo + _COSTO_FILA * n
         filas.extend(celdas for _ in range(n))
         if n < rep:
             break
-    return filas, f_trunc, c_trunc
+    filas, recortada = _ajustar_al_render(filas, st, inicio)
+    return filas, f_trunc or recortada, c_trunc
+
+
+def _ajustar_al_render(
+    filas: list[list[str]], st: _Estado, inicio: int
+) -> tuple[list[list[str]], bool]:
+    """`tabla_markdown` rellena cada fila hasta el ancho maximo: se cobra lo que de verdad se
+    renderiza (filas x ancho x _COSTO_CELDA + texto + _COSTO_FILA) contra el presupuesto que tenia
+    la tabla al empezar, y se recortan las filas finales que no caben. Deja `st.restante` exacto."""
+    ancho = max((len(f) for f in filas), default=0)
+    gasto = 0
+    for i, f in enumerate(filas):
+        costo = sum(map(len, f)) + ancho * _COSTO_CELDA + _COSTO_FILA
+        if gasto + costo > inicio:
+            st.restante = 0
+            return filas[:i], True
+        gasto += costo
+    st.restante = inicio - gasto
+    return filas, False
 
 
 def _md_tabla(filas: list[list[str]]) -> str | None:
