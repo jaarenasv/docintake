@@ -1,5 +1,10 @@
 # Changelog
 
+## Sin publicar
+
+- `convertir_carpeta` agrupa volúmenes `.7z.001` y `.partN.rar` de una misma carpeta con 7-Zip.
+  Los ZIP partidos (`.zip.001` y `.z01`) quedan fuera de esta versión.
+
 ## 0.3.1 - 2026-12-16
 
 ### Fixed

@@ -126,6 +126,9 @@ def convertir(
         # msg y ole comparten contenedor: un .doc con la cadena de un .msg (o al reves) no es un aviso
         avisos.append("extension_no_coincide")
 
+    if tipo == "7z" and nombre.lower().endswith(".7z.001"):
+        return _final(nombre, sha, tipo, len(contenido), inicio,
+                      "no_soportado", [*avisos, "comprimido_por_volumenes"])
     if tipo in COMPRIMIDOS:
         return _final(nombre, sha, tipo, len(contenido), inicio,
                       "no_soportado", [*avisos, "es_comprimido"])  # fmt: skip

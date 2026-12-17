@@ -146,7 +146,9 @@ def extraer(datos: bytes, tipo: str, destino: Path, trabajo: Path, limites: Limi
         elif tipo in ("gz", "bz2"):
             archivos, omitidos = _extraer_comprimido_simple(datos, tipo, destino, limites, fin, nombre)
         else:
-            archivos, omitidos = _extraer_con_7zip(datos, tipo, destino, trabajo, limites, fin)
+            archivo = trabajo / f"entrada.{tipo}"
+            archivo.write_bytes(datos)
+            archivos, omitidos = _extraer_con_7zip(archivo, destino, limites, fin, permitir_volumenes=False)
     except _Falla as falla:
         _vaciar(destino)
         return Extraccion([], {}, str(falla))
@@ -401,8 +403,10 @@ def _texto(proceso: subprocess.CompletedProcess[bytes]) -> str:
     return (proceso.stdout + b"\n" + proceso.stderr).decode("utf-8", errors="replace")
 
 
-def _falla_de_salida(proceso: subprocess.CompletedProcess[bytes]) -> _Falla:
+def _falla_de_salida(proceso: subprocess.CompletedProcess[bytes], permitir_volumenes: bool) -> _Falla:
     texto = _texto(proceso).lower()
+    if permitir_volumenes and ("unexpected end of archive" in texto or "missing volume" in texto):
+        return _Falla("volumen_faltante")
     if "password" in texto or "encrypted" in texto:
         return _Falla("cifrado")
     return _Falla("comprimido_corrupto")
@@ -446,19 +450,32 @@ def _es_enlace(entrada: dict[str, str]) -> bool:
     return False
 
 
-def _extraer_con_7zip(datos: bytes, tipo: str, destino: Path, trabajo: Path, limites: Limites,
-                      fin: float) -> tuple[list[str], dict[str, str]]:
+def extraer_volumenes(partes: list[Path], tipo: str, destino: Path, limites: Limites, fin: float) -> Extraccion:
+    """Las partes ya estan en una carpeta privada exclusiva del grupo."""
+    try:
+        destino.mkdir(parents=True, exist_ok=True)
+        _plazo(fin)
+        if not partes or tipo not in ("rar", "7z"):
+            raise _Falla("comprimido_corrupto")
+        archivos, omitidos = _extraer_con_7zip(partes[0], destino, limites, fin, permitir_volumenes=True)
+        return Extraccion(sorted(archivos), omitidos, None)
+    except (_Falla, OSError, ValueError) as falla:
+        if destino.is_dir():
+            _vaciar(destino)
+        return Extraccion([], {}, str(falla) if isinstance(falla, _Falla) else "comprimido_corrupto")
+
+
+def _extraer_con_7zip(archivo: Path, destino: Path, limites: Limites, fin: float, *,
+                      permitir_volumenes: bool) -> tuple[list[str], dict[str, str]]:
     programa = buscar_7zip()
     if programa is None:
         raise _Falla("requiere_7zip")
-    archivo = trabajo / f"entrada.{tipo}"
-    archivo.write_bytes(datos)
 
     listado = _correr([programa, "l", "-slt", "-sccUTF-8", "-p" + _SIN_CLAVE, str(archivo)], fin)
     if listado.returncode != 0:
-        raise _falla_de_salida(listado)
+        raise _falla_de_salida(listado, permitir_volumenes)
     info, entradas = _parsear_listado(listado.stdout.decode("utf-8", errors="replace"))
-    if info.get("multivolume") == "+" or "volume index" in info:
+    if not permitir_volumenes and (info.get("multivolume") == "+" or "volume index" in info):
         raise _Falla("comprimido_por_volumenes")
 
     validas: list[str] = []
@@ -487,7 +504,7 @@ def _extraer_con_7zip(datos: bytes, tipo: str, destino: Path, trabajo: Path, lim
     extraccion = _correr([programa, "x", "-y", "-aos", "-sccUTF-8", "-bso0", "-bsp0",
                           "-p" + _SIN_CLAVE, "-o" + str(destino), str(archivo)], fin)
     if extraccion.returncode >= 2:
-        raise _falla_de_salida(extraccion)
+        raise _falla_de_salida(extraccion, permitir_volumenes)
     archivos, faltan = _revisar_destino(destino, validas, limites)
     return archivos, {**omitidos, **faltan}
 
