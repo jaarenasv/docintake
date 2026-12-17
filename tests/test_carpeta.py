@@ -362,7 +362,7 @@ def test_archivo_cambiado_por_enlace_tras_listar(tmp_path, monkeypatch):
     fuera = tmp_path / "secreto.csv"
     fuera.write_text("x,y\n1,2\n", encoding="utf-8")
     (o / "s.csv").symlink_to(fuera)
-    monkeypatch.setattr(carpeta, "_listar", lambda origen: (["s.csv"], [], []))
+    monkeypatch.setattr(carpeta, "_listar", lambda origen, excluir=frozenset(): (["s.csv"], [], []))
     m = carpeta.convertir_carpeta(o, d, procesos=2)
     assert m["archivos"]["s.csv"] == {
         "sha256": "", "estado": "no_soportado", "avisos": ["enlace_simbolico"], "md": None,
