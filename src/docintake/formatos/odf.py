@@ -12,6 +12,8 @@ from __future__ import annotations
 import functools
 import io
 import lzma
+import re
+import uuid
 import zipfile
 import zlib
 from collections.abc import Iterator
@@ -20,6 +22,7 @@ from xml.etree.ElementTree import Element, ParseError
 from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 
+from docintake.formatos import incrustadas
 from docintake.formatos.tablas import tabla_markdown
 from docintake.formatos.xlsx import MAX_COLUMNAS
 from docintake.metadatos import de_odf
@@ -34,7 +37,7 @@ _NS = {
     "draw": "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0",
     "presentation": "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0",
 }
-_MIN_ALNUM = 20
+_HREF = "{http://www.w3.org/1999/xlink}href"
 _MAX_ESPACIOS = 100
 _IMAGEN = "[imagen]"
 
@@ -77,12 +80,52 @@ _COSTO_FILA = 4  # "| " + " |" + salto de linea de cada fila
 
 
 class _Estado:
-    """Notas al pie y cuenta de imagenes de un documento."""
-
-    def __init__(self) -> None:
+    def __init__(self, con_ocr: bool = False) -> None:
         self.notas: list[str] = []
-        self.imagenes = 0
         self.restante = _PRESUPUESTO
+        self.hrefs: list[str] = []
+        self.con_ocr = con_ocr
+
+    def imagen(self, el: Element) -> str:
+        if not self.con_ocr:
+            return _IMAGEN
+        self.hrefs.append(el.get(_HREF, ""))
+        # XML no admite NUL. El indice sigue al marcador al reordenar notas y titulos.
+        return f"\0{len(self.hrefs) - 1}\0"
+
+
+def _leer_imagen(z: zipfile.ZipFile, href: str) -> bytes:
+    if not href or href.startswith("/") or "\\" in href or ":" in href or ".." in href.split("/"):
+        return b""
+    try:
+        return z.read(href.removeprefix("./"))
+    except Exception:  # noqa: BLE001 - entrada ausente o danada
+        return b""
+
+
+def _ocr(datos: bytes, contexto: Contexto, st: _Estado, bloques: list[str]):
+    if not st.hrefs:
+        return bloques, "ok", []
+    separador = f"\n{uuid.uuid4().hex}\n"
+    marcador = "\0imagen\0"
+    imagenes: list[bytes] = []
+    # El zip ya paso revisar_zip. No volver a descomprimir entradas repetidas.
+    with zipfile.ZipFile(io.BytesIO(datos)) as z:
+        @functools.cache
+        def leer(href: str) -> bytes:
+            return _leer_imagen(z, href)
+
+        def marcar(m: re.Match[str]) -> str:
+            href = st.hrefs[int(m[1])]
+            imagenes.append(leer(href) if len(imagenes) < contexto.limites.imagenes_ocr else b"")
+            return marcador
+
+        md = re.sub(r"\0([0-9]+)\0", marcar, separador.join(bloques))
+    lectura = incrustadas.leer(imagenes, contexto)
+    md = incrustadas.reemplazar(md, marcador, lectura.textos)
+    finales = md.split(separador)
+    estado, avisos = incrustadas.avisos_y_estado(lectura, len(imagenes), "\n".join(finales))
+    return finales, estado, avisos
 
 
 def _entero(valor: str | None, defecto: int = 1) -> int:
@@ -104,8 +147,7 @@ def _texto(el: Element, st: _Estado) -> str:
         elif hijo.tag == _SALTO:
             partes.append("\n")
         elif hijo.tag == _IMG:
-            st.imagenes += 1
-            partes.append(_IMAGEN)
+            partes.append(st.imagen(hijo))
         elif hijo.tag == _NOTA:
             cuerpo = hijo.find(_CUERPO_NOTA)
             texto = " ".join(_parrafos(cuerpo, st)) if cuerpo is not None else ""
@@ -286,8 +328,7 @@ def _recorrer(
             if md:
                 salida.append(("t", md, 0))
         elif tag == _IMG:
-            st.imagenes += 1
-            salida.append(("p", _IMAGEN, 0))
+            salida.append(("p", st.imagen(hijo), 0))
         else:
             _recorrer(hijo, st, salida, tope, avisos)
 
@@ -363,7 +404,7 @@ def convertir_odt(datos: bytes, contexto: Contexto) -> Conversion:
             crudos = de_odf(z)
     except Exception:  # noqa: BLE001 - los metadatos nunca rompen la conversion
         crudos = {}
-    st = _Estado()
+    st = _Estado(con_ocr=True)
     items: list[tuple[str, str, int]] = []
     avisos: set[str] = set()
     _recorrer(cuerpo, st, items, contexto.limites.filas_hoja, avisos)
@@ -381,20 +422,18 @@ def convertir_odt(datos: bytes, contexto: Contexto) -> Conversion:
         if not bloques:
             bloques.append([])
         bloques[-1].append("Notas:\n" + "\n".join(notas))
-    tramos = [Tramo(f"seccion:{i}", "\n\n".join(b)) for i, b in enumerate(bloques, start=1)]
-    sin_imagenes = "\n".join(t.texto for t in tramos).replace(_IMAGEN, "")
-    solo_imagenes = sum(c.isalnum() for c in sin_imagenes) < _MIN_ALNUM
-    lista = sorted(avisos)
-    if st.imagenes:
-        lista.append(f"imagenes_no_extraidas:{st.imagenes}")
-        if solo_imagenes:
+    textos, estado, extras = _ocr(datos, contexto, st, ["\n\n".join(b) for b in bloques])
+    tramos = [Tramo(f"seccion:{i}", t) for i, t in enumerate(textos, 1)]
+    lista = sorted(avisos) + extras
+    if st.hrefs and not any(a.startswith("ocr_imagenes:") for a in extras):
+        if sum(c.isalnum() for t in textos for c in t.replace(_IMAGEN, "")) < 20:
             return Conversion(
                 estado="requiere_ocr", tramos=[], avisos=lista, paginas=None, hojas=None, metadatos=crudos
             )
     if not tramos:
         return _vacio(["sin_texto"])
     return Conversion(
-        estado="parcial" if lista else "ok", tramos=tramos, avisos=lista, paginas=None, hojas=None, metadatos=crudos
+        estado="parcial" if avisos else estado, tramos=tramos, avisos=lista, paginas=None, hojas=None, metadatos=crudos
     )
 
 
@@ -441,7 +480,7 @@ def _pagina(pagina: Element, st: _Estado, tope: int, avisos: set[str]) -> tuple[
     titulo: list[tuple[str, str, int]] = []
     resto: list[tuple[str, str, int]] = []
     notas: list[str] = []
-    antes = st.imagenes
+    antes = len(st.hrefs)
     primera_nota = len(st.notas)
     for hijo in pagina:
         if hijo.tag == _NOTAS_PRES:
@@ -452,10 +491,10 @@ def _pagina(pagina: Element, st: _Estado, tope: int, avisos: set[str]) -> tuple[
     notas.extend(
         f"[{i}] {t}" for i, t in enumerate(st.notas[primera_nota:], start=primera_nota + 1) if t
     )
-    partes = [m for _, md, _ in titulo + resto if (m := md.replace(_IMAGEN, "").strip())]
+    partes = [m for _, md, _ in titulo + resto if (m := md.strip())]
     if notas:
         partes.append("Notas:\n" + "\n".join(notas))
-    return "\n\n".join(partes), st.imagenes - antes
+    return "\n\n".join(partes), len(st.hrefs) - antes
 
 
 def _envolver(hijo: Element) -> Element:
@@ -477,18 +516,19 @@ def convertir_odp(datos: bytes, contexto: Contexto) -> Conversion:
             crudos = de_odf(z)
     except Exception:  # noqa: BLE001 - los metadatos nunca rompen la conversion
         crudos = {}
-    st = _Estado()
+    st = _Estado(con_ocr=True)
     avisos: set[str] = set()
     tramos: list[Tramo] = []
     sin_texto: list[int] = []
     paginas = cuerpo.findall(_PAGINA)
-    for n, pagina in enumerate(paginas, start=1):
-        md, imagenes = _pagina(pagina, st, contexto.limites.filas_hoja, avisos)
-        if md:
-            tramos.append(Tramo(f"seccion:{n}", md))
-        elif imagenes:
+    bloques = [_pagina(p, st, contexto.limites.filas_hoja, avisos) for p in paginas]
+    textos, estado, extras = _ocr(datos, contexto, st, [md for md, _ in bloques])
+    for n, (md, (_, imagenes)) in enumerate(zip(textos, bloques), 1):
+        if imagenes and not md.replace(_IMAGEN, "").strip():
             sin_texto.append(n)
-    lista = sorted(avisos)
+        elif md:
+            tramos.append(Tramo(f"seccion:{n}", md))
+    lista = sorted(avisos) + extras
     if sin_texto:
         lista.append("diapositivas_sin_texto:[" + ",".join(map(str, sin_texto)) + "]")
     if not tramos and sin_texto:
@@ -496,7 +536,7 @@ def convertir_odp(datos: bytes, contexto: Contexto) -> Conversion:
             estado="requiere_ocr", tramos=[], avisos=lista, paginas=len(paginas), hojas=None, metadatos=crudos
         )
     return Conversion(
-        estado="parcial" if lista else "ok",
+        estado="parcial" if avisos or sin_texto else estado,
         tramos=tramos,
         avisos=lista,
         paginas=len(paginas),
