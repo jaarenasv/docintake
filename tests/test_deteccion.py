@@ -168,3 +168,17 @@ def test_es_comprimido_por_firma_512():
     assert es_comprimido_por_firma(b"BZh9")
     assert not es_comprimido_por_firma(b"BZhola")
     assert not es_comprimido_por_firma(b"hola" * 200)
+
+
+@pytest.mark.parametrize("extension", [".txt", ""])
+def test_texto_con_ustar_en_257_no_es_tar(extension):
+    datos = b"x" * 257 + b"ustar y mas texto de un documento normal\n"
+    assert detectar_tipo(datos, extension) == "texto"
+
+
+def test_tar_real_sigue_siendo_tar_y_checksum_roto_no():
+    datos = _tar_bytes("w")
+    assert detectar_tipo(datos, ".txt") == "tar"
+    roto = bytearray(datos)
+    roto[148:156] = b"0000000\x00"
+    assert detectar_tipo(bytes(roto)) != "tar"

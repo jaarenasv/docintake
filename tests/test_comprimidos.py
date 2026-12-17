@@ -454,7 +454,9 @@ def test_tar_tipo_raro_se_rechaza(tmp_path: Path):
 def test_tar_truncado_es_corrupto(tmp_path: Path):
     datos = _tar({"a.txt": b"A" * 5000}, "w:gz")
     assert _llamar(datos[: len(datos) // 2], "gz", tmp_path).aviso == "comprimido_corrupto"
+    assert not any((tmp_path / "dest").iterdir())
     assert _llamar(_tar({"a.txt": b"A" * 5000})[:700], "tar", tmp_path / "otro").aviso == "comprimido_corrupto"
+    assert not any((tmp_path / "otro" / "dest").iterdir())
 
 
 def test_tar_duplicado_se_omite(tmp_path: Path):
@@ -588,3 +590,19 @@ def test_extension_de_tar_coincide(nombre: str, modo: str):
 def test_tar_plano_por_firma():
     from docintake import detectar_tipo
     assert detectar_tipo(_tar({"a.csv": b"x"}, "w")) == "tar"
+
+
+@pytest.mark.parametrize("nombre", ["../x", "/abs", "a/../../x", "/"])
+def test_tar_directorio_inseguro_se_rechaza(tmp_path: Path, nombre: str):
+    import tarfile
+    buf = BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        ok = tarfile.TarInfo("bueno.txt")
+        ok.size = 1
+        t.addfile(ok, BytesIO(b"x"))
+        d = tarfile.TarInfo(nombre)
+        d.type = tarfile.DIRTYPE
+        t.addfile(d)
+    r = _llamar(buf.getvalue(), "tar", tmp_path)
+    assert r.aviso == "ruta_insegura"
+    assert not any((tmp_path / "dest").iterdir())

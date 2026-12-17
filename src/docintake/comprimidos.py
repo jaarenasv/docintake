@@ -284,11 +284,13 @@ def _extraer_tar(datos: bytes, tipo: str, destino: Path, limites: Limites,
                     raise _Falla("demasiados_archivos")
                 if m.issparse() or any(k.startswith("GNU.sparse") for k in m.pax_headers):
                     raise _Falla("comprimido_corrupto")
+                ruta = _ruta_segura(m.name)
                 if m.isdir():
+                    if ruta is None and m.name not in (".", "./"):  # la raiz `./` es normal en un tar
+                        raise _Falla("ruta_insegura")
                     continue
                 if not m.isreg():  # enlaces, dispositivos, fifos y tipos desconocidos
                     raise _Falla("enlace_en_comprimido")
-                ruta = _ruta_segura(m.name)
                 if ruta is None:
                     raise _Falla("ruta_insegura")
                 if _aceptar(ruta, m.size, vistos, omitidos, total, limites):

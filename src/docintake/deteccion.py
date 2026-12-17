@@ -220,8 +220,16 @@ def _es_bz2(datos: bytes) -> bool:
 
 
 def _es_tar(datos: bytes) -> bool:
-    """Tar con la marca `ustar` en el byte 257 (un tar v7 sin ella no se reconoce)."""
-    return datos[257:262] == b"ustar"
+    """Tar con `ustar` en el byte 257 y la suma de control de la cabecera valida (como `tarfile`,
+    con o sin signo): un texto que casualmente tiene `ustar` ahi no es un tar."""
+    if len(datos) < 512 or datos[257:262] != b"ustar":
+        return False
+    try:
+        esperado = int(datos[148:156].split(b"\x00")[0].strip() or b"x", 8)
+    except ValueError:
+        return False
+    cabecera = datos[:148] + b" " * 8 + datos[156:512]
+    return esperado in (sum(cabecera), sum(b - 256 if b > 127 else b for b in cabecera))
 
 
 def es_comprimido_por_firma(cabecera: bytes) -> bool:
