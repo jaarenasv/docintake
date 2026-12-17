@@ -228,3 +228,21 @@ def test_linea_escapa_controles():
     linea = _linea("ok", "a\x1b[31m\udc80.html", ["x"])
     assert "\x1b" not in linea and "\udc80" not in linea
     assert linea.startswith("ok") and "a\\x1b[31m\\udc80.html" in linea
+
+
+def test_cli_metadatos_completos_en_json(tmp_path):
+    entrada = tmp_path / "a.html"
+    entrada.write_text(HTML, encoding="utf-8")
+    r = _correr("convertir", str(entrada), "--salida", str(tmp_path / "out"),
+                "--json", "--metadatos", "completos")
+    assert r.returncode == 0, r.stderr
+    j = json.loads(r.stdout)
+    assert j["procedencia"]["metadatos"] is None
+
+
+def test_cli_metadatos_raro_sale_64(tmp_path):
+    entrada = tmp_path / "a.html"
+    entrada.write_text(HTML, encoding="utf-8")
+    r = _correr("convertir", str(entrada), "--salida", str(tmp_path / "out"),
+                "--metadatos", "raro")
+    assert r.returncode == 64

@@ -46,6 +46,7 @@ class Procedencia:
     paginas: int | None
     hojas: tuple[str, ...] | None
     version_docintake: str
+    metadatos: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,7 @@ class Resultado:
                 "paginas": p.paginas,
                 "hojas": list(p.hojas) if p.hojas is not None else None,
                 "version_docintake": p.version_docintake,
+                "metadatos": p.metadatos,
             },
             "bloques": [{"ref": b.ref, "inicio": b.inicio, "fin": b.fin} for b in self.bloques],
             "avisos": list(self.avisos),
@@ -108,6 +110,7 @@ class Resultado:
                 paginas=p["paginas"],
                 hojas=tuple(hojas) if hojas is not None else None,
                 version_docintake=p["version_docintake"],
+                metadatos=p.get("metadatos"),
             ),
             bloques=tuple(Bloque(b["ref"], b["inicio"], b["fin"]) for b in d["bloques"]),
             avisos=tuple(d["avisos"]),

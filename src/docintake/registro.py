@@ -30,6 +30,7 @@ class Conversion:
     avisos: list[str] = field(default_factory=list)
     paginas: int | None = None
     hojas: tuple[str, ...] | None = None
+    metadatos: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)

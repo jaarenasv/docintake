@@ -157,6 +157,7 @@ def test_omitido_en_manifiesto(tmp_path):
     assert m["archivos"]["bases.zip/A.csv"]["estado"] == "ok"
     assert m["archivos"]["bases.zip/a.csv"] == {
         "sha256": "", "estado": "no_soportado", "avisos": ["nombre_duplicado"], "md": None,
+        "metadatos": None,
     }
 
 
@@ -533,7 +534,8 @@ def test_volumenes_7z_completos(tmp_path):
     m = convertir_carpeta(o, d)
     assert m["archivos"]["b.7z.001"]["avisos"] == ["comprimido_expandido"]
     assert m["archivos"]["b.7z.002"] == {
-        "sha256": "", "estado": "ok", "avisos": ["volumen_de_comprimido"], "md": None}
+        "sha256": "", "estado": "ok", "avisos": ["volumen_de_comprimido"], "md": None,
+        "metadatos": None}
     assert m["archivos"]["b.7z.001/a.csv"]["estado"] == "ok"
     (o / "b.7z.004").unlink()
     assert convertir_carpeta(o, d)["archivos"]["b.7z.001"]["avisos"] == ["volumen_faltante"]

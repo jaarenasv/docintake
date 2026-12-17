@@ -62,8 +62,9 @@ def _viejo(destino: Path) -> None:
 def test_carpeta_convierte_y_escribe_manifiesto(tmp_path):
     o, d = _origen(tmp_path), tmp_path / "destino"
     m = convertir_carpeta(o, d, procesos=2)
-    assert set(m) == {"version", "limites", "archivos"}
+    assert set(m) == {"version", "limites", "archivos", "metadatos"}
     assert m["version"] == __version__
+    assert m["metadatos"] == "basicos"
     assert set(m["archivos"]) == {"a.csv", "sub/b.html"}
     e = m["archivos"]["a.csv"]
     assert e["estado"] == "ok" and e["md"] == "a.csv.md"
@@ -77,9 +78,10 @@ def test_manifiesto_sin_campos_de_opciones(tmp_path):
     o, d = _origen(tmp_path), tmp_path / "destino"
     convertir_carpeta(o, d, procesos=2)
     bruto = json.loads((d / "manifiesto.json").read_text(encoding="utf-8"))
-    assert set(bruto) == {"version", "limites", "archivos"}
+    assert set(bruto) == {"version", "limites", "archivos", "metadatos"}
+    assert bruto["metadatos"] == "basicos"
     for e in bruto["archivos"].values():
-        assert set(e) == {"sha256", "estado", "avisos", "md"}
+        assert set(e) == {"sha256", "estado", "avisos", "md", "metadatos"}
     assert "contrasena" not in (d / "manifiesto.json").read_text(encoding="utf-8")
 
 
@@ -436,6 +438,7 @@ def test_no_entra_en_junction(tmp_path):
         m = convertir_carpeta(o, d, procesos=1)
         assert m["archivos"]["j"] == {
             "sha256": "", "estado": "no_soportado", "avisos": ["enlace_simbolico"], "md": None,
+            "metadatos": None,
         }  # fmt: skip
         assert m["archivos"]["a.csv"]["estado"] == "ok"
         assert not any(k.startswith("j/") for k in m["archivos"])
@@ -504,3 +507,24 @@ def test_limites_previos_corruptos_se_tratan_como_cambio(tmp_path):
     m2 = convertir_carpeta(o, d)
     assert m2["archivos"]["a.csv"]["estado"] == "ok"
     assert isinstance(m2["limites"], dict)
+
+
+def test_manifiesto_lleva_metadatos(tmp_path):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / "a.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    m = convertir_carpeta(o, d, metadatos="basicos")
+    assert m["metadatos"] == "basicos"
+    for e in m["archivos"].values():
+        assert "metadatos" in e
+
+
+def test_cambiar_modo_reconvierte(tmp_path):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / "a.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    convertir_carpeta(o, d, metadatos="basicos")
+    mt = {p: p.stat().st_mtime_ns for p in d.rglob("*.md")}
+    m2 = convertir_carpeta(o, d, metadatos="completos")
+    assert m2["metadatos"] == "completos"
+    assert {p: p.stat().st_mtime_ns for p in d.rglob("*.md")} != mt

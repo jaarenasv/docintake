@@ -77,6 +77,8 @@ def _parser() -> argparse.ArgumentParser:
     conv.add_argument("entrada", type=Path, help="file, archive or folder to convert")
     conv.add_argument("--salida", type=Path, required=True, help="output folder for the .md files")
     conv.add_argument("--json", action="store_true", help="print the result (file) or the manifest (folder/archive) as JSON")
+    conv.add_argument("--metadatos", choices=["ninguno", "basicos", "completos"], default="basicos",
+                      help="modo de metadatos del documento (default: basicos)")
     return p
 
 
@@ -144,14 +146,14 @@ def _convertir(args: argparse.Namespace) -> int:
             return 1
         if comprimido:
             try:
-                manifiesto = convertir_comprimido(entrada, salida)
+                manifiesto = convertir_comprimido(entrada, salida, metadatos=args.metadatos)
             except ValueError as e:
                 return _error(str(e))
             except OSError as e:
                 return _error(f"cannot use {salida}: {e.strerror}")
             return _mostrar_manifiesto(manifiesto, args.json)
         try:
-            r = convertir(entrada, entrada.name)
+            r = convertir(entrada, entrada.name, metadatos=args.metadatos)
         except OSError as e:
             print(f"python -m docintake: error: cannot read {_visible(str(entrada))}: {e.strerror}", file=sys.stderr)
             return 1
@@ -176,7 +178,7 @@ def _convertir(args: argparse.Namespace) -> int:
         return _error(f"not a file, archive or folder: {entrada}")
 
     try:
-        manifiesto = convertir_carpeta(entrada, salida)
+        manifiesto = convertir_carpeta(entrada, salida, metadatos=args.metadatos)
     except ValueError as e:
         return _error(str(e))
     except OSError as e:
