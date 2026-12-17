@@ -257,9 +257,11 @@ La parte 1 lleva el resultado del comprimido (`comprimido_expandido` si va bien)
 2..n aparecen en el manifiesto con `volumen_de_comprimido` y el estado del grupo (ok solo si el
 conjunto se extrajo completo; si no, el estado de la parte 1 y su aviso de fallo). Una parte que
 falta → parte 1 `no_soportado` + `volumen_faltante`. Más partes que `comprimido_archivos` →
-`no_soportado` + `demasiados_volumenes`. ZIP partido (`.zip.001`, `.z01`) no se soporta. Un solo
-volumen convertido solo con `convertir()` (o `convertir_comprimido`) sigue dando `no_soportado` +
-`comprimido_por_volumenes`.
+`no_soportado` + `demasiados_volumenes`. ZIP partido (`.zip.001`, `.z01`) no se soporta.
+Al pasar solo la primera parte a `convertir()`, el resultado es `no_soportado` con
+`comprimido_por_volumenes` para un 7z con nombre terminado en `.7z.001` o `es_comprimido` para
+un RAR con nombre terminado en `.part1.rar`. Con 7-Zip, `convertir_comprimido()` puede devolver
+`rechazado` con `comprimido_corrupto` al abrir solo la primera parte de un 7z dividido.
 
 | Caso | Resultado |
 |---|---|
@@ -350,8 +352,10 @@ if __name__ == "__main__":
 (no lambda ni función anidada): corre en el hijo aislado con los mismos topes que los conversores
 internos. `extensiones` (cada una empieza con "." y tiene al menos 2 caracteres) y `firma` (2 a 64
 bytes del inicio del archivo) sirven para tipos nuevos. Orden de detección: firmas registradas, luego
-la detección interna, luego extensiones registradas (estas también ganan sobre un zip genérico: así
-`.odt` o `.epub` pueden tener su propio conversor). Registrar un tipo que ya existe lanza `ValueError`
+la detección interna y luego las extensiones registradas. Estas tienen prioridad sobre un zip
+genérico como `.epub` y sobre la detección final de texto, JSON o XML. Para sustituir un conversor
+identificado por contenido, usa por ejemplo `registrar("odt", fn, reemplazar=True)`.
+Registrar un tipo que ya existe lanza `ValueError`
 salvo `reemplazar=True`; reemplazar un tipo interno no acepta extensiones ni firma. Errores de uso:
 `ValueError` o `TypeError`.
 
@@ -468,7 +472,7 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `msg_ilegible` | Un `.msg` cuya estructura no se puede leer: `no_soportado`. |
 | `cuerpo_no_extraido` | No se pudo extraer el cuerpo de un `.msg` (p. ej. un cuerpo RTF comprimido corrupto): `parcial`. |
 | `xml_invalido` | Un archivo OpenDocument con XML inválido o inseguro: `no_soportado`. |
-| `sin_content_xml` | Paquete OpenDocument sin `content.xml`. |
+| `sin_content_xml` | Paquete OpenDocument sin `content.xml` (`no_soportado`). |
 | `volumen_de_comprimido` | Parte 2..n de un comprimido en varios volúmenes, con el estado del juego completo. |
 | `volumen_faltante` | Falta una parte de un comprimido en varios volúmenes: parte 1 `no_soportado`. |
 | `demasiados_volumenes` | Más volúmenes que `comprimido_archivos`: parte 1 `no_soportado`. |

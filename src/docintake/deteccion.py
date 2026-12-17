@@ -33,9 +33,8 @@ def detectar_tipo(datos: bytes, extension: str = "") -> str:
     Orden de deteccion:
     1. Firmas registradas (la mas larga primero) con ``datos.startswith``.
     2. Deteccion interna actual (PDF, ZIP/OOXML, OLE, imagenes, texto).
-    3. Si (2) da "desconocido" (o csv con extension .json/.xml), `_tipo_texto` decide
-       texto/json/xml si los bytes son texto.
-    4. Si sigue "desconocido" o es un zip generico, la extension registrada manda.
+    3. Extensiones registradas para zip generico o antes del respaldo de texto.
+    4. Respaldo de texto, incluido CSV con extension .md, .json o .xml.
     """
     try:
         return _detectar(datos, extension)
@@ -58,13 +57,13 @@ def _detectar_con(
 
     # 2) deteccion interna
     tipo = _detectar_interno(datos)
-    if (tipo == "desconocido" and not datos.startswith(b"PK")) or (tipo == "csv" and extension.lower() in (".json", ".xml")):
-        tipo = _tipo_texto(datos, extension)
-    registrado = extensiones.get(extension.lower()) if extension else None
-    # 3) extension registrada: si no se reconocio, o si es un zip generico (.odt, .epub, .kmz son
-    # zip por dentro; sin esto un conversor registrado para ellos nunca correria).
-    if registrado is not None and tipo in ("desconocido", "zip"):
-        return registrado
+    extension = extension.lower()
+    respaldo = tipo == "csv" and extension in (".md", ".json", ".xml")
+    # Una extension registrada gana al zip generico (.epub) y al respaldo de texto.
+    if extension in extensiones and (tipo in ("desconocido", "zip") or respaldo):
+        return extensiones[extension]
+    if respaldo or (tipo == "desconocido" and not datos.startswith(b"PK")):
+        return _tipo_texto(datos, extension)
     return tipo
 
 
@@ -104,7 +103,15 @@ def _detectar_interno(datos: bytes) -> str:
 
 def _tipo_texto(datos: bytes, extension: str) -> str:
     """texto|json|xml si los bytes decodifican como texto; si no, `desconocido`."""
-    muestra = _decodificar(datos[:_MUESTRA])
+    if datos.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        try:
+            muestra = codecs.getincrementaldecoder("utf-16")().decode(datos[:_MUESTRA])
+        except UnicodeDecodeError:
+            return "desconocido"
+        if "\x00" in muestra:
+            return "desconocido"
+    else:
+        muestra = _decodificar(datos[:_MUESTRA])
     if muestra is None:
         return "desconocido"
     extension = extension.lower()

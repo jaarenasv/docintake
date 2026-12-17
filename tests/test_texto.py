@@ -41,3 +41,23 @@ def test_texto_cp1252():
 def test_texto_vacio_es_no_soportado_sin_texto():
     r = convertir(b"  \n\n", "vacio.txt")
     assert r.estado == "no_soportado" and "sin_texto" in r.avisos
+
+
+def test_md_tabla():
+    tabla = "| A | B |\n| --- | --- |\n| 1 | 2 |"
+    r = convertir(tabla.encode(), "a.md")
+    assert r.procedencia.tipo == "texto" and tabla in r.markdown
+    assert "extension_no_coincide" not in r.avisos
+
+
+def test_tsv_sin_aviso():
+    for nombre in ("a.txt", "a.log"):
+        r = convertir(b"a\tb\n1\t2\n", nombre)
+        assert r.procedencia.tipo == "csv" and "extension_no_coincide" not in r.avisos
+
+
+def test_texto_utf16():
+    for ext, tipo, codec in [(".txt", "texto", "utf-16-le"), (".json", "json", "utf-16-be"),
+                             (".xml", "xml", "utf-16-le")]:
+        r = convertir("\ufeffespa\u00f1ol".encode(codec), "a" + ext)
+        assert r.procedencia.tipo == tipo and "espa\u00f1ol" in r.markdown

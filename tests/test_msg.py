@@ -210,13 +210,25 @@ def test_msg_nunca_lanza_con_propiedades_truncadas(n):
 def test_caida_a_ole_no_se_disfraza_de_msg_ilegible(monkeypatch):
     """Si el conversor ole falla con un OLE que solo trae la cadena, la excepcion sigue su camino
     (el nucleo la vuelve una falla generica); no se convierte en `msg_ilegible`."""
-    from docintake.formatos import legado, msg
+    from docintake.formatos import msg
     from docintake.registro import Contexto
 
     def falla(datos, contexto):
         raise RuntimeError("falla de ole")
 
-    monkeypatch.setattr(legado, "convertir_ole", falla)
+    monkeypatch.setenv("DOCINTAKE_SOFFICE", "")
     datos = crear_ole({"WordDocument": "__substg1.0_".encode("utf-16-le") + b"\x00" * 600})
     with pytest.raises(RuntimeError, match="falla de ole"):
-        msg.convertir_msg(datos, Contexto(Limites(), extension=".doc"))
+        msg.convertir_msg(datos, Contexto(Limites(), extension=".doc", _registro={"ole": falla}))
+
+
+@pytest.mark.parametrize("roto", [True, False])
+def test_msg_respeta_ole(monkeypatch, roto):
+    from docintake.formatos import msg
+    from docintake.registro import Contexto, Conversion
+
+    monkeypatch.setenv("DOCINTAKE_SOFFICE", "")
+    esperado = Conversion("ok", [])
+    ctx = Contexto(Limites(), extension=".doc", _registro={"ole": lambda d, c: esperado})
+    datos = crear_ole({"WordDocument": "__substg1.0_".encode("utf-16-le")})
+    assert msg.convertir_msg(datos[:20] if roto else datos, ctx) is esperado

@@ -122,8 +122,8 @@ def convertir(
                       "rechazado", ["archivo_grande"])  # fmt: skip
     avisos: list[str] = []
     esperado = _EXTENSIONES.get(ext) or registro._EXTENSIONES_REGISTRADAS.get(ext)
-    if esperado is not None and esperado != tipo and {esperado, tipo} != {"msg", "ole"}:
-        # msg y ole comparten contenedor: un .doc con la cadena de un .msg (o al reves) no es un aviso
+    compatibles = {esperado, tipo} in ({"msg", "ole"}, {"texto", "csv"})
+    if esperado is not None and esperado != tipo and not compatibles:
         avisos.append("extension_no_coincide")
 
     if tipo == "7z" and nombre.lower().endswith(".7z.001"):

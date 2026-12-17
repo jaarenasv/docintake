@@ -252,9 +252,11 @@ carries the archive's result (`comprimido_expandido` on success); parts 2..n app
 in the manifest with `volumen_de_comprimido` and the group's status (ok only when the set extracted
 completely; otherwise part 1's status and its failure warning). A missing part → part 1
 `no_soportado` + `volumen_faltante`. More parts than `comprimido_archivos` → `no_soportado` +
-`demasiados_volumenes`. Split ZIP (`.zip.001`, `.z01`) is not supported. A single volume converted
-alone with `convertir()` (or `convertir_comprimido`) still gives `no_soportado` +
-`comprimido_por_volumenes`.
+`demasiados_volumenes`. Split ZIP (`.zip.001`, `.z01`) is not supported.
+Given only the first part, `convertir()` returns `no_soportado` with
+`comprimido_por_volumenes` for 7z data named `*.7z.001` or `es_comprimido` for RAR data
+named `*.part1.rar`. With 7-Zip, `convertir_comprimido()` can return `rechazado` with
+`comprimido_corrupto` when opening only the first part of a split 7z archive.
 
 | Case | Result |
 |---|---|
@@ -345,8 +347,9 @@ if __name__ == "__main__":
 nested function): it runs in the isolated child with the same caps as internal converters.
 `extensiones` (each starts with "." and has at least 2 characters) and `firma` (2 to 64 bytes from
 the start of the file) are for new types. Detection order: registered signatures, then internal
-detection, then registered extensions (these also win over a plain zip, so `.odt` or `.epub` can
-have their own converter). Registering an existing type raises `ValueError` unless
+detection, then registered extensions. These take precedence over a plain zip such as `.epub`
+and the final text, JSON or XML fallback. To replace a converter selected by content, use
+for example `registrar("odt", fn, reemplazar=True)`. Registering an existing type raises `ValueError` unless
 `reemplazar=True`; replacing an internal type does not accept extensions or signature. Usage errors:
 `ValueError` or `TypeError`.
 
@@ -461,7 +464,7 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 | `msg_ilegible` | A `.msg` whose structure cannot be read: `no_soportado`. |
 | `cuerpo_no_extraido` | The body of a `.msg` (e.g. a corrupt compressed RTF body) could not be extracted: `parcial`. |
 | `xml_invalido` | An OpenDocument file whose XML is invalid or unsafe: `no_soportado`. |
-| `sin_content_xml` | OpenDocument package without `content.xml`. |
+| `sin_content_xml` | OpenDocument package without `content.xml` (`no_soportado`). |
 | `volumen_de_comprimido` | Part 2..n of a multi-volume set, with the status of the whole set. |
 | `volumen_faltante` | A volume of a multi-volume set is missing: part 1 `no_soportado`. |
 | `demasiados_volumenes` | More volumes than `comprimido_archivos`: part 1 `no_soportado`. |

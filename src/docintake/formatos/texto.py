@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import re
 
 from docintake.registro import Contexto, Conversion, registrar
@@ -11,6 +12,8 @@ _BACKTICKS = re.compile(r"`+")
 
 
 def _decodificar(datos: bytes) -> str:
+    if datos.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return datos.decode("utf-16", errors="replace")
     try:
         return datos.decode("utf-8-sig")
     except UnicodeDecodeError:

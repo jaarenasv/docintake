@@ -310,9 +310,11 @@ def mensaje_desde_bytes(
 def convertir_msg(datos: bytes, contexto: Contexto) -> Conversion:
     ilegible = Conversion(estado="no_soportado", tramos=[], avisos=["msg_ilegible"],
                           paginas=None, hojas=None)  # fmt: skip
+    registro_ = contexto._registro or registro._CONVERSORES
+    convertir_ole = registro_.get("ole", legado.convertir_ole)
     ole = _abrir(datos)
     if ole is None:  # contenedor roto: solo un `.msg` declarado se da por ilegible
-        return ilegible if contexto.extension == ".msg" else legado.convertir_ole(datos, contexto)
+        return ilegible if contexto.extension == ".msg" else convertir_ole(datos, contexto)
     try:
         es_correo = ole.exists(_PROPIEDADES)
     except Exception:  # noqa: BLE001
@@ -321,9 +323,8 @@ def convertir_msg(datos: bytes, contexto: Contexto) -> Conversion:
         ole.close()
         # OLE con la cadena pero sin ser un correo (un .doc, .xls...): camino ole normal, fuera
         # del try de abajo para que una falla de ole no se disfrace de `msg_ilegible`.
-        return legado.convertir_ole(datos, contexto)
+        return convertir_ole(datos, contexto)
     try:
-        registro_ = contexto._registro or dict(registro._CONVERSORES)
         ctx = eml._nuevo_ctx(contexto)
         estado, tramos, avisos = _mensaje(
             ole, [], _CABECERA_RAIZ, contexto.limites, registro_, ctx, 1

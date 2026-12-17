@@ -23,6 +23,16 @@
 
 ### Changed
 
+- Content detection now takes precedence over converters registered by extension for
+  `.odt`, `.ods`, `.odp`, `.rtf`, `.tar`, `.gz`, `.bz2`, `.tgz`, `.tbz2` and `.msg`.
+  To replace a built-in document converter, use `registrar("<built-in type>", fn, reemplazar=True)`
+  (for example, `"rtf"`). Archives bypass the converter registry.
+- A `.doc` or `.xls` containing an Outlook item marker now reports `msg` instead of `ole` in
+  `procedencia.tipo` and `detectar_tipo`. These documents still go through LibreOffice by default.
+- New attachment types in `.eml` files, including `.txt`, `.odt`, `.msg`, `.rtf` and `.json`,
+  are now converted instead of returning `adjunto_no_soportado`.
+- A `.json` file whose contents resemble CSV is now detected as `json` instead of `csv`.
+
 - `.txt` and extensionless text are no longer `no_soportado` (or `desconocido` in `detectar_tipo`):
   they are type `texto`.
 - `.odt`, `.ods` and `.odp` are no longer expanded as zip archives; they are converted.

@@ -152,3 +152,15 @@ def test_restaurar_omite_conversor_que_no_se_importa():
     registro.restaurar(estado)
     assert registro.obtener("fantasma") is None
     assert registro.obtener("pdf") is not None
+
+
+@pytest.mark.parametrize("ext", [".txt", ".md", ".json", ".xml"])
+def test_extension_registrada_antes_de_texto(ext):
+    registro.registrar("mio", cp.texto_como_tramo, extensiones=[ext])
+    r = convertir(b"hola", "a" + ext)
+    assert r.procedencia.tipo == "mio" and "hola" in r.markdown
+
+
+def test_reemplazar_rtf():
+    registro.registrar("rtf", cp.texto_como_tramo, reemplazar=True)
+    assert r"{\rtf1 hola}" in convertir(br"{\rtf1 hola}", "a.rtf").markdown
