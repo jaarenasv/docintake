@@ -51,8 +51,8 @@ def _imagenes(datos: bytes) -> list[tuple[int, int]]:
                 copia = profundidad
             elif nombre == b"pict" and copia is None:
                 abiertos.append((profundidad, i))
-            elif nombre == b"bin" and m.group(2):
-                i = m.end() + int(m.group(2))
+            elif nombre == b"bin" and m.group(2) and not m.group(2).startswith(b"-"):
+                i = max(m.end(), min(m.end() + int(m.group(2)), n))
                 continue
             i = m.end()
         else:

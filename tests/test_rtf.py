@@ -74,3 +74,21 @@ def test_rtf_a_texto_nunca_lanza(rtf):
     from docintake.formatos.rtf import rtf_a_texto
 
     assert isinstance(rtf_a_texto(rtf), str)
+
+
+@pytest.mark.parametrize("rtf", [
+    rb"{\rtf1 {\pict\bin-50 x} hola}",
+    rb"{\rtf1 {\pict\bin-1 x} hola}",
+    rb"{\rtf1 {\pict\bin99999999999999999999 x} hola}",
+])
+def test_rtf_bin_negativo_o_enorme_no_cuelga(rtf):
+    import threading
+
+    from docintake.formatos import rtf as modulo
+
+    salida = []
+    hilo = threading.Thread(target=lambda: salida.append(modulo._imagenes(rtf)), daemon=True)
+    hilo.start()
+    hilo.join(5)
+    assert not hilo.is_alive(), "el escaner no avanza con \\bin negativo"
+    assert isinstance(modulo.rtf_a_texto(rtf.decode("latin-1")), str)
