@@ -62,7 +62,7 @@ def _viejo(destino: Path) -> None:
 def test_carpeta_convierte_y_escribe_manifiesto(tmp_path):
     o, d = _origen(tmp_path), tmp_path / "destino"
     m = convertir_carpeta(o, d, procesos=2)
-    assert set(m) == {"version", "archivos"}
+    assert set(m) == {"version", "limites", "archivos"}
     assert m["version"] == __version__
     assert set(m["archivos"]) == {"a.csv", "sub/b.html"}
     e = m["archivos"]["a.csv"]
@@ -77,7 +77,7 @@ def test_manifiesto_sin_campos_de_opciones(tmp_path):
     o, d = _origen(tmp_path), tmp_path / "destino"
     convertir_carpeta(o, d, procesos=2)
     bruto = json.loads((d / "manifiesto.json").read_text(encoding="utf-8"))
-    assert set(bruto) == {"version", "archivos"}
+    assert set(bruto) == {"version", "limites", "archivos"}
     for e in bruto["archivos"].values():
         assert set(e) == {"sha256", "estado", "avisos", "md"}
     assert "contrasena" not in (d / "manifiesto.json").read_text(encoding="utf-8")
@@ -490,3 +490,17 @@ def test_escritura_fallida_se_reintenta(tmp_path):
     m2 = convertir_carpeta(o, d, procesos=2)
     assert m2["archivos"]["a.csv"]["estado"] == "ok" and m2["archivos"]["a.csv"]["md"] == "a.csv.md"
     assert (d / "a.csv.md").is_file()
+
+
+def test_limites_previos_corruptos_se_tratan_como_cambio(tmp_path):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / "a.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    convertir_carpeta(o, d)
+    p = d / "manifiesto.json"
+    m = json.loads(p.read_text(encoding="utf-8"))
+    m["limites"] = "basura"
+    p.write_text(json.dumps(m), encoding="utf-8")
+    m2 = convertir_carpeta(o, d)
+    assert m2["archivos"]["a.csv"]["estado"] == "ok"
+    assert isinstance(m2["limites"], dict)

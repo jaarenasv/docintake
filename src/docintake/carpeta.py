@@ -1,7 +1,9 @@
 """`convertir_carpeta` y `convertir_comprimido`: convierten un arbol de documentos a Markdown, de forma idempotente.
 
 Manifiesto (`destino/manifiesto.json`, UTF-8, claves ordenadas, escritura atomica):
-`{"version": <version_docintake>, "archivos": {ruta_relativa: {sha256, estado, avisos, md}}}`.
+`{"version": <version_docintake>, "limites": {campo: valor}, "archivos": {ruta_relativa: {sha256, estado, avisos, md}}}`.
+- `limites` son los `Limites` de la corrida. Una entrada `rechazado` se reconvierte si el manifiesto
+  previo no los trae o si alguno difiere de los actuales (tambien las internas de un comprimido).
 - `md` es la ruta relativa (a `destino`) del `.md`; solo se escribe para `ok` y `parcial`,
   en los demas estados es `null`.
 - Los enlaces simbolicos (archivo o directorio) y, en Windows, las junctions y demas reparse
@@ -32,7 +34,7 @@ import shutil
 import stat
 import tempfile
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
@@ -247,11 +249,16 @@ def _es_expandido(e: dict[str, Any]) -> bool:
     )
 
 
-def _resultado_final(e: dict[str, Any], md: str, destino: Path, origen: Path) -> bool:
+def _resultado_final(
+    e: dict[str, Any], md: str, destino: Path, origen: Path, *, reintentar_rechazos: bool = False
+) -> bool:
     """El resultado previo se puede reutilizar: ok/parcial con su .md presente, o un estado final sin .md.
     No son finales y se reintentan: una escritura fallida, lo que dependia de un programa que faltaba
-    (LibreOffice, OCR) y los fallos pasajeros del entorno (arranque, directorio temporal)."""
+    (LibreOffice, OCR), los fallos pasajeros del entorno (arranque, directorio temporal) y, con
+    `reintentar_rechazos` (cambiaron los limites), cualquier `rechazado`."""
     if not isinstance(e["avisos"], list) or not isinstance(e["estado"], str):
+        return False
+    if reintentar_rechazos and e["estado"] == "rechazado":
         return False
     if _es_expandido(e):
         return True  # sus internas se revisan aparte (_Corrida._internas)
@@ -331,6 +338,7 @@ class _Corrida:
         reciclar_cada: int,
         previos: dict[str, Any],
         mismo_version: bool,
+        mismos_limites: bool,
     ) -> None:
         self.destino_r = destino_r
         self.origen_r = origen_r
@@ -339,6 +347,7 @@ class _Corrida:
         self.reciclar_cada = reciclar_cada
         self.previos = previos
         self.mismo_version = mismo_version
+        self.mismos_limites = mismos_limites
         self.reservados: set[str] = {"manifiesto.json"}
         self.dirs: set[str] = set()
         self.nuevo: dict[str, dict[str, Any]] = {}
@@ -358,7 +367,8 @@ class _Corrida:
                 and set(e.keys()) == {"sha256", "estado", "avisos", "md"}
             ):
                 return None
-            if not _resultado_final(e, e["md"], self.destino_r, self.origen_r):
+            if not _resultado_final(e, e["md"], self.destino_r, self.origen_r,
+                                    reintentar_rechazos=not self.mismos_limites):
                 return None
             internas[k] = e
         return internas
@@ -380,7 +390,8 @@ class _Corrida:
                 self.mismo_version and isinstance(e, dict)
                 and set(e) == {"sha256", "estado", "avisos", "md"}
                 and isinstance(e["sha256"], str) and e["sha256"]
-                and _resultado_final(e, md, self.destino_r, self.origen_r)
+                and _resultado_final(e, md, self.destino_r, self.origen_r,
+                                     reintentar_rechazos=not self.mismos_limites)
             ):  # fmt: skip
                 if _es_expandido(e):
                     if self._internas(clave) is not None:
@@ -529,7 +540,7 @@ class _Corrida:
                 if p is not None and p.suffix == ".md" and p.is_file():
                     p.unlink()
 
-        manifiesto: Manifiesto = {"version": __version__, "archivos": self.nuevo}
+        manifiesto: Manifiesto = {"version": __version__, "limites": asdict(self.limites), "archivos": self.nuevo}
         _escribir_atomico(
             self.destino_r / "manifiesto.json",
             json.dumps(manifiesto, sort_keys=True, ensure_ascii=False, indent=2) + "\n",
@@ -543,8 +554,8 @@ class _Corrida:
 
 
 
-def _preparar(procesos: int, reciclar_cada: int, destino: Path) -> tuple[Path, dict[str, Any], bool]:
-    """Validaciones comunes; devuelve (destino resuelto, manifiesto previo, misma version)."""
+def _preparar(procesos: int, reciclar_cada: int, destino: Path) -> tuple[Path, dict[str, Any], bool, Any]:
+    """Validaciones comunes; devuelve (destino resuelto, manifiesto previo, misma version, limites previos)."""
     from docintake import __version__
     from docintake.aislamiento import verificar_guarda
 
@@ -553,7 +564,12 @@ def _preparar(procesos: int, reciclar_cada: int, destino: Path) -> tuple[Path, d
         raise ValueError("procesos y reciclar_cada deben ser >= 1")
     destino_r = Path(destino).resolve()
     previo = _cargar_previo(destino_r)
-    return destino_r, previo.get("archivos", {}), previo.get("version") == __version__
+    return destino_r, previo.get("archivos", {}), previo.get("version") == __version__, previo.get("limites")
+
+
+def _mismos(previos_lim: Any, limites: Limites) -> bool:
+    """True si el manifiesto previo trae exactamente los mismos limites (algo raro cuenta como cambio)."""
+    return isinstance(previos_lim, dict) and previos_lim == asdict(limites)
 
 
 def convertir_carpeta(
@@ -570,14 +586,16 @@ def convertir_carpeta(
     Usa procesos `spawn`, que vuelven a importar el script principal: el script que llama necesita la
     guarda `if __name__ == "__main__":`. Sin ella, el hijo lanza RuntimeError con ese mensaje (sale por stderr)
     al reimportar el script y cada archivo sale `rechazado` + `arranque_fallido` en el acto."""
-    destino_r, previos, mismo_version = _preparar(procesos, reciclar_cada, destino)
+    destino_r, previos, mismo_version, previos_lim = _preparar(procesos, reciclar_cada, destino)
+    limites = limites or Limites()
     origen_r = Path(origen).resolve()
     if not origen_r.is_dir():
         raise ValueError("origen debe ser un directorio existente")
     if destino_r == origen_r or origen_r in destino_r.parents or destino_r in origen_r.parents:
         raise ValueError("origen y destino no pueden solaparse")
     destino_r.mkdir(parents=True, exist_ok=True)
-    corrida = _Corrida(destino_r, origen_r, limites or Limites(), procesos, reciclar_cada, previos, mismo_version)
+    corrida = _Corrida(destino_r, origen_r, limites, procesos, reciclar_cada, previos, mismo_version,
+                       _mismos(previos_lim, limites))
     corrida.arbol(origen_r, "", 0)
     return corrida.cerrar()
 
@@ -594,7 +612,7 @@ def convertir_comprimido(
     `convertir_carpeta`: mismo manifiesto, con las rutas internas del comprimido como claves. Si el
     comprimido no se puede abrir, el manifiesto trae una sola entrada (su nombre) con el estado y el
     aviso. Lanza ValueError si `origen` no es un comprimido. Necesita la misma guarda `__main__`."""
-    destino_r, previos, mismo_version = _preparar(procesos, reciclar_cada, destino)
+    destino_r, previos, mismo_version, previos_lim = _preparar(procesos, reciclar_cada, destino)
     limites = limites or Limites()
     origen_r = Path(origen).resolve()
     if not origen_r.is_file():
@@ -609,6 +627,7 @@ def convertir_comprimido(
         raise ValueError("origen no es un comprimido zip, rar o 7z")
     destino_r.mkdir(parents=True, exist_ok=True)
     # origen_r es el propio archivo: _dentro nunca deja escribir ni borrar sobre el.
-    corrida = _Corrida(destino_r, origen_r, limites, procesos, reciclar_cada, previos, mismo_version)
+    corrida = _Corrida(destino_r, origen_r, limites, procesos, reciclar_cada, previos, mismo_version,
+                       _mismos(previos_lim, limites))
     corrida.desplegar(datos, tipo, _clave(origen_r.name), [], "", 1, con_entrada=False)
     return corrida.cerrar()
