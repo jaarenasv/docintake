@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -97,6 +98,12 @@ def convertir_ole(datos: bytes, contexto: Contexto) -> Conversion:
         return Conversion(estado="no_soportado", tramos=[], avisos=["requiere_libreoffice"], paginas=None, hojas=None)
     trabajo = contexto.trabajo
     if trabajo is None:
+        return Conversion(estado="no_soportado", tramos=[], avisos=["conversion_fallida"], paginas=None, hojas=None)
+    # Carpeta propia por llamada: los adjuntos de un mismo correo comparten `contexto.trabajo`, y una
+    # salida de la llamada anterior no puede pasar por la de esta.
+    try:
+        trabajo = Path(tempfile.mkdtemp(prefix="ole-", dir=trabajo))
+    except OSError:
         return Conversion(estado="no_soportado", tramos=[], avisos=["conversion_fallida"], paginas=None, hojas=None)
     # Nunca el nombre del usuario en la linea de comandos: un nombre fijo evita espacios, tildes y
     # nombres que empiezan con '-'.

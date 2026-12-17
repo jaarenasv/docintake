@@ -401,7 +401,7 @@ def test_temporal_del_sistema_dentro_de_origen(tmp_path, monkeypatch):
     m = convertir_carpeta(o, d)
     assert m["archivos"]["b.zip/a.csv"]["estado"] == "ok"
     assert creados and not any(p.is_relative_to(o.resolve()) for p in creados)
-    assert not (d / ".docintake-tmp").exists()
+    assert not any(p.name.startswith(".docintake-tmp") for p in d.iterdir())
     assert list((o / "tmp").iterdir()) == []
 
 
@@ -409,7 +409,7 @@ def test_origen_es_el_temporal_del_sistema(tmp_path, monkeypatch):
     o, d = tmp_path / "o", tmp_path / "d"
     o.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(o))
-    assert carpeta._base_temporal(o.resolve(), d.resolve()) == d.resolve() / ".docintake-tmp"
+    assert carpeta._base_temporal(o.resolve(), d.resolve()) == d.resolve()
 
 
 def test_temporal_fuera_de_origen_usa_el_del_sistema(tmp_path, monkeypatch):
@@ -435,3 +435,16 @@ def test_listar_excluye_temporales_de_la_corrida(tmp_path):
     (tmp_path / "b.csv").write_text("x", encoding="utf-8")
     archivos, _, _ = carpeta._listar(tmp_path, frozenset({(tmp_path / "docintake-comprimido-x").resolve()}))
     assert archivos == ["b.csv"]
+
+
+def test_carpeta_docintake_tmp_del_usuario_no_se_toca(tmp_path, monkeypatch):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (d / ".docintake-tmp").mkdir(parents=True)
+    (d / ".docintake-tmp" / "mio.txt").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(tempfile, "tempdir", str(o))
+    (o / "b.zip").write_bytes(_zip({"a.csv": b"a,b\n1,2\n"}))
+    m = convertir_carpeta(o, d)
+    assert m["archivos"]["b.zip/a.csv"]["estado"] == "ok"
+    assert (d / ".docintake-tmp" / "mio.txt").read_text(encoding="utf-8") == "x"
+    assert [p.name for p in d.iterdir() if p.name.startswith(".docintake-tmp")] == [".docintake-tmp"]

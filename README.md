@@ -182,7 +182,7 @@ idempotent: it does not reconvert what keeps the same SHA-256 and version, excep
 something missing or failed because of the environment (`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`,
 `arranque_fallido`, `sin_espacio_temporal`, `escritura_fallida`), which is retried. A `rechazado` entry is
 also retried when the `limites` differ from the previous run (or the manifest has none). If the system
-temporary folder is inside `origen`, archives are extracted in `destino/.docintake-tmp`, removed at the end. Symbolic links and, on
+temporary folder is `origen` or inside it, archives are extracted in a new `destino/.docintake-tmp-*` folder, removed at the end. Symbolic links and, on
 Windows, junctions and other name-surrogate reparse points are never followed (`enlace_simbolico`).
 It never touches `origen`, and odd names (`../`, 200 characters, accents) always stay inside
 `destino`. The return value is a `Manifiesto` (type alias of that `dict`).

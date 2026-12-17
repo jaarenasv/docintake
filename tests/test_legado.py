@@ -186,3 +186,20 @@ def test_doc_real(tmp_path):
 def test_soffice_relativo_se_ignora(monkeypatch):
     monkeypatch.setenv("DOCINTAKE_SOFFICE", "soffice")
     assert buscar_soffice() is None
+
+
+def test_dos_adjuntos_doc_no_comparten_salida(tmp_path, monkeypatch):
+    # Un segundo .doc que LibreOffice no convierte no hereda la salida del primero.
+    from email.message import EmailMessage
+
+    instalar_soffice(tmp_path, monkeypatch, _docx("CONTENIDO DEL PRIMERO"))
+    monkeypatch.setenv("FALSO_SOLO_SI", "BUENO")
+    m = EmailMessage()
+    m["From"] = "a@ejemplo.cl"
+    m["Subject"] = "s"
+    m.set_content("hola")
+    m.add_attachment(OLE + b"BUENO", maintype="application", subtype="msword", filename="uno.doc")
+    m.add_attachment(OLE + b"MALO", maintype="application", subtype="msword", filename="dos.doc")
+    r = convertir(m.as_bytes(), "c.eml")
+    assert r.markdown.count("CONTENIDO DEL PRIMERO") == 1
+    assert "adjunto_no_soportado:2" in r.avisos

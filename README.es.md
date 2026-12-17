@@ -184,8 +184,8 @@ Escribe `destino/<ruta>.md` para los archivos `ok` y `parcial`, y `destino/manif
 mantiene sha-256 y versión, salvo lo que dependía de algo que faltaba o falló por el entorno
 (`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`, `arranque_fallido`, `sin_espacio_temporal`,
 `escritura_fallida`), que se reintenta. Una entrada `rechazado` también se reintenta si los `limites`
-difieren de la corrida anterior (o el manifiesto no los trae). Si la carpeta temporal del sistema está
-dentro de `origen`, los comprimidos se extraen en `destino/.docintake-tmp`, que se borra al final. Nunca sigue enlaces simbólicos ni, en Windows, junctions ni otros
+difieren de la corrida anterior (o el manifiesto no los trae). Si la carpeta temporal del sistema es
+`origen` o está dentro, los comprimidos se extraen en una carpeta nueva `destino/.docintake-tmp-*`, que se borra al final. Nunca sigue enlaces simbólicos ni, en Windows, junctions ni otros
 reparse points que redirigen a otro nombre (`enlace_simbolico`). No toca `origen` y los nombres
 raros (`../`, 200 caracteres, tildes) siempre quedan dentro de `destino`. Devuelve un `Manifiesto`
 (alias de tipo de ese `dict`).

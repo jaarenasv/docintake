@@ -580,11 +580,12 @@ def _preparar(procesos: int, reciclar_cada: int, destino: Path) -> tuple[Path, d
 
 
 def _base_temporal(origen_r: Path, destino_r: Path) -> Path | None:
-    """`destino_r/.docintake-tmp` si el temporal del sistema es `origen_r` o esta dentro: alli no se
-    puede extraer (se escribiria en origen y el recorrido veria lo extraido). Si no, None."""
+    """`destino_r` si el temporal del sistema es `origen_r` o esta dentro: alli no se puede extraer
+    (se escribiria en origen y el recorrido veria lo extraido). Si no, None (el temporal del sistema).
+    `convertir_carpeta` crea en `destino_r` una carpeta `.docintake-tmp-*` nueva y solo borra esa."""
     sistema = Path(tempfile.gettempdir()).resolve()
     if sistema == origen_r or sistema.is_relative_to(origen_r):
-        return destino_r / ".docintake-tmp"
+        return destino_r
     return None
 
 
@@ -617,10 +618,9 @@ def convertir_carpeta(
     destino_r.mkdir(parents=True, exist_ok=True)
     base = _base_temporal(origen_r, destino_r)
     if base is not None:
-        try:
-            base.mkdir(exist_ok=True)
-        except OSError:  # cada extraccion saldra sin_espacio_temporal; nunca se cae al temporal en origen
-            pass
+        # Nombre nuevo y aleatorio: nunca se reutiliza ni se borra una carpeta ajena (ni un enlace con
+        # ese nombre). Si destino no admite escribir, falla aqui como fallaria el manifiesto.
+        base = Path(tempfile.mkdtemp(prefix=".docintake-tmp-", dir=base))
     corrida = _Corrida(destino_r, origen_r, limites, procesos, reciclar_cada, previos, mismo_version,
                        _mismos(previos_lim, limites), base)
     try:
