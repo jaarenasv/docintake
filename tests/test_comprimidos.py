@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import zipfile
 from io import BytesIO
 from pathlib import Path
 
 import pytest
 
-from docintake.comprimidos import Extraccion, _ruta_segura, buscar_7zip, extraer
+from docintake.comprimidos import Extraccion, _falla_de_salida, _ruta_segura, buscar_7zip, extraer
 from docintake.tipos import Limites
 from rar_sintetico import crear_rar5
 
@@ -606,3 +607,45 @@ def test_tar_directorio_inseguro_se_rechaza(tmp_path: Path, nombre: str):
     r = _llamar(buf.getvalue(), "tar", tmp_path)
     assert r.aviso == "ruta_insegura"
     assert not any((tmp_path / "dest").iterdir())
+
+
+def _proceso(texto: str, codigo: int = 1) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.CompletedProcess(args=["7z"], returncode=codigo,
+                                       stdout=texto.encode("utf-8"), stderr=b"")
+
+
+def _partes(tmp_path: Path, tamanos: list[int]) -> list[Path]:
+    partes = []
+    for i, tamano in enumerate(tamanos, 1):
+        p = tmp_path / f"b.7z.{i:03d}"
+        p.write_bytes(b"x" * tamano)
+        partes.append(p)
+    return partes
+
+
+def test_falla_de_salida_volumen_faltante_partes_iguales(tmp_path: Path):
+    partes = _partes(tmp_path, [1024, 1024, 1024])
+    p = _proceso("ERROR: Can not open the file as archive")
+    falla = _falla_de_salida(p, True, partes)
+    assert str(falla) == "volumen_faltante"
+
+
+def test_falla_de_salida_corrupto_partes_diferentes(tmp_path: Path):
+    partes = _partes(tmp_path, [1024, 1024, 512])
+    p = _proceso("ERROR: Can not open the file as archive")
+    falla = _falla_de_salida(p, True, partes)
+    assert str(falla) == "comprimido_corrupto"
+
+
+def test_falla_de_salida_corrupto_sin_volumenes(tmp_path: Path):
+    partes = _partes(tmp_path, [1024, 1024, 1024])
+    p = _proceso("ERROR: Can not open the file as archive")
+    falla = _falla_de_salida(p, False, partes)
+    assert str(falla) == "comprimido_corrupto"
+
+
+def test_falla_de_salida_cifrado_partes_iguales(tmp_path: Path):
+    partes = _partes(tmp_path, [1024, 1024, 1024])
+    p = _proceso("Wrong password")
+    falla = _falla_de_salida(p, True, partes)
+    assert str(falla) == "cifrado"

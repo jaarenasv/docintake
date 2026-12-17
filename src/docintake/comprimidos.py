@@ -404,12 +404,20 @@ def _texto(proceso: subprocess.CompletedProcess[bytes]) -> str:
     return (proceso.stdout + b"\n" + proceso.stderr).decode("utf-8", errors="replace")
 
 
-def _falla_de_salida(proceso: subprocess.CompletedProcess[bytes], permitir_volumenes: bool) -> _Falla:
+def _falla_de_salida(proceso: subprocess.CompletedProcess[bytes], permitir_volumenes: bool,
+                     partes: list[Path] | None = None) -> _Falla:
     texto = _texto(proceso).lower()
     if permitir_volumenes and ("unexpected end of archive" in texto or "missing volume" in texto):
         return _Falla("volumen_faltante")
     if "password" in texto or "encrypted" in texto:
         return _Falla("cifrado")
+    if permitir_volumenes and partes and len(partes) >= 2:
+        try:
+            tamanos = {p.stat().st_size for p in partes}
+        except OSError:
+            tamanos = set()
+        if len(tamanos) == 1:
+            return _Falla("volumen_faltante")
     return _Falla("comprimido_corrupto")
 
 
@@ -501,7 +509,7 @@ def _extraer_con_7zip(archivo: Path, destino: Path, limites: Limites, fin: float
 
     listado = _correr([programa, "l", "-slt", "-sccUTF-8", "-p" + _SIN_CLAVE, str(archivo)], fin)
     if listado.returncode != 0:
-        raise _falla_de_salida(listado, permitir_volumenes)
+        raise _falla_de_salida(listado, permitir_volumenes, partes)
     info, entradas = _parsear_listado(listado.stdout.decode("utf-8", errors="replace"))
     usados = _volumenes_usados(info, partes) if partes else 0
     if not permitir_volumenes and (info.get("multivolume") == "+" or "volume index" in info):
@@ -533,7 +541,7 @@ def _extraer_con_7zip(archivo: Path, destino: Path, limites: Limites, fin: float
     extraccion = _correr([programa, "x", "-y", "-aos", "-sccUTF-8", "-bso0", "-bsp0",
                           "-p" + _SIN_CLAVE, "-o" + str(destino), str(archivo)], fin)
     if extraccion.returncode >= 2:
-        raise _falla_de_salida(extraccion, permitir_volumenes)
+        raise _falla_de_salida(extraccion, permitir_volumenes, partes)
     archivos, faltan = _revisar_destino(destino, validas, limites)
     return archivos, {**omitidos, **faltan}, usados
 
