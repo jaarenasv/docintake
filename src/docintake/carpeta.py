@@ -114,9 +114,10 @@ def _es_enlace(st: os.stat_result) -> bool:
     return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_reparse_tag", 0) & _SUSTITUTO_DE_NOMBRE)
 
 
-def _listar(origen: Path) -> tuple[list[str], list[str], list[str]]:
+def _listar(origen: Path, excluir: frozenset[Path] = frozenset()) -> tuple[list[str], list[str], list[str]]:
     """(archivos regulares, enlaces, directorios ilegibles) como rutas relativas con '/'.
-    Sin seguir enlaces simbolicos ni junctions."""
+    Sin seguir enlaces simbolicos ni junctions. Salta los directorios cuya ruta resuelta esta en
+    `excluir` (los temporales de la propia corrida)."""
     archivos: list[str] = []
     enlaces: list[str] = []
     ilegibles: list[str] = []
@@ -151,6 +152,8 @@ def _listar(origen: Path) -> tuple[list[str], list[str], list[str]]:
             if e.is_symlink() or e.is_junction() or _es_enlace(st):
                 enlaces.append(rel)
             elif e.is_dir(follow_symlinks=False):
+                if excluir and Path(e.path).resolve() in excluir:
+                    continue
                 pila.append((Path(e.path), rel + "/"))
             elif e.is_file(follow_symlinks=False):
                 archivos.append(rel)
@@ -203,10 +206,14 @@ def _leer_archivo(ruta: str, limites: Limites) -> tuple[bytes | None, str | None
 
 
 def _trabajar(
-    ruta: str, nombre: str, limites: Limites, sha_previo: str | None
+    ruta: str, nombre: str, limites: Limites, sha_previo: str | None, temporal: str | None = None
 ) -> tuple[dict[str, Any], str | None, bool]:
     """Trabajo del worker: un solo open/read; hash y conversion salen de los mismos bytes.
-    Devuelve (entrada sin md, markdown, sin_cambio). `convertir` abre su hijo aislado con topes."""
+    Devuelve (entrada sin md, markdown, sin_cambio). `convertir` abre su hijo aislado con topes.
+    Con `temporal`, el directorio de trabajo de `convertir` se crea alli (el worker es un proceso
+    propio: fijar `tempfile.tempdir` no toca al que llama)."""
+    if temporal is not None:
+        tempfile.tempdir = temporal
     datos, aviso = _leer_archivo(ruta, limites)
     if datos is None:
         estado = "rechazado" if aviso == "archivo_grande" else "no_soportado"
@@ -339,6 +346,7 @@ class _Corrida:
         previos: dict[str, Any],
         mismo_version: bool,
         mismos_limites: bool,
+        temporal_base: Path | None = None,
     ) -> None:
         self.destino_r = destino_r
         self.origen_r = origen_r
@@ -348,6 +356,8 @@ class _Corrida:
         self.previos = previos
         self.mismo_version = mismo_version
         self.mismos_limites = mismos_limites
+        self.temporal_base = temporal_base
+        self.temporales: set[Path] = set()  # carpetas de extraccion de esta corrida (no se recorren)
         self.reservados: set[str] = {"manifiesto.json"}
         self.dirs: set[str] = set()
         self.nuevo: dict[str, dict[str, Any]] = {}
@@ -375,7 +385,7 @@ class _Corrida:
 
     def arbol(self, base: Path, prefijo: str, profundidad: int) -> None:
         """Procesa el arbol bajo `base` (ya resuelto) con prefijo de clave `prefijo`."""
-        archivos, enlaces, ilegibles = _listar(base)
+        archivos, enlaces, ilegibles = _listar(base, frozenset(self.temporales))
         self.enlaces += len(enlaces)
 
         trabajos: list[tuple[str, str, str]] = []  # (rel, clave, md)
@@ -421,7 +431,8 @@ class _Corrida:
             ) as pool:
                 futuros = {
                     rel: pool.submit(
-                        _trabajar, str(base / rel), rel.rsplit("/", 1)[-1], self.limites, sha_previos[rel]
+                        _trabajar, str(base / rel), rel.rsplit("/", 1)[-1], self.limites, sha_previos[rel],
+                        None if self.temporal_base is None else str(self.temporal_base),
                     )
                     for rel, _, _ in trabajos
                 }
@@ -502,7 +513,8 @@ class _Corrida:
                                  "avisos": [*avisos, "comprimido_demasiado_grande"], "md": None}  # fmt: skip
             return
         try:
-            temporal = Path(tempfile.mkdtemp(prefix="docintake-comprimido-"))
+            temporal = Path(tempfile.mkdtemp(prefix="docintake-comprimido-", dir=self.temporal_base))
+            self.temporales.add(temporal.resolve())
         except OSError:
             self.nuevo[clave] = {"sha256": sha, "estado": "rechazado",
                                  "avisos": [*avisos, "sin_espacio_temporal"], "md": None}  # fmt: skip
@@ -567,6 +579,15 @@ def _preparar(procesos: int, reciclar_cada: int, destino: Path) -> tuple[Path, d
     return destino_r, previo.get("archivos", {}), previo.get("version") == __version__, previo.get("limites")
 
 
+def _base_temporal(origen_r: Path, destino_r: Path) -> Path | None:
+    """`destino_r/.docintake-tmp` si el temporal del sistema es `origen_r` o esta dentro: alli no se
+    puede extraer (se escribiria en origen y el recorrido veria lo extraido). Si no, None."""
+    sistema = Path(tempfile.gettempdir()).resolve()
+    if sistema == origen_r or sistema.is_relative_to(origen_r):
+        return destino_r / ".docintake-tmp"
+    return None
+
+
 def _mismos(previos_lim: Any, limites: Limites) -> bool:
     """True si el manifiesto previo trae exactamente los mismos limites (algo raro cuenta como cambio)."""
     return isinstance(previos_lim, dict) and previos_lim == asdict(limites)
@@ -594,10 +615,20 @@ def convertir_carpeta(
     if destino_r == origen_r or origen_r in destino_r.parents or destino_r in origen_r.parents:
         raise ValueError("origen y destino no pueden solaparse")
     destino_r.mkdir(parents=True, exist_ok=True)
+    base = _base_temporal(origen_r, destino_r)
+    if base is not None:
+        try:
+            base.mkdir(exist_ok=True)
+        except OSError:  # cada extraccion saldra sin_espacio_temporal; nunca se cae al temporal en origen
+            pass
     corrida = _Corrida(destino_r, origen_r, limites, procesos, reciclar_cada, previos, mismo_version,
-                       _mismos(previos_lim, limites))
-    corrida.arbol(origen_r, "", 0)
-    return corrida.cerrar()
+                       _mismos(previos_lim, limites), base)
+    try:
+        corrida.arbol(origen_r, "", 0)
+        return corrida.cerrar()
+    finally:
+        if base is not None:
+            shutil.rmtree(base, ignore_errors=True)
 
 
 def convertir_comprimido(
