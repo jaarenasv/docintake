@@ -30,6 +30,7 @@ dependencies = [
     "openpyxl>=3.1,<4",
     "python-pptx>=1.0,<2",
     "striprtf>=0.0.35,<0.1",
+    "defusedxml>=0.7.1,<1",
 ]
 
 [project.urls]

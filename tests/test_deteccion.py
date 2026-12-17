@@ -101,3 +101,24 @@ def test_ultima_linea_cortada_por_la_muestra_no_cuenta():
 
 def test_rtf_por_firma():
     assert detectar_tipo(rb"{\rtf1\ansi Hola}") == "rtf"
+
+
+@pytest.mark.parametrize(
+    ("mimetype", "esperado"),
+    [
+        ("application/vnd.oasis.opendocument.text", "odt"),
+        ("application/vnd.oasis.opendocument.spreadsheet", "ods"),
+        ("application/vnd.oasis.opendocument.presentation", "odp"),
+        ("application/vnd.oasis.opendocument.graphics", "zip"),
+        ("application/epub+zip", "zip"),
+    ],
+)
+def test_detecta_opendocument_por_mimetype(mimetype, esperado):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), mimetype, compress_type=zipfile.ZIP_STORED)
+        z.writestr("content.xml", "<a/>")
+    assert detectar_tipo(buf.getvalue()) == esperado

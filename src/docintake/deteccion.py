@@ -23,7 +23,7 @@ COMPRIMIDOS = frozenset({"zip", "rar", "7z"})
 
 
 def detectar_tipo(datos: bytes, extension: str = "") -> str:
-    """Devuelve pdf|docx|xlsx|pptx|eml|html|csv|rtf|texto|json|xml|imagen|ole|zip|rar|7z|zip_volumenes|desconocido.
+    """Devuelve pdf|docx|xlsx|pptx|odt|ods|odp|eml|html|csv|rtf|texto|json|xml|imagen|ole|zip|rar|7z|zip_volumenes|desconocido.
     Nunca lanza: un
     documento mutado o raro es `desconocido`.
 
@@ -121,10 +121,33 @@ def _tipo_zip(datos: bytes) -> str:
             nombres = z.namelist()
     except (zipfile.BadZipFile, OSError):
         return "desconocido"
+    odf = _tipo_odf(datos)
+    if odf is not None:
+        return odf
     for prefijo, tipo in (("word/", "docx"), ("xl/", "xlsx"), ("ppt/", "pptx")):
         if any(n.startswith(prefijo) for n in nombres):
             return tipo
     return "zip"
+
+
+_MIME_ODF = {
+    b"application/vnd.oasis.opendocument.text": "odt",
+    b"application/vnd.oasis.opendocument.spreadsheet": "ods",
+    b"application/vnd.oasis.opendocument.presentation": "odp",
+}
+
+
+def _tipo_odf(datos: bytes) -> str | None:
+    """odt|ods|odp si el zip trae una entrada `mimetype` (<= 100 bytes) de OpenDocument."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(datos)) as z:
+            info = z.getinfo("mimetype")
+            if info.file_size > 100:
+                return None
+            with z.open(info) as f:
+                return _MIME_ODF.get(f.read(101).strip())
+    except (KeyError, zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError):
+        return None
 
 
 def _decodificar(muestra: bytes) -> str | None:

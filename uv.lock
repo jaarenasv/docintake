@@ -349,6 +349,7 @@ name = "docintake"
 version = "0.3.1"
 source = { editable = "." }
 dependencies = [
+    { name = "defusedxml" },
     { name = "markitdown", extra = ["docx"] },
     { name = "openpyxl" },
     { name = "pdfplumber" },
@@ -368,6 +369,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "defusedxml", specifier = ">=0.7.1,<1" },
     { name = "fpdf2", marker = "extra == 'dev'", specifier = ">=2.8,<3" },
     { name = "markitdown", extras = ["docx"], specifier = ">=0.1,<1" },
     { name = "openpyxl", specifier = ">=3.1,<4" },
