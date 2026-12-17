@@ -547,6 +547,10 @@ def test_volumen_intermedio_faltante(tmp_path):
     m = convertir_carpeta(o, d)
     assert m["archivos"]["b.7z.001"]["estado"] == "no_soportado"
     assert "volumen_faltante" in m["archivos"]["b.7z.001"]["avisos"]
+    for n in (3, 4):
+        e = m["archivos"][f"b.7z.00{n}"]
+        assert e["estado"] == "no_soportado"
+        assert e["avisos"] == ["volumen_de_comprimido", "volumen_faltante"]
 
 
 @_con_7zip
@@ -576,13 +580,13 @@ def test_volumenes_tope_total(tmp_path):
 def test_volumenes_rar_revisan_lo_extraido(tmp_path, monkeypatch):
     from sietez_falso import instalar_7z
     instalar_7z(tmp_path, monkeypatch)
-    monkeypatch.setenv("FALSO_LISTADO", "Type = Rar5\nMultivolume = +\n----------\nPath = a.csv\nSize = 1\n")
-    monkeypatch.setenv("FALSO_CREAR", json.dumps([["a.csv", "archivo"], ["otro.csv", "archivo"]]))
+    monkeypatch.setenv("FALSO_LISTADO", "Type = Rar5\nMultivolume = +\nVolumes = 2\n----------\nPath = a.csv\nSize = 1\n")
+    monkeypatch.setenv("FALSO_CREAR", json.dumps([["a.csv", "archivo"], ["otro.csv", "archivo"], ["c.csv", "archivo"]]))
     o = tmp_path / "o"
     o.mkdir()
     (o / "B.PART01.RAR").write_bytes(b"Rar!\x1a\x07\x01\x00")
     (o / "b.part02.rar").write_bytes(bytes(20))
-    m = convertir_carpeta(o, tmp_path / "d", limites=Limites(comprimido_archivos=1))
+    m = convertir_carpeta(o, tmp_path / "d", limites=Limites(comprimido_archivos=2))
     assert m["archivos"]["B.PART01.RAR"]["avisos"] == ["demasiados_archivos"]
     assert len(m["archivos"]) == 2
 
@@ -594,5 +598,54 @@ def test_volumenes_no_copia_si_superan_tope(tmp_path):
     trabajo = tmp_path / "trabajo"
     trabajo.mkdir()
     with pytest.raises(carpeta.comprimidos._Falla, match="comprimido_demasiado_grande"):
-        carpeta._copiar_volumenes(partes, trabajo, Limites(comprimido_entrada_bytes=100))
+        carpeta._copiar_volumenes(partes, trabajo, Limites(comprimido_entrada_bytes=100), fin=float("inf"))
     assert not list(trabajo.iterdir())
+
+
+def test_partes_fallidas(tmp_path):
+    o = tmp_path / "o"
+    o.mkdir()
+    for n in (1, 2):
+        (o / f"b.7z.00{n}").write_bytes(b"xxx")
+    a = convertir_carpeta(o, tmp_path / "d")["archivos"]
+    assert a["b.7z.002"]["estado"] == a["b.7z.001"]["estado"] == "rechazado"
+    assert a["b.7z.002"]["avisos"] == ["volumen_de_comprimido", "comprimido_corrupto"]
+
+
+@_con_7zip
+@pytest.mark.parametrize("ancho", [3, 4])
+def test_parte_extra(tmp_path, ancho):
+    o = tmp_path / "o"
+    _volumenes(o)
+    if ancho == 4:
+        for parte in o.iterdir():
+            parte.rename(parte.with_suffix(".0" + parte.suffix[1:]))
+    extra = f"b.7z.{5:0{ancho}}"
+    (o / extra).write_bytes(b"a,b\n1,2\n")
+    a = convertir_carpeta(o, tmp_path / "d")["archivos"]
+    assert a[extra]["sha256"]
+    assert "volumen_de_comprimido" not in a[extra]["avisos"]
+    assert a[f"b.7z.{1:0{ancho}}"]["avisos"] == ["comprimido_expandido"]
+
+
+def test_partes_excesivas(tmp_path, monkeypatch):
+    o = tmp_path / "o"
+    o.mkdir()
+    for n in (1, 2):
+        (o / f"b.7z.00{n}").write_bytes(b"7z\xbc\xaf\x27\x1c")
+    monkeypatch.setattr(carpeta.Path, "write_bytes", lambda *_: pytest.fail("copia"))
+    a = convertir_carpeta(o, tmp_path / "d", limites=Limites(comprimido_archivos=1))["archivos"]
+    assert a["b.7z.001"]["estado"] == "no_soportado"
+    assert a["b.7z.002"]["avisos"] == ["volumen_de_comprimido", "demasiados_volumenes"]
+
+
+def test_partes_plazo(tmp_path, monkeypatch):
+    partes = [tmp_path / f"b.7z.00{n}" for n in (1, 2)]
+    for p in partes:
+        p.write_bytes(b"7z\xbc\xaf\x27\x1c")
+    trabajo = tmp_path / "trabajo"
+    trabajo.mkdir()
+    monkeypatch.setattr(carpeta.time, "monotonic", lambda: 1000 if list(trabajo.iterdir()) else 0)
+    with pytest.raises(carpeta.comprimidos._Falla, match="tiempo"):
+        carpeta._copiar_volumenes(partes, trabajo, Limites(), fin=10)
+    assert len(list(trabajo.iterdir())) == 1

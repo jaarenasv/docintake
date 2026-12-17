@@ -335,7 +335,7 @@ def _escribir_md(destino: Path, origen: Path, md: str, contenido: str) -> bool:
     return True
 
 
-_NO_SOPORTADO = frozenset({"volumen_faltante", "requiere_7zip", "comprimido_por_volumenes", "conversion_fallida"})
+_NO_SOPORTADO = frozenset({"demasiados_volumenes", "volumen_faltante", "requiere_7zip", "comprimido_por_volumenes", "conversion_fallida"})
 
 
 def _estado_de(aviso: str) -> str:
@@ -343,11 +343,14 @@ def _estado_de(aviso: str) -> str:
     return "no_soportado" if aviso in _NO_SOPORTADO else "rechazado"
 
 
-def _copiar_volumenes(partes: list[Path], trabajo: Path, limites: Limites) -> list[Path]:
+def _copiar_volumenes(partes: list[Path], trabajo: Path, limites: Limites, fin: float) -> list[Path]:
     """Comprueba el total antes de copiar y de nuevo al leer, por si cambia el origen."""
+    if len(partes) > limites.comprimido_archivos:
+        raise comprimidos._Falla("demasiados_volumenes")
     copias = []
     total = 0
     for i, parte in enumerate(partes, 1):
+        comprimidos._plazo(fin)
         m = _VOLUMEN.fullmatch(parte.name)
         if not m or int(m[2] or m[3]) != i:
             raise comprimidos._Falla("volumen_faltante")
@@ -361,6 +364,7 @@ def _copiar_volumenes(partes: list[Path], trabajo: Path, limites: Limites) -> li
     if total > restante:
         raise comprimidos._Falla("comprimido_demasiado_grande")
     for parte, copia in zip(partes, copias):
+        comprimidos._plazo(fin)
         datos, aviso = _leer_archivo(str(parte), limites, tope=restante)
         if datos is None:
             if aviso == "archivo_grande":
@@ -371,6 +375,7 @@ def _copiar_volumenes(partes: list[Path], trabajo: Path, limites: Limites) -> li
             if detectar_tipo(datos[:512], "") != esperado:
                 raise comprimidos._Falla("comprimido_corrupto")
         restante -= len(datos)
+        comprimidos._plazo(fin)
         copia.write_bytes(datos)
     return copias
 
@@ -380,20 +385,23 @@ def _extraer(datos: bytes | list[Path], tipo: str, temporal: Path, limites: Limi
     """Extrae en `temporal/arbol` dentro de un hijo aislado; una falla del hijo sale como aviso."""
     arbol, trabajo = temporal / "arbol", temporal / "trabajo"
     try:
+        fin = time.monotonic() + limites.segundos
         arbol.mkdir()
         trabajo.mkdir()
         if isinstance(datos, list):
-            copias = _copiar_volumenes(datos, trabajo, limites)
+            copias = _copiar_volumenes(datos, trabajo, limites, fin)
+            restante = fin - time.monotonic()
+            if restante <= 0:
+                raise comprimidos._Falla("tiempo")
     except comprimidos._Falla as falla:
         return comprimidos.Extraccion([], {}, str(falla))
     except OSError:
         return comprimidos.Extraccion([], {}, "sin_espacio_temporal")
     try:
-        fin = time.monotonic() + limites.segundos
         if isinstance(datos, list):
             salida = ejecutar_aislado(
                 comprimidos.extraer_volumenes, copias, tipo, arbol, limites, fin,
-                segundos=limites.segundos, memoria_bytes=MEMORIA_POR_DEFECTO,
+                segundos=restante, memoria_bytes=MEMORIA_POR_DEFECTO,
             )
         else:
             salida = ejecutar_aislado(
@@ -462,7 +470,12 @@ class _Corrida:
         archivos, enlaces, ilegibles = _listar(base, frozenset(self.temporales))
         self.enlaces += len(enlaces)
 
+        self._procesar(base, prefijo, profundidad, archivos, enlaces, ilegibles)
+
+    def _procesar(self, base: Path, prefijo: str, profundidad: int, archivos: list[str],
+                  enlaces: list[str], ilegibles: list[str]) -> None:
         grupos = _grupos_de_volumenes(archivos)
+        usados: dict[str, int | None] = {}
         secundarios = {rel for grupo in grupos.values() for rel in grupo[1:]}
         trabajos: list[tuple[str, str, str]] = []  # (rel, clave, md)
         sha_previos: dict[str, str | None] = {}
@@ -470,7 +483,6 @@ class _Corrida:
         for rel in archivos:
             clave = _clave(prefijo + rel)
             if rel in secundarios:
-                self.nuevo[clave] = {"sha256": "", "estado": "ok", "avisos": ["volumen_de_comprimido"], "md": None}
                 continue
             md = _ruta_md(prefijo + rel, self.reservados, self.dirs)
             e = self.previos.get(clave)
@@ -563,11 +575,27 @@ class _Corrida:
                 entrada["avisos"] = ["comprimido_demasiado_grande"]
             elif rel in grupos and entrada["sha256"]:
                 partes = [base / parte for parte in grupos[rel]]
-                self._expandir(base / rel, prefijo + rel, clave, profundidad, partes)
+                usados[rel] = self._expandir(base / rel, prefijo + rel, clave, profundidad, partes)
             elif "es_comprimido" in entrada.get("avisos", []):
                 self._expandir(base / rel, prefijo + rel, clave, profundidad)
 
-    def _expandir(self, ruta: Path, rel: str, clave: str, profundidad: int, partes: list[Path] | None = None) -> None:
+        sobrantes = []
+        for primera, grupo in grupos.items():
+            entrada = self.nuevo[_clave(prefijo + primera)]
+            cantidad = usados.get(primera)
+            avisos = ["volumen_de_comprimido"]
+            if _es_expandido(entrada) and cantidad:
+                sobrantes.extend(grupo[cantidad:])
+                grupo = grupo[:cantidad]
+            else:
+                avisos.extend(entrada["avisos"])
+            for parte in grupo[1:]:
+                self.nuevo[_clave(prefijo + parte)] = {
+                    "sha256": "", "estado": entrada["estado"], "avisos": avisos.copy(), "md": None}
+        if sobrantes:
+            self._procesar(base, prefijo, profundidad, sobrantes, [], [])
+
+    def _expandir(self, ruta: Path, rel: str, clave: str, profundidad: int, partes: list[Path] | None = None) -> int | None:
         """Expande el comprimido `ruta` (clave `clave`) y convierte su contenido bajo `rel/`."""
         avisos = [a for a in self.nuevo[clave]["avisos"] if a != "es_comprimido"]
         sha = self.nuevo[clave]["sha256"]
@@ -576,8 +604,7 @@ class _Corrida:
             return
         if partes:
             tipo = "rar" if ruta.suffix.lower() == ".rar" else "7z"
-            self.desplegar(partes, tipo, clave, [], rel + "/", profundidad + 1)
-            return
+            return self.desplegar(partes, tipo, clave, [], rel + "/", profundidad + 1)
         datos, aviso = _leer_archivo(str(ruta), self.limites)  # se relee: el worker no devuelve los bytes
         if datos is None:
             estado = "rechazado" if aviso == "archivo_grande" else "no_soportado"
@@ -589,7 +616,7 @@ class _Corrida:
         self.desplegar(datos, tipo, clave, avisos, rel + "/", profundidad + 1, nombre=ruta.name)
 
     def desplegar(self, datos: bytes | list[Path], tipo: str, clave: str, avisos: list[str], prefijo: str,
-                  profundidad: int, *, con_entrada: bool = True, nombre: str = "contenido") -> None:
+                  profundidad: int, *, con_entrada: bool = True, nombre: str = "contenido") -> int | None:
         """Extrae `datos` en una carpeta temporal privada y convierte su arbol con `prefijo`.
         La entrada del comprimido (`clave`) queda `ok` + `comprimido_expandido` o con la falla;
         con `con_entrada=False` solo aparece si falla."""
@@ -625,6 +652,7 @@ class _Corrida:
                     "sha256": "", "estado": "no_soportado", "avisos": [aviso], "md": None,
                 }  # fmt: skip
             self.arbol(temporal / "arbol", prefijo, profundidad)
+            return salida.volumenes
         finally:
             shutil.rmtree(temporal, ignore_errors=True)
 

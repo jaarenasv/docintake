@@ -1,9 +1,16 @@
 # Changelog
 
-## Sin publicar
+## Unreleased
 
-- `convertir_carpeta` agrupa volúmenes `.7z.001` y `.partN.rar` de una misma carpeta con 7-Zip.
-  Los ZIP partidos (`.zip.001` y `.z01`) quedan fuera de esta versión.
+### Added
+
+- `convertir_carpeta` groups `.7z.NNN` and `.partN.rar` volumes in the same folder and extracts
+  them with 7-Zip. Parts 2 and up carry `volumen_de_comprimido`. A missing part triggers
+  `volumen_faltante`. Split ZIP (`.zip.001`, `.z01`) is not supported yet.
+
+### Changed
+
+- `convertir()` now reports `comprimido_por_volumenes` for 7z data named `.7z.001`.
 
 ## 0.3.1 - 2026-12-16
 

@@ -46,6 +46,7 @@ class Extraccion:
     archivos: list[str]
     omitidos: dict[str, str]
     aviso: str | None
+    volumenes: int = 0
 
 
 class _Falla(Exception):
@@ -148,7 +149,7 @@ def extraer(datos: bytes, tipo: str, destino: Path, trabajo: Path, limites: Limi
         else:
             archivo = trabajo / f"entrada.{tipo}"
             archivo.write_bytes(datos)
-            archivos, omitidos = _extraer_con_7zip(archivo, destino, limites, fin, permitir_volumenes=False)
+            archivos, omitidos, _ = _extraer_con_7zip(archivo, destino, limites, fin, permitir_volumenes=False)
     except _Falla as falla:
         _vaciar(destino)
         return Extraccion([], {}, str(falla))
@@ -457,16 +458,43 @@ def extraer_volumenes(partes: list[Path], tipo: str, destino: Path, limites: Lim
         _plazo(fin)
         if not partes or tipo not in ("rar", "7z"):
             raise _Falla("comprimido_corrupto")
-        archivos, omitidos = _extraer_con_7zip(partes[0], destino, limites, fin, permitir_volumenes=True)
-        return Extraccion(sorted(archivos), omitidos, None)
+        archivos, omitidos, usados = _extraer_con_7zip(
+            partes[0], destino, limites, fin, permitir_volumenes=True, partes=partes)
+        return Extraccion(sorted(archivos), omitidos, None, usados)
     except (_Falla, OSError, ValueError) as falla:
         if destino.is_dir():
             _vaciar(destino)
         return Extraccion([], {}, str(falla) if isinstance(falla, _Falla) else "comprimido_corrupto")
 
 
+def _volumenes_usados(info: dict[str, str], partes: list[Path]) -> int:
+    cantidad = info.get("volumes", "")
+    if not cantidad.isdecimal() or not 1 <= int(cantidad) <= len(partes):
+        raise _Falla("comprimido_corrupto")
+    usados = int(cantidad)
+    if partes[0].suffix.lower() != ".rar":
+        # Volumes incluye ficheros sobrantes. El ultimo Physical Size es del 7z interior.
+        fisico = info.get("physical size", "")
+        if info.get("type") != "7z" or not fisico.isdecimal():
+            raise _Falla("comprimido_corrupto")
+        total = 0
+        for i, parte in enumerate(partes[:usados], 1):
+            tamano = parte.stat().st_size
+            if not tamano:
+                raise _Falla("comprimido_corrupto")
+            total += tamano
+            if total >= int(fisico):
+                if total != int(fisico):
+                    raise _Falla("comprimido_corrupto")
+                usados = i
+                break
+        else:
+            raise _Falla("volumen_faltante")
+    return usados
+
+
 def _extraer_con_7zip(archivo: Path, destino: Path, limites: Limites, fin: float, *,
-                      permitir_volumenes: bool) -> tuple[list[str], dict[str, str]]:
+                      permitir_volumenes: bool, partes: list[Path] | None = None) -> tuple[list[str], dict[str, str], int]:
     programa = buscar_7zip()
     if programa is None:
         raise _Falla("requiere_7zip")
@@ -475,6 +503,7 @@ def _extraer_con_7zip(archivo: Path, destino: Path, limites: Limites, fin: float
     if listado.returncode != 0:
         raise _falla_de_salida(listado, permitir_volumenes)
     info, entradas = _parsear_listado(listado.stdout.decode("utf-8", errors="replace"))
+    usados = _volumenes_usados(info, partes) if partes else 0
     if not permitir_volumenes and (info.get("multivolume") == "+" or "volume index" in info):
         raise _Falla("comprimido_por_volumenes")
 
@@ -506,7 +535,7 @@ def _extraer_con_7zip(archivo: Path, destino: Path, limites: Limites, fin: float
     if extraccion.returncode >= 2:
         raise _falla_de_salida(extraccion, permitir_volumenes)
     archivos, faltan = _revisar_destino(destino, validas, limites)
-    return archivos, {**omitidos, **faltan}
+    return archivos, {**omitidos, **faltan}, usados
 
 
 def _revisar_destino(destino: Path, validas: list[str], limites: Limites) -> tuple[list[str], dict[str, str]]:
