@@ -4,13 +4,32 @@
 
 ### Added
 
+- Plain text (`.txt`, `.md`, `.log` and extensionless text, type `texto`), JSON and XML (types
+  `json` and `xml`, in a fenced code block).
+- RTF (type `rtf`) to plain text, with `striprtf`.
+- OpenDocument: `.odt`, `.ods` and `.odp` (types `odt`, `ods`, `odp`), with `defusedxml`. New
+  warnings `xml_invalido` and `sin_content_xml`.
+- Outlook `.msg` (type `msg`), converted like `.eml` (headers, body, attachments, embedded
+  messages), with `olefile`. New warnings `msg_ilegible` and `cuerpo_no_extraido`; an S/MIME
+  message gives only the headers (`parcial` + `cifrado`). A `.msg` attached to an `.eml` is
+  converted as a message.
+- `.tar`, `.tar.gz`/`.tgz` and `.tar.bz2`/`.tbz2` archives, and a `.gz` or `.bz2` holding a single
+  file, expanded like zip with the same safety rules and limits.
 - `convertir_carpeta` groups `.7z.NNN` and `.partN.rar` volumes in the same folder and extracts
-  them with 7-Zip. Parts 2 and up carry `volumen_de_comprimido`. A missing part triggers
-  `volumen_faltante`. Split ZIP (`.zip.001`, `.z01`) is not supported yet.
+  them with 7-Zip. Parts 2 and up carry `volumen_de_comprimido` with the status of the whole set;
+  a missing part gives `volumen_faltante`, and more parts than `comprimido_archivos` give
+  `demasiados_volumenes`. Split ZIP (`.zip.001`, `.z01`) is not supported yet.
+- New dependencies: `olefile` (BSD), `striprtf` (BSD-3-Clause) and `defusedxml` (PSF).
 
 ### Changed
 
+- `.txt` and extensionless text are no longer `no_soportado` (or `desconocido` in `detectar_tipo`):
+  they are type `texto`.
+- `.odt`, `.ods` and `.odp` are no longer expanded as zip archives; they are converted.
 - `convertir()` now reports `comprimido_por_volumenes` for 7z data named `.7z.001`.
+- The new built-in types (`texto`, `json`, `xml`, `rtf`, `odt`, `ods`, `odp`, `msg`, `tar`, `gz`,
+  `bz2`) are taken: `registrar` with one of those names now raises `ValueError` unless
+  `reemplazar=True`, and then without custom extensions or signature.
 
 ## 0.3.1 - 2026-12-16
 
