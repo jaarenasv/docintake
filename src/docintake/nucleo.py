@@ -157,6 +157,10 @@ def convertir(
             trabajo=Path(trabajo),
             _fin=inicio + limites.segundos,
             _registro=dict(registro._CONVERSORES),
+            # Los adjuntos (eml) se detectan en el hijo, donde no estan las firmas ni extensiones
+            # registradas en el padre: viajan con el contexto.
+            _extra={"deteccion": {"firmas": dict(registro._FIRMAS),
+                                  "extensiones": dict(registro._EXTENSIONES_REGISTRADAS)}},
         )
         salida = ejecutar_aislado(
             fn, contenido, contexto,

@@ -3,9 +3,10 @@ from email.message import EmailMessage
 
 import conversores_prueba as cp
 import openpyxl
-from docintake import Limites, convertir
-from docintake import registro
+import pytest
 from fixtures import _png_pequeno, pdf_sintetico
+
+from docintake import Limites, convertir, registro
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 20  # firma valida, datos rotos
 PNG_VALIDO = _png_pequeno()
@@ -198,3 +199,34 @@ def test_eml_tiempo_total(monkeypatch):
 def test_eml_no_filtra_contrasena():
     r = convertir(bytes(_correo()), "c.eml", contrasena="SECRETO-XYZ")
     assert "SECRETO-XYZ" not in repr(r)
+
+
+@pytest.fixture
+def registro_limpio():
+    guardado = registro.estado()
+    yield
+    registro.restaurar(guardado)
+
+
+def test_eml_adjunto_con_tipo_registrado_por_extension(registro_limpio):
+    registro.registrar("dwg", cp.dwg_de_prueba, extensiones=[".dwg"])
+    m = _correo()
+    _adjuntar(m, b"\x00\x01binario", "plano.dwg")
+    r = convertir(m.as_bytes(), "c.eml")
+    assert "plano 9" in r.markdown
+    assert not any(a.startswith("adjunto_no_soportado") for a in r.avisos)
+
+
+def test_eml_adjunto_con_tipo_registrado_por_firma(registro_limpio):
+    registro.registrar("dwg", cp.dwg_de_prueba, firma=b"AC10")
+    m = _correo()
+    _adjuntar(m, b"AC1032" + b"\x00" * 10, "x.bin")
+    r = convertir(m.as_bytes(), "c.eml")
+    assert "plano 16" in r.markdown
+
+
+def test_eml_adjunto_sin_nombre_igual_que_antes():
+    m = _correo()
+    m.add_attachment(b"\x00\x01\x02", maintype="application", subtype="octet-stream")
+    r = convertir(m.as_bytes(), "c.eml")
+    assert r.estado == "parcial" and "adjunto_no_soportado:1" in r.avisos
