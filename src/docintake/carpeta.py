@@ -301,13 +301,16 @@ def _resultado_final(
         return False
     if _es_expandido(e):
         return True  # sus internas se revisan aparte (_Corrida._internas)
+    if _REINTENTAR.intersection(e["avisos"]):
+        return False
     if e["estado"] in ("ok", "parcial"):
         return e["md"] == md and (_dentro(destino, origen, md) or Path("/-")).is_file()
-    return e["md"] is None and not _REINTENTAR.intersection(e["avisos"])
+    return e["md"] is None
 
 
 _REINTENTAR = frozenset(
-    {"escritura_fallida", "requiere_libreoffice", "ocr_no_disponible", "arranque_fallido", "sin_espacio_temporal", "requiere_7zip"}
+    {"escritura_fallida", "requiere_libreoffice", "ocr_no_disponible", "ocr_imagenes_incompleto",
+     "arranque_fallido", "sin_espacio_temporal", "requiere_7zip"}
 )
 
 

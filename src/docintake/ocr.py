@@ -25,12 +25,23 @@ import signal
 import subprocess
 import tempfile
 from collections.abc import Sequence
+from contextvars import ContextVar
 from pathlib import Path
 
 from docintake import doctor
 from docintake.aislamiento import _TASKKILL
 
 IDIOMAS = "spa+eng"
+_TOPE_CONSULTA = ContextVar("_TOPE_CONSULTA", default=15.0)
+
+
+def _disponible_en(segundos: float) -> bool:
+    # Acotar el primer sondeo sin cambiar la clave de cache que reutiliza ocr_pdf.
+    token = _TOPE_CONSULTA.set(min(15.0, segundos))
+    try:
+        return ocr_disponible()
+    finally:
+        _TOPE_CONSULTA.reset(token)
 
 
 @functools.lru_cache(maxsize=8)
@@ -38,7 +49,7 @@ def _idiomas(ruta_path: str, tessdata_prefix: str | None = None) -> frozenset[st
     """Idiomas de Tesseract para ese PATH y ese TESSDATA_PREFIX (una sola consulta por proceso y
     combinacion: si el instalador cambia TESSDATA_PREFIX, se vuelve a consultar), o None si no se
     pueden listar."""
-    return doctor._listar_idiomas(15)
+    return doctor._listar_idiomas(_TOPE_CONSULTA.get())
 
 
 def _consultar() -> frozenset[str] | None:

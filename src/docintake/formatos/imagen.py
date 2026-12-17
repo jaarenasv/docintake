@@ -66,12 +66,28 @@ def _a_modo_pdf(im):
     return im.convert("RGB")
 
 
-def _a_pdf(datos: bytes, limites: Limites) -> tuple[str, bytes | None, int]:
+def _unir_paginas(paginas: list[bytes]) -> bytes:
+    import pypdfium2 as pdfium
+
+    if len(paginas) == 1:
+        return paginas[0]
+    destino = pdfium.PdfDocument.new()
+    for pdf in paginas:
+        fuente = pdfium.PdfDocument(pdf)
+        destino.import_pages(fuente)
+        fuente.close()
+    salida = io.BytesIO()
+    destino.save(salida)
+    destino.close()
+    return salida.getvalue()
+
+
+def _a_pdf(datos: bytes, limites: Limites, *, primera: bool = False) -> tuple[str, bytes | None, int]:
     """("ok", pdf, total_cuadros) | ("imagen_grande"|"imagen_corrupta", None, 0).
 
+    Con primera=True se trata la imagen incrustada como una sola pagina.
     Solo se convierten los primeros `limites.pdf_paginas` cuadros; `total_cuadros` es el real.
     """
-    import pypdfium2 as pdfium
     from PIL import Image, ImageOps
 
     anterior = Image.MAX_IMAGE_PIXELS
@@ -79,7 +95,7 @@ def _a_pdf(datos: bytes, limites: Limites) -> tuple[str, bytes | None, int]:
     try:
         with Image.open(io.BytesIO(datos)) as im:
             # solo el TIFF es de varias paginas; MPO (varias vistas) y APNG (animacion) no.
-            total = max(1, getattr(im, "n_frames", 1)) if im.format == "TIFF" else 1
+            total = max(1, getattr(im, "n_frames", 1)) if not primera and im.format == "TIFF" else 1
             procesar = min(total, limites.pdf_paginas)
             for n in range(total):  # solo cabeceras: seek no decodifica los pixeles
                 im.seek(n)
@@ -95,17 +111,7 @@ def _a_pdf(datos: bytes, limites: Limites) -> tuple[str, bytes | None, int]:
                 cuadro.save(buf, format="PDF", resolution=dpi, quality=95)
                 paginas.append(buf.getvalue())
                 del cuadro
-        if len(paginas) == 1:
-            return "ok", paginas[0], total
-        destino = pdfium.PdfDocument.new()
-        for pdf in paginas:
-            fuente = pdfium.PdfDocument(pdf)
-            destino.import_pages(fuente)
-            fuente.close()
-        salida = io.BytesIO()
-        destino.save(salida)
-        destino.close()
-        return "ok", salida.getvalue(), total
+        return "ok", _unir_paginas(paginas), total
     except Exception:  # noqa: BLE001 - datos rotos o truncados; sin detalle del documento
         return "imagen_corrupta", None, 0
     finally:

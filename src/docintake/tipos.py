@@ -24,6 +24,7 @@ class Limites:
     comprimido_entrada_bytes: int = 500 * 2**20  # tamano del propio comprimido (.zip/.rar/.7z/.tar/.gz/.bz2/.tgz/.tbz2)
     comprimido_bytes: int = 2 * 2**30  # total descomprimido
     comprimido_archivos: int = 5_000  # numero de entradas
+    imagenes_ocr: int = 50
 
     def __post_init__(self) -> None:
         for campo in fields(self):
@@ -31,8 +32,9 @@ class Limites:
             maximo = campo.default
             if isinstance(valor, bool) or not isinstance(valor, int):
                 raise ValueError(f"{campo.name} debe ser un entero")
-            if valor <= 0:
-                raise ValueError(f"{campo.name} debe ser mayor que 0")
+            minimo = 0 if campo.name == "imagenes_ocr" else 1
+            if valor < minimo:
+                raise ValueError(f"{campo.name} debe ser al menos {minimo}")
             if valor > maximo:
                 raise ValueError(f"{campo.name} no puede superar {maximo}")
 

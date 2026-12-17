@@ -114,3 +114,12 @@ def test_resultado_json_sin_metadatos_devuelve_none():
     del d["procedencia"]["metadatos"]
     r2 = Resultado.from_json(d)
     assert r2.procedencia.metadatos is None
+
+
+def test_limites_imagenes_ocr():
+    assert Limites().imagenes_ocr == 50
+    Limites(imagenes_ocr=0)
+    Limites(imagenes_ocr=50)
+    for valor in (51, -1, False, 1.5):
+        with pytest.raises(ValueError):
+            Limites(imagenes_ocr=valor)
