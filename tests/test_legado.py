@@ -181,3 +181,8 @@ def test_doc_real(tmp_path):
     assert "contenido real convertido por LibreOffice" in r.markdown
     # LibreOffice reescribe el perfil al salir: si acepto la configuracion, sigue ahi.
     assert _seguridad(tmp_path / "perfil" / "user" / "registrymodifications.xcu") == ESPERADO
+
+
+def test_soffice_relativo_se_ignora(monkeypatch):
+    monkeypatch.setenv("DOCINTAKE_SOFFICE", "soffice")
+    assert buscar_soffice() is None

@@ -40,10 +40,11 @@ def _en_path(nombre: str) -> str | None:
 
 def buscar_soffice() -> str | None:
     """`DOCINTAKE_SOFFICE` (vacia: ninguno); en Windows, la carpeta de instalacion estandar; despues
-    `soffice` o `libreoffice` en las carpetas absolutas del PATH."""
+    `soffice` o `libreoffice` en las carpetas absolutas del PATH. Una `DOCINTAKE_SOFFICE` que no es
+    ruta absoluta se ignora (como si no hubiera LibreOffice)."""
     elegido = os.environ.get("DOCINTAKE_SOFFICE")
     if elegido is not None:
-        return elegido or None
+        return elegido if elegido and os.path.isabs(elegido) else None
     if os.name == "nt":
         for var in ("ProgramFiles", "ProgramFiles(x86)"):
             raiz = os.environ.get(var)

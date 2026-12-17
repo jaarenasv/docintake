@@ -50,10 +50,11 @@ class _Falla(Exception):
 
 def buscar_7zip() -> str | None:
     """Busca 7-Zip: `DOCINTAKE_7Z` (vacia = ninguno); en Windows `NanaZipC` en el PATH y
-    `7-Zip\\7z.exe` en Program Files; despues `7zz` y `7z` en el PATH."""
+    `7-Zip\\7z.exe` en Program Files; despues `7zz` y `7z` en el PATH. Una `DOCINTAKE_7Z` que no es
+    ruta absoluta se ignora (como si no hubiera 7-Zip): no se resuelve contra el directorio actual."""
     elegido = os.environ.get("DOCINTAKE_7Z")
     if elegido is not None:
-        return elegido or None
+        return elegido if elegido and os.path.isabs(elegido) else None
     if os.name == "nt":
         ruta = _en_path("NanaZipC")
         if ruta:

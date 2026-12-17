@@ -215,7 +215,7 @@ CLI: `python -m docintake convertir bases.zip --salida out` uses `convertir_comp
 line per file like a folder; `--json` prints the manifest.
 
 .zip uses the Python standard library (`zipfile`), no external program. .rar and .7z need 7-Zip:
-docintake looks for `DOCINTAKE_7Z` (empty turns it off); on Windows `NanaZipC` in `PATH` then
+docintake looks for `DOCINTAKE_7Z` (an absolute path; empty turns it off, a relative path is ignored); on Windows `NanaZipC` in `PATH` then
 `7-Zip\7z.exe` in Program Files; then `7zz` and `7z` in the absolute folders of `PATH` (never the
 current folder). Install: Windows `winget install 7zip.7zip`; macOS `brew install sevenzip`; Debian/Ubuntu
 `sudo apt-get install 7zip 7zip-rar` (on Debian `7zip-rar` is in non-free; without it .rar do not open).
@@ -269,7 +269,7 @@ non-existent pages) raises `ValueError`.
 `.docx`, `.xlsx` or `.pptx`, then as usual, and the result carries `convertido_con_libreoffice`.
 docintake looks for LibreOffice in the standard Windows install folder, then for `soffice` or
 `libreoffice` in the absolute folders of `PATH` (never the current folder; on Windows only an
-`.exe`); the `DOCINTAKE_SOFFICE` variable points to another binary (empty turns it off). A `.doc`
+`.exe`); the `DOCINTAKE_SOFFICE` variable points to another binary by absolute path (empty turns it off, a relative path is ignored). A `.doc`
 with a password does not open: it comes out `no_soportado` + `conversion_fallida`. LibreOffice runs inside the isolated child, with its own profile in the private
 working folder and within the same time cap. That profile turns off what a hostile document could use: active OLE content and DDE, links from untrusted documents, and macros.
 

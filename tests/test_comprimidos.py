@@ -345,3 +345,9 @@ def test_7z_falso_carpeta_con_otras_mayusculas(tmp_path: Path, monkeypatch: pyte
     assert res.aviso is None
     assert res.archivos == ["Dir/a.txt", "Dir/b.txt"]
     assert res.omitidos == {}
+
+
+@pytest.mark.parametrize("valor", ["7z.exe", "bin/7z", "   ", '"C:/x/7z.exe"'])
+def test_7z_relativo_se_ignora(monkeypatch, valor):
+    monkeypatch.setenv("DOCINTAKE_7Z", valor)
+    assert buscar_7zip() is None

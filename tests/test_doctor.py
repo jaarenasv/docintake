@@ -299,3 +299,17 @@ def test_detalle_nombra_nanazip(bin_falso, tmp_path, monkeypatch):
     c = _por_nombre(d)["7zip"]
     assert c.estado == "ok"
     assert "NanaZip 7.0" in c.detalle
+
+
+def test_doctor_explica_variable_relativa(monkeypatch):
+    monkeypatch.setenv("DOCINTAKE_7Z", "7z.exe")
+    c = {x.nombre: x for x in diagnosticar().componentes}["7zip"]
+    assert c.estado == "opcional_falta"
+    assert c.detalle == "DOCINTAKE_7Z ignored: not an absolute path"
+
+
+def test_doctor_explica_soffice_relativo(monkeypatch):
+    monkeypatch.setenv("DOCINTAKE_SOFFICE", "soffice")
+    c = {x.nombre: x for x in diagnosticar().componentes}["libreoffice"]
+    assert c.estado == "opcional_falta"
+    assert c.detalle == "DOCINTAKE_SOFFICE ignored: not an absolute path"
