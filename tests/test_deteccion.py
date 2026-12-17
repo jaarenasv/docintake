@@ -97,3 +97,7 @@ def test_ultima_linea_cortada_por_la_muestra_no_cuenta():
     assert len(datos) > 64 * 1024
     assert b"," not in datos[2 * len(fila) : 64 * 1024]
     assert detectar_tipo(datos) == "csv"
+
+
+def test_rtf_por_firma():
+    assert detectar_tipo(rb"{\rtf1\ansi Hola}") == "rtf"

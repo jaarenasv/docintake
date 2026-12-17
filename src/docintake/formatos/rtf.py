@@ -10,14 +10,83 @@ from docintake.registro import Contexto, Conversion, registrar
 from docintake.tipos import Tramo
 
 _ANSICPG = re.compile(rb"\\ansicpg(\d{3,5})")
-_PICT = re.compile(rb"\\pict(?![a-zA-Z])")
+_BIN = re.compile(rb"\\bin(\d+)")
+_CONTROL = re.compile(rb"\\([a-zA-Z]+)(-?\d+)? ?")
+_UC_SIN_ARG = re.compile(r"\\uc(?![-\d])")
+_U_FUERA_DE_RANGO = re.compile(r"\\u-?\d{7,}\??")
 _MIN_ALNUM = 20
+# Copias de respaldo que Word escribe junto a cada imagen: no son imagenes distintas.
+_COPIAS = (b"nonshppict", b"shprslt")
+
+
+def _imagenes(datos: bytes) -> list[tuple[int, int]]:
+    """Tramos (inicio, fin) de los grupos con `\\pict` que son imagenes distintas.
+
+    Recorre las llaves respetando escapes (`\\\\`, `\\{`, `\\}`) y los `\\binN`; ignora los `\\pict` que
+    estan dentro de `\\nonshppict` o `\\shprslt` (copias) y no cuenta un `\\\\pict` escapado."""
+    n = len(datos)
+    i, profundidad = 0, 0
+    copia = None  # profundidad del grupo de copia en que estamos
+    abiertos: list[tuple[int, int]] = []  # (profundidad, inicio) de picts abiertos
+    salida: list[tuple[int, int]] = []
+    while i < n:
+        c = datos[i : i + 1]
+        if c == b"{":
+            profundidad += 1
+            i += 1
+        elif c == b"}":
+            if abiertos and abiertos[-1][0] == profundidad:
+                salida.append((abiertos.pop()[1], i + 1))
+            if copia == profundidad:
+                copia = None
+            profundidad -= 1
+            i += 1
+        elif c == b"\\":
+            m = _CONTROL.match(datos, i)
+            if m is None:  # escape de un solo caracter: \\ \{ \} \' etc.
+                i += 2
+                continue
+            nombre = m.group(1)
+            if nombre in _COPIAS and copia is None:
+                copia = profundidad
+            elif nombre == b"pict" and copia is None:
+                abiertos.append((profundidad, i))
+            elif nombre == b"bin" and m.group(2):
+                i = m.end() + int(m.group(2))
+                continue
+            i = m.end()
+        else:
+            i += 1
+    # picts sin cerrar (RTF truncado): llegan hasta el final
+    salida.extend((ini, n) for _, ini in abiertos)
+    return salida
+
+
+def _sin_imagenes(rtf: str) -> str:
+    """Quita los grupos `\\pict` (y los `\\bin` inutilizables) para reintentar con striprtf."""
+    datos = rtf.encode("latin-1", errors="replace")
+    trozos, pos = [], 0
+    for ini, fin in sorted(_imagenes(datos)):
+        if ini >= pos:
+            trozos.append(datos[pos:ini])
+            pos = fin
+    trozos.append(datos[pos:])
+    return b"".join(trozos).decode("latin-1")
 
 
 def rtf_a_texto(rtf: str, codificacion: str = "cp1252") -> str:
-    """Texto plano de un RTF ya decodificado (ASCII con escapes). `codificacion` solo rige
-    si el RTF no declara `\\ansicpgNNNN` (striprtf da prioridad a la declarada)."""
-    return rtf_to_text(rtf, encoding=codificacion, errors="replace")
+    """Texto plano de un RTF ya decodificado (ASCII con escapes). Nunca lanza: si striprtf
+    falla con un RTF mal formado, reintenta sin imagenes y sin tokens invalidos; si aun asi
+    falla, devuelve "". `codificacion` solo rige si el RTF no declara `\\ansicpgNNNN`."""
+    try:
+        return rtf_to_text(rtf, encoding=codificacion, errors="replace")
+    except (ValueError, TypeError, OverflowError, LookupError, IndexError):
+        pass
+    limpio = _U_FUERA_DE_RANGO.sub("", _UC_SIN_ARG.sub("", _sin_imagenes(rtf)))
+    try:
+        return rtf_to_text(limpio, encoding=codificacion, errors="replace")
+    except (ValueError, TypeError, OverflowError, LookupError, IndexError):
+        return ""
 
 
 def _codificacion(datos: bytes) -> str:
@@ -33,7 +102,7 @@ def _codificacion(datos: bytes) -> str:
 
 
 def convertir_rtf(datos: bytes, contexto: Contexto) -> Conversion:
-    imagenes = len(_PICT.findall(datos))
+    imagenes = len(_imagenes(datos))
     texto = rtf_a_texto(datos.decode("latin-1"), _codificacion(datos)).strip()
     avisos = [f"imagenes_no_extraidas:{imagenes}"] if imagenes else []
     hay_texto = sum(c.isalnum() for c in texto) >= _MIN_ALNUM
