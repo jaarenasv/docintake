@@ -554,9 +554,13 @@ def test_segunda_corrida_mismo_modo_reutiliza_no_reescribe(tmp_path):
     assert {p: p.stat().st_mtime_ns for p in d.rglob("*.md")} == mt
 
 
-def test_reintento_en_carpeta(tmp_path):
+@pytest.mark.parametrize("aviso, esperado", [
+    ("ocr_imagenes_incompleto", "ok"),
+    ("ocr_no_disponible", "parcial"),
+])
+def test_reintento_en_carpeta(tmp_path, aviso, esperado):
     o, d = _origen(tmp_path), tmp_path / "destino"
     m = convertir_carpeta(o, d)
-    m["archivos"]["a.csv"].update(estado="parcial", avisos=["ocr_imagenes_incompleto"])
+    m["archivos"]["a.csv"].update(estado="parcial", avisos=[aviso])
     (d / "manifiesto.json").write_text(json.dumps(m), encoding="utf-8")
-    assert convertir_carpeta(o, d)["archivos"]["a.csv"]["estado"] == "ok"
+    assert convertir_carpeta(o, d)["archivos"]["a.csv"]["estado"] == esperado

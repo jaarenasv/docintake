@@ -48,8 +48,9 @@ def leer(imagenes: list[bytes], contexto: Contexto) -> Lectura:
             continue
         try:
             restante = fin - time.monotonic()
-            if restante <= 0 or not ocr._disponible_en(restante):
-                if time.monotonic() >= fin:
+            disponible = ocr._disponible_en(restante) if restante > 0 else None
+            if not disponible:
+                if disponible is None or time.monotonic() >= fin:
                     lectura.incompleto = True
                 else:
                     lectura.avisos.append("ocr_no_disponible")
@@ -84,7 +85,14 @@ def reemplazar(md: str, marcador: str, textos: dict[int, str]) -> str:
     for n, parte in enumerate(partes[1:], 1):
         if n in textos:
             texto = "\n> ".join(textos[n].splitlines())
+            anterior = partes[n - 1]
+            if anterior and not anterior.endswith("\n"):
+                salida.append("\n\n")
+            elif not anterior and n > 1 and n - 1 not in textos:
+                salida.append("\n\n")
             salida.append(f"> [imagen {n}] {texto}")
+            if not parte.startswith("\n") and (parte or n < len(partes) - 1):
+                salida.append("\n\n")
         else:
             salida.append("[imagen]")
         salida.append(parte)

@@ -93,7 +93,9 @@ def _a_pdf(datos: bytes, limites: Limites, *, primera: bool = False) -> tuple[st
     anterior = Image.MAX_IMAGE_PIXELS
     Image.MAX_IMAGE_PIXELS = None  # el tope propio manda; Pillow no debe lanzar por tamano
     try:
-        with Image.open(io.BytesIO(datos)) as im:
+        with Image.open(
+            io.BytesIO(datos), formats=["PNG", "JPEG", "TIFF", "GIF", "BMP", "WEBP"]
+        ) as im:
             # solo el TIFF es de varias paginas; MPO (varias vistas) y APNG (animacion) no.
             total = max(1, getattr(im, "n_frames", 1)) if not primera and im.format == "TIFF" else 1
             procesar = min(total, limites.pdf_paginas)

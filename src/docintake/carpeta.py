@@ -301,11 +301,11 @@ def _resultado_final(
         return False
     if _es_expandido(e):
         return True  # sus internas se revisan aparte (_Corrida._internas)
-    if _REINTENTAR.intersection(e["avisos"]):
+    if "ocr_imagenes_incompleto" in e["avisos"]:
         return False
     if e["estado"] in ("ok", "parcial"):
         return e["md"] == md and (_dentro(destino, origen, md) or Path("/-")).is_file()
-    return e["md"] is None
+    return e["md"] is None and not _REINTENTAR.intersection(e["avisos"])
 
 
 _REINTENTAR = frozenset(

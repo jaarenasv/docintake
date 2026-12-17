@@ -52,12 +52,17 @@ def _una_seccion(texto: str, estado="ok", avisos: list[str] | None = None, metad
 
 
 def _decodificar_imagen(uri: str, tope: int) -> bytes:
-    tipo, _, carga = uri.partition(",")
-    tipo = tipo.lower()
-    if not tipo.startswith("image/") or not tipo.endswith(";base64"):
+    maximo = 4 * ((tope + 2) // 3)
+    coma = uri.find(",", 0, 32)
+    if coma < 0 or len(uri) - coma - 1 > maximo + 128:
         return b""
-    carga = "".join(carga.partition(' "')[0].split())
-    if len(carga) > 4 * ((tope + 2) // 3):
+    if uri[:coma].lower() not in {
+        "image/png;base64", "image/jpeg;base64", "image/jpg;base64", "image/gif;base64",
+        "image/bmp;base64", "image/webp;base64", "image/tiff;base64",
+    }:
+        return b""
+    carga = "".join(uri[coma + 1:].partition(' "')[0].split())
+    if len(carga) > maximo:
         return b""
     try:
         datos = base64.b64decode(carga, validate=True)

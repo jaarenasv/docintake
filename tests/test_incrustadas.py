@@ -1,5 +1,6 @@
 import io
 
+import pytest
 from ocr_falso import aislar, quitar, textos
 from PIL import Image
 
@@ -55,7 +56,7 @@ def test_indices_con_huecos(falsos, monkeypatch):
     texto = "Cuadro de cantidades partida 3.1"
     textos(monkeypatch, p1=texto)
     lectura = leer([b"basura", _png()], Contexto(Limites()))
-    assert reemplazar("@@ @@", "@@", lectura.textos) == f"[imagen] > [imagen 2] {texto}"
+    assert reemplazar("@@ @@", "@@", lectura.textos) == f"[imagen] \n\n> [imagen 2] {texto}"
 
 
 def test_decodificacion_acotada():
@@ -74,3 +75,82 @@ def test_consulta_de_idiomas_respeta_plazo(falsos, monkeypatch):
     monkeypatch.setattr(doctor, "_listar_idiomas", plazos.append)
     leer([_png()], Contexto(Limites(segundos=8)))
     assert len(plazos) == 1 and 0 < plazos[0] <= 6
+
+
+@pytest.mark.parametrize("mime", ["postscript", "png"])
+def test_eps_no_llega_al_plugin(monkeypatch, mime):
+    import base64
+
+    from PIL import EpsImagePlugin
+
+    from docintake.formatos.markitdown_ import convertir_html
+
+    def prohibido(*args, **kwargs):
+        pytest.fail("Se intento abrir EPS")
+
+    monkeypatch.setattr(EpsImagePlugin.EpsImageFile, "_open", prohibido)
+    monkeypatch.setattr(EpsImagePlugin, "Ghostscript", prohibido)
+    eps = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 30 30\n%%EndComments\nshowpage\n"
+    uri = f"image/{mime};base64,{base64.b64encode(eps).decode()}"
+    html = f'<html><body>Cuerpo<img src="data:{uri}"></body></html>'
+    r = convertir_html(html.encode(), Contexto(Limites()))
+    assert r.estado in ("ok", "parcial") and "[imagen]" in r.tramos[0].texto
+
+
+@pytest.mark.parametrize("ext", ["html", "docx"])
+def test_cita_separa_texto_en_linea(monkeypatch, ext):
+    import base64
+
+    from docx import Document
+
+    from docintake.formatos import markitdown_
+
+    texto = "Plano de planta escala 1:100 nivel 2"
+    monkeypatch.setattr("docintake.ocr._disponible_en", lambda s: True)
+    monkeypatch.setattr("docintake.ocr.ocr_pdf", lambda *a, **kw: {1: texto})
+    contexto = Contexto(Limites())
+    if ext == "html":
+        uri = base64.b64encode(_png()).decode()
+        html = f'<html><body><p>Antes<img src="data:image/png;base64,{uri}">Luego</p></body></html>'
+        r = markitdown_.convertir_html(html.encode(), contexto)
+    else:
+        doc = Document()
+        p = doc.add_paragraph("Antes")
+        p.add_run().add_picture(io.BytesIO(_png()))
+        p.add_run("Luego")
+        buf = io.BytesIO()
+        doc.save(buf)
+        r = markitdown_.convertir_docx(buf.getvalue(), contexto)
+    assert f"Antes\n\n> [imagen 1] {texto}\n\nLuego" in r.tramos[0].texto
+
+
+def test_sondeo_acotado_fallido_no_se_guarda(falsos, monkeypatch):
+    from docintake import doctor, ocr
+
+    plazos = []
+
+    def listar(segundos):
+        plazos.append(segundos)
+        return None if segundos < 15 else frozenset(("spa", "eng"))
+
+    monkeypatch.setattr(doctor, "_listar_idiomas", listar)
+    assert not ocr._disponible_en(0.01)
+    assert ocr._disponible_en(15)
+    assert plazos == [0.01, 15]
+
+
+def test_sondeo_inconcluso_marca_lectura_incompleta(falsos, monkeypatch):
+    from docintake import doctor
+    from docintake.formatos.incrustadas import avisos_y_estado, leer
+
+    monkeypatch.setattr(doctor, "_listar_idiomas", lambda s: None)
+    lectura = leer([_png()], Contexto(Limites(segundos=8)))
+    _, avisos = avisos_y_estado(lectura, 1, "Cuerpo")
+    assert "ocr_imagenes_incompleto" in avisos and "ocr_no_disponible" not in avisos
+
+
+def test_rechaza_carga_cruda_excesiva_y_mime_no_admitido():
+    from docintake.formatos.markitdown_ import _decodificar_imagen
+
+    assert not _decodificar_imagen("image/png;base64," + " " * 10000 + "YWJj", 3)
+    assert not _decodificar_imagen("image/postscript;base64,YWJj", 3)
