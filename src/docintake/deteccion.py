@@ -23,14 +23,16 @@ COMPRIMIDOS = frozenset({"zip", "rar", "7z"})
 
 
 def detectar_tipo(datos: bytes, extension: str = "") -> str:
-    """Devuelve pdf|docx|xlsx|pptx|eml|html|csv|imagen|ole|zip|rar|7z|zip_volumenes|desconocido.
+    """Devuelve pdf|docx|xlsx|pptx|eml|html|csv|texto|json|xml|imagen|ole|zip|rar|7z|zip_volumenes|desconocido.
     Nunca lanza: un
     documento mutado o raro es `desconocido`.
 
     Orden de deteccion:
     1. Firmas registradas (la mas larga primero) con ``datos.startswith``.
     2. Deteccion interna actual (PDF, ZIP/OOXML, OLE, imagenes, texto).
-    3. Si (2) da "desconocido" o un zip generico, la extension registrada manda.
+    3. Si (2) da "desconocido" (o csv con extension .json/.xml), `_tipo_texto` decide
+       texto/json/xml si los bytes son texto.
+    4. Si sigue "desconocido" o es un zip generico, la extension registrada manda.
     """
     try:
         return _detectar(datos, extension)
@@ -53,6 +55,8 @@ def _detectar_con(
 
     # 2) deteccion interna
     tipo = _detectar_interno(datos)
+    if (tipo == "desconocido" and not datos.startswith(b"PK")) or (tipo == "csv" and extension.lower() in (".json", ".xml")):
+        tipo = _tipo_texto(datos, extension)
     registrado = extensiones.get(extension.lower()) if extension else None
     # 3) extension registrada: si no se reconocio, o si es un zip generico (.odt, .epub, .kmz son
     # zip por dentro; sin esto un conversor registrado para ellos nunca correria).
@@ -83,6 +87,27 @@ def _detectar_interno(datos: bytes) -> str:
         return "html"
     if _es_csv(texto, cortado=len(datos) > _MUESTRA):
         return "csv"
+    return "desconocido"
+
+
+def _tipo_texto(datos: bytes, extension: str) -> str:
+    """texto|json|xml si los bytes decodifican como texto; si no, `desconocido`."""
+    muestra = _decodificar(datos[:_MUESTRA])
+    if muestra is None:
+        return "desconocido"
+    extension = extension.lower()
+    if extension == ".json":
+        return "json"
+    if extension == ".xml":
+        return "xml"
+    inicio = muestra.lstrip("﻿ \t\r\n")
+    if extension == "":
+        if inicio[:1] in ("{", "["):
+            return "json"
+        if inicio.startswith("<?xml"):
+            return "xml"
+    if extension in (".txt", ".md", ".log", ""):
+        return "texto"
     return "desconocido"
 
 

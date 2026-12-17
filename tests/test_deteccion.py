@@ -32,16 +32,20 @@ def test_detecta_por_firma(datos, esperado):
     assert detectar_tipo(datos) == esperado
 
 
-@pytest.mark.parametrize(
-    "datos", [b"", b"   \n", b"\n\n\t\r\n", b"\xef\xbb\xbf", b"hola mundo", b"\x00\x01\x02\xff"]
-)
-def test_vacio_o_sin_estructura_es_desconocido(datos):
-    assert detectar_tipo(datos) == "desconocido"
+def test_binario_sin_estructura_es_desconocido():
+    assert detectar_tipo(b"\x00\x01\x02\xff") == "desconocido"
+
+
+@pytest.mark.parametrize("datos", [b"", b"   \n", b"\n\n\t\r\n", b"\xef\xbb\xbf", b"hola mundo"])
+def test_vacio_o_texto_sin_estructura_es_texto(datos):
+    # Sin extension, lo que decodifica como texto es `texto` (el vacio da `sin_texto` al convertir).
+    assert detectar_tipo(datos) == "texto"
+    assert detectar_tipo(datos, ".bin") == "desconocido"
 
 
 def test_texto_con_cabecera_suelta_no_es_correo_ni_csv():
-    assert detectar_tipo(b"Subject: solo una\n") == "desconocido"
-    assert detectar_tipo(b"Nota: algo\nrazon, cosa\n") == "desconocido"
+    assert detectar_tipo(b"Subject: solo una\n") == "texto"
+    assert detectar_tipo(b"Nota: algo\nrazon, cosa\n") == "texto"
 
 
 def test_extension_no_importa():
@@ -71,7 +75,7 @@ def test_correo_con_cuerpo_html_es_eml():
 def test_html_solo_si_empieza_como_html():
     assert detectar_tipo(b"\xef\xbb\xbf\n <HTML><p>x</p></HTML>") == "html"
     assert detectar_tipo(b"a,b\n<html>,1\n") == "csv"
-    assert detectar_tipo(b"hola <html> mundo\notra linea\n") == "desconocido"
+    assert detectar_tipo(b"hola <html> mundo\notra linea\n") == "texto"
 
 
 def test_csv_con_campos_entrecomillados():
@@ -82,7 +86,7 @@ def test_csv_con_campos_entrecomillados():
 def test_prosa_de_dos_lineas_con_una_coma_no_es_csv():
     # Decision: una coma o punto y coma seguidos de espacio en TODAS las filas es prosa, no
     # separador; un CSV real casi nunca lleva espacio tras el separador.
-    assert detectar_tipo(b"Hola, mundo\nChao, amigo\n") == "desconocido"
+    assert detectar_tipo(b"Hola, mundo\nChao, amigo\n") == "texto"
     assert detectar_tipo(b"codigo,precio\n1,10\n") == "csv"
 
 
