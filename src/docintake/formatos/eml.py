@@ -103,6 +103,13 @@ def _convertir_adjunto(
     if len(datos) > limites.archivo_bytes:
         return "rechazado", [], []
     tipo = "eml" if forzar_eml else _tipo_adjunto(datos, extension, ctx)
+    if tipo == "msg":
+        from docintake.formatos import msg  # import tardio: msg usa este modulo
+
+        salida_msg = msg.mensaje_desde_bytes(datos, limites, registro_, ctx, profundidad + 1)
+        if salida_msg is not None:
+            return salida_msg
+        tipo = "ole"  # OLE con la cadena de un .msg pero sin serlo: un .doc, .xls...
     if tipo == "imagen" and registro_.get("imagen") is None:
         return "requiere_ocr", [], []
     if tipo == "eml":
@@ -153,7 +160,7 @@ def _mensaje(
         else:
             contenido = parte.get_payload(decode=True) or b""
             es_eml = False
-        if (es_eml or detectar_tipo(contenido) == "eml") and profundidad + 1 > limites.anidacion:
+        if (es_eml or detectar_tipo(contenido) in ("eml", "msg")) and profundidad + 1 > limites.anidacion:
             ctx["anidacion"] = True
             parcial = True
             continue
@@ -188,13 +195,18 @@ def _mensaje(
     return ("parcial" if parcial else "ok"), tramos, avisos
 
 
+def _nuevo_ctx(contexto: registro.Contexto) -> dict:
+    """Estado compartido por todo el arbol de un correo (contadores, plazo, carpeta de trabajo)."""
+    return {"vistos": 0, "omitidos": 0, "anidacion": False,
+            "fin": (contexto._fin if contexto._fin != math.inf
+                    else time.monotonic() + contexto.limites.segundos),
+            "trabajo": contexto.trabajo,
+            "deteccion": contexto._extra.get("deteccion")}  # fmt: skip
+
+
 def convertir_eml(datos: bytes, contexto: registro.Contexto) -> Conversion:
     registro_ = contexto._registro or dict(registro._CONVERSORES)
-    ctx = {"vistos": 0, "omitidos": 0, "anidacion": False,
-           "fin": (contexto._fin if contexto._fin != math.inf
-                   else time.monotonic() + contexto.limites.segundos),
-           "trabajo": contexto.trabajo,
-           "deteccion": contexto._extra.get("deteccion")}  # fmt: skip
+    ctx = _nuevo_ctx(contexto)
     estado, tramos, avisos = _mensaje(datos, contexto.limites, registro_, ctx, 1)
     if ctx["omitidos"]:
         avisos.append(f"adjuntos_omitidos:{ctx['omitidos']}")

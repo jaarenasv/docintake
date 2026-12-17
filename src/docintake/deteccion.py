@@ -12,6 +12,8 @@ from docintake import registro
 
 _IMAGEN = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"II*\x00", b"MM\x00*")
 _OLE = b"\xd0\xcf\x11\xe0"
+# Nombres de los streams de un .msg (UTF-16 dentro del directorio del contenedor).
+_MARCAS_MSG = tuple(n.encode("utf-16-le") for n in ("__substg1.0_", "__properties_version1.0"))
 _CABECERA = re.compile(rb"^[A-Za-z][A-Za-z0-9-]*:[ \t]")
 _CABECERAS_CORREO = {
     b"from", b"to", b"subject", b"date", b"received", b"mime-version", b"message-id",
@@ -23,7 +25,7 @@ COMPRIMIDOS = frozenset({"zip", "rar", "7z"})
 
 
 def detectar_tipo(datos: bytes, extension: str = "") -> str:
-    """Devuelve pdf|docx|xlsx|pptx|odt|ods|odp|eml|html|csv|rtf|texto|json|xml|imagen|ole|zip|rar|7z|zip_volumenes|desconocido.
+    """Devuelve pdf|docx|xlsx|pptx|odt|ods|odp|eml|html|csv|rtf|texto|json|xml|imagen|msg|ole|zip|rar|7z|zip_volumenes|desconocido.
     Nunca lanza: un
     documento mutado o raro es `desconocido`.
 
@@ -69,7 +71,7 @@ def _detectar_interno(datos: bytes) -> str:
     if datos[:1024].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-"):
         return "pdf"
     if datos.startswith(_OLE):
-        return "ole"
+        return "msg" if any(m in datos for m in _MARCAS_MSG) else "ole"
     if datos.startswith(_IMAGEN):
         return "imagen"
     if datos.startswith(b"Rar!\x1a\x07\x00") or datos.startswith(b"Rar!\x1a\x07\x01\x00"):

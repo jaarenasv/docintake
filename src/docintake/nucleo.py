@@ -25,7 +25,7 @@ _EXTENSIONES = {
     ".odt": "odt", ".ods": "ods", ".odp": "odp",
     ".txt": "texto", ".md": "texto", ".log": "texto", ".json": "json", ".xml": "xml",
     ".png": "imagen", ".jpg": "imagen", ".jpeg": "imagen", ".tif": "imagen", ".tiff": "imagen",
-    ".doc": "ole", ".xls": "ole", ".ppt": "ole",
+    ".doc": "ole", ".xls": "ole", ".ppt": "ole", ".msg": "msg",
     ".zip": "zip", ".rar": "rar", ".7z": "7z",
 }  # fmt: skip
 
@@ -121,7 +121,8 @@ def convertir(
                       "rechazado", ["archivo_grande"])  # fmt: skip
     avisos: list[str] = []
     esperado = _EXTENSIONES.get(ext) or registro._EXTENSIONES_REGISTRADAS.get(ext)
-    if esperado is not None and esperado != tipo:
+    if esperado is not None and esperado != tipo and {esperado, tipo} != {"msg", "ole"}:
+        # msg y ole comparten contenedor: un .doc con la cadena de un .msg (o al reves) no es un aviso
         avisos.append("extension_no_coincide")
 
     if tipo in COMPRIMIDOS:
