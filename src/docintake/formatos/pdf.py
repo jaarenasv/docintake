@@ -23,6 +23,9 @@ from __future__ import annotations
 
 import io
 import time
+from collections import Counter
+
+from docintake.formatos import titulos_pdf
 
 from docintake.metadatos import de_pdf
 from docintake.ocr import ocr_pdf
@@ -71,12 +74,32 @@ def _cobertura(pagina) -> float:
     return min(suma / area, 1.0)
 
 
-def _pagina(pagina) -> tuple[str, bool, bool, bool, bool]:
+def _distancia(texto, marcado, inicio):
+    # Mantener la separacion tambien al cambiar de pagina.
+    for antes, despues in zip(texto.split("\n"), marcado.split("\n"), strict=True):
+        inicio = 2 if antes != despues else max(0, inicio - 1)
+    return inicio
+
+
+def _medir(cuerpo, texto, frecuencias, avisos):
+    try:
+        return titulos_pdf.medir(cuerpo, texto, frecuencias)
+    except Exception:  # noqa: BLE001 - conservar el texto aunque fallen las fuentes
+        if "titulos_no_disponibles" not in avisos:
+            avisos.append("titulos_no_disponibles")
+        return []
+
+
+def _cuerpo(pagina, cajas):
+    return pagina.filter(lambda o: not _dentro(o, cajas)) if cajas else pagina
+
+
+def _pagina(pagina):
     """(Markdown de la pagina, sin_texto, hay_tabla_dudosa, con_imagen, escaneo): `escaneo` =
     imagenes que cubren >= la mitad de la pagina, aunque traiga texto (un sello)."""
     tablas = pagina.find_tables()
     cajas = [t.bbox for t in tablas]
-    cuerpo = pagina.filter(lambda o: not _dentro(o, cajas)) if cajas else pagina
+    cuerpo = _cuerpo(pagina, cajas)
     texto = (cuerpo.extract_text() or "").strip()
     partes = [texto] if texto else []
     dudosa = False
@@ -92,7 +115,7 @@ def _pagina(pagina) -> tuple[str, bool, bool, bool, bool]:
         or len(pagina.lines) + len(pagina.rects) + len(pagina.curves) >= _MIN_VECTORES
     )
     escaneo = len(pagina.images) > 0 and _cobertura(pagina) >= _COBERTURA_IMAGEN
-    return "\n\n".join(partes), sin_texto, dudosa, len(pagina.images) > 0, escaneo
+    return "\n\n".join(partes), sin_texto, dudosa, len(pagina.images) > 0, escaneo, texto, cajas, cuerpo
 
 
 def convertir_pdf(datos: bytes, contexto: Contexto) -> Conversion:
@@ -129,9 +152,24 @@ def convertir_pdf(datos: bytes, contexto: Contexto) -> Conversion:
         escaneos: dict[int, int] = {}  # pagina con texto pero mayormente imagen -> alnum extraidos
         aproximadas = False
         procesadas = min(total, contexto.limites.pdf_paginas)
+        indice = titulos_pdf.de_marcadores(pdf)
+        frecuencias = Counter()
+        medidas = {}
+        cuerpos = {}
+        inicio_titulo = 0
+        hay_titulos = False
         for n in range(1, procesadas + 1):
             try:
-                md, vacia, dudosa, con_imagen, escaneo = _pagina(pdf.pages[n - 1])
+                md, vacia, dudosa, con_imagen, escaneo, texto, cajas, cuerpo = _pagina(pdf.pages[n - 1])
+                if texto:
+                    cuerpos[n] = texto, cajas
+                    if indice:
+                        marcado = titulos_pdf.marcar(texto, indice.get(n, []), inicio=inicio_titulo)
+                        hay_titulos |= marcado != texto
+                        inicio_titulo = _distancia(texto, marcado, inicio_titulo)
+                        md = marcado + md[len(texto):]
+                    else:
+                        medidas[n] = _medir(cuerpo, texto, frecuencias, avisos)
             except Exception:  # noqa: BLE001 - una pagina rota no pierde el documento
                 sin_texto.append(n)
                 continue
@@ -147,6 +185,24 @@ def convertir_pdf(datos: bytes, contexto: Contexto) -> Conversion:
                 escaneos[n] = sum(c.isalnum() for c in md)
             if md:
                 tramos.append(Tramo(f"pagina:{n}", md))
+        if not hay_titulos:
+            # Si ningun titulo coincide, recuperar solo el cuerpo sin repetir find_tables.
+            if indice:
+                for n, (texto, cajas) in cuerpos.items():
+                    pagina = pdf.pages[n - 1]
+                    try:
+                        medidas[n] = _medir(_cuerpo(pagina, cajas), texto, frecuencias, avisos)
+                    finally:
+                        pagina.close()
+            base = titulos_pdf.mediana(frecuencias)
+            inicio_titulo = 0
+            for i, tramo in enumerate(tramos):
+                n = int(tramo.ref.split(":")[1])
+                if lineas := medidas.get(n):
+                    texto = cuerpos[n][0]
+                    marcado = "\n".join(titulos_pdf.por_tamano(lineas, base, inicio=inicio_titulo))
+                    inicio_titulo = _distancia(texto, marcado, inicio_titulo)
+                    tramos[i] = Tramo(tramo.ref, marcado + tramo.texto[len(texto):])
     leidas: list[int] = []
     if candidatas:
         # `fin`: plazo absoluto (reloj monotonico, compartido entre procesos en Linux) que pone
