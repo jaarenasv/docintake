@@ -314,10 +314,15 @@ def convertir_msg(datos: bytes, contexto: Contexto) -> Conversion:
     if ole is None:  # contenedor roto: solo un `.msg` declarado se da por ilegible
         return ilegible if contexto.extension == ".msg" else legado.convertir_ole(datos, contexto)
     try:
-        if not ole.exists(_PROPIEDADES):
-            ole.close()
-            # OLE con la cadena pero sin ser un correo: un .doc, .xls...
-            return legado.convertir_ole(datos, contexto)
+        es_correo = ole.exists(_PROPIEDADES)
+    except Exception:  # noqa: BLE001
+        es_correo = True
+    if not es_correo:
+        ole.close()
+        # OLE con la cadena pero sin ser un correo (un .doc, .xls...): camino ole normal, fuera
+        # del try de abajo para que una falla de ole no se disfrace de `msg_ilegible`.
+        return legado.convertir_ole(datos, contexto)
+    try:
         registro_ = contexto._registro or dict(registro._CONVERSORES)
         ctx = eml._nuevo_ctx(contexto)
         estado, tramos, avisos = _mensaje(
