@@ -9,8 +9,11 @@ no cuesta memoria. Corre en el hijo aislado; nunca registra texto del documento.
 
 from __future__ import annotations
 
+import functools
 import io
+import lzma
 import zipfile
+import zlib
 from collections.abc import Iterator
 from xml.etree.ElementTree import Element, ParseError
 
@@ -59,6 +62,16 @@ _NIVEL = _q("text", "outline-level")
 _FILAS_REP = _q("table", "number-rows-repeated")
 _COLS_REP = _q("table", "number-columns-repeated")
 _PAGINA = _q("draw", "page")
+_OMITIR = frozenset(
+    {_q("text", "tracked-changes"), _q("text", "changed-region")}
+)  # revisiones: texto borrado
+
+# Presupuesto de todo el documento para lo que se materializa por repeticion (columnas y filas no
+# vacias repetidas, filas vacias previas a contenido): unos 20 MiB de texto de celda. Los topes por
+# hoja (filas_hoja x MAX_COLUMNAS) no bastan: una celda larga repetida sobre varias hojas
+# multiplicaria un archivo diminuto. Agotado, se trunca con los avisos de filas/columnas.
+_PRESUPUESTO = 20 * 2**20
+_COSTO_CELDA = 3  # separador " | " de la tabla Markdown
 
 
 class _Estado:
@@ -67,6 +80,7 @@ class _Estado:
     def __init__(self) -> None:
         self.notas: list[str] = []
         self.imagenes = 0
+        self.restante = _PRESUPUESTO
 
 
 def _entero(valor: str | None, defecto: int = 1) -> int:
@@ -104,6 +118,8 @@ def _texto(el: Element, st: _Estado) -> str:
 def _parrafos(el: Element, st: _Estado) -> Iterator[str]:
     """Texto de cada parrafo o titulo bajo `el` (sin entrar en los parrafos)."""
     for hijo in el:
+        if hijo.tag in _OMITIR:
+            continue
         if hijo.tag in (_P, _H):
             t = _texto(hijo, st).strip()
             if t:
@@ -152,9 +168,13 @@ def _celdas(fila: Element, st: _Estado) -> tuple[list[str], bool]:
             break
         celdas.extend([""] * pend)
         pend = 0
-        n = min(rep, MAX_COLUMNAS - len(celdas))
+        costo = len(texto) + _COSTO_CELDA
+        n = min(rep, MAX_COLUMNAS - len(celdas), max(st.restante // costo, 0))
         trunc = trunc or rep > n
+        st.restante -= n * costo
         celdas.extend([texto] * n)
+        if n < rep:
+            break
     return celdas, trunc
 
 
@@ -183,11 +203,20 @@ def _tabla_filas(tabla: Element, st: _Estado, tope: int) -> tuple[list[list[str]
         if len(filas) + pend >= maximo:
             f_trunc = True
             break
+        if st.restante < pend * _COSTO_CELDA * len(celdas):
+            f_trunc = True
+            break
+        st.restante -= pend * _COSTO_CELDA * len(celdas)
         filas.extend([] for _ in range(pend))
         pend = 0
-        n = min(rep, maximo - len(filas))
+        # La primera copia de la fila ya se pago al leer sus celdas; las repetidas se pagan aqui.
+        costo = max(sum(len(c) + _COSTO_CELDA for c in celdas), 1)
+        n = min(rep, maximo - len(filas), 1 + max(st.restante // costo, 0))
         f_trunc = f_trunc or rep > n
+        st.restante -= (n - 1) * costo
         filas.extend(celdas for _ in range(n))
+        if n < rep:
+            break
     return filas, f_trunc, c_trunc
 
 
@@ -197,11 +226,14 @@ def _md_tabla(filas: list[list[str]]) -> str | None:
     return tabla_markdown(list(filas))[0]  # type: ignore[arg-type]
 
 
-
-def _recorrer(el: Element, st: _Estado, salida: list[tuple[str, str, int]], tope: int, avisos: set[str]) -> None:
+def _recorrer(
+    el: Element, st: _Estado, salida: list[tuple[str, str, int]], tope: int, avisos: set[str]
+) -> None:
     """Agrega a `salida` bloques (tipo, markdown, nivel de titulo) de los hijos de `el` en orden."""
     for hijo in el:
         tag = hijo.tag
+        if tag in _OMITIR:
+            continue
         if tag == _H:
             t = _texto(hijo, st).strip()
             if t:
@@ -241,20 +273,55 @@ def _raiz(datos: bytes, contexto: Contexto) -> Element | Conversion:
             try:
                 crudo = z.read("content.xml")
             except KeyError:
-                return Conversion(estado="no_soportado", tramos=[], avisos=["sin_content_xml"], paginas=None, hojas=None)
+                return Conversion(
+                    estado="no_soportado",
+                    tramos=[],
+                    avisos=["sin_content_xml"],
+                    paginas=None,
+                    hojas=None,
+                )
         return fromstring(crudo)
-    except (ParseError, DefusedXmlException, ValueError, zipfile.BadZipFile, OSError, RuntimeError, EOFError):
-        return Conversion(estado="no_soportado", tramos=[], avisos=["xml_invalido"], paginas=None, hojas=None)
+    except (
+        ParseError,
+        DefusedXmlException,
+        ValueError,
+        zipfile.BadZipFile,
+        OSError,
+        RuntimeError,
+        EOFError,
+        zlib.error,
+        lzma.LZMAError,
+        NotImplementedError,
+    ):
+        return Conversion(
+            estado="no_soportado", tramos=[], avisos=["xml_invalido"], paginas=None, hojas=None
+        )
 
 
 def _cuerpo(raiz: Element, nombre: str) -> Element | None:
     return raiz.find(f"{_q('office', 'body')}/{_q('office', nombre)}")
 
 
+def _protegido(fn):
+    """Un documento hostil (anidamiento de 100 000 niveles) no puede escapar como excepcion."""
+
+    @functools.wraps(fn)
+    def envuelto(datos: bytes, contexto: Contexto) -> Conversion:
+        try:
+            return fn(datos, contexto)
+        except RecursionError:
+            return Conversion(
+                estado="no_soportado", tramos=[], avisos=["xml_invalido"], paginas=None, hojas=None
+            )
+
+    return envuelto
+
+
 def _vacio(avisos: list[str]) -> Conversion:
     return Conversion(estado="no_soportado", tramos=[], avisos=avisos, paginas=None, hojas=None)
 
 
+@_protegido
 def convertir_odt(datos: bytes, contexto: Contexto) -> Conversion:
     raiz = _raiz(datos, contexto)
     if isinstance(raiz, Conversion):
@@ -265,10 +332,7 @@ def convertir_odt(datos: bytes, contexto: Contexto) -> Conversion:
     st = _Estado()
     items: list[tuple[str, str, int]] = []
     avisos: set[str] = set()
-    try:
-        _recorrer(cuerpo, st, items, contexto.limites.filas_hoja, avisos)
-    except RecursionError:
-        return _vacio(["xml_invalido"])
+    _recorrer(cuerpo, st, items, contexto.limites.filas_hoja, avisos)
     bloques: list[list[str]] = []
     actual: list[str] = []
     for tipo, md, nivel in items:
@@ -290,12 +354,17 @@ def convertir_odt(datos: bytes, contexto: Contexto) -> Conversion:
     if st.imagenes:
         lista.append(f"imagenes_no_extraidas:{st.imagenes}")
         if solo_imagenes:
-            return Conversion(estado="requiere_ocr", tramos=[], avisos=lista, paginas=None, hojas=None)
+            return Conversion(
+                estado="requiere_ocr", tramos=[], avisos=lista, paginas=None, hojas=None
+            )
     if not tramos:
         return _vacio(["sin_texto"])
-    return Conversion(estado="parcial" if lista else "ok", tramos=tramos, avisos=lista, paginas=None, hojas=None)
+    return Conversion(
+        estado="parcial" if lista else "ok", tramos=tramos, avisos=lista, paginas=None, hojas=None
+    )
 
 
+@_protegido
 def convertir_ods(datos: bytes, contexto: Contexto) -> Conversion:
     raiz = _raiz(datos, contexto)
     if isinstance(raiz, Conversion):
@@ -319,7 +388,11 @@ def convertir_ods(datos: bytes, contexto: Contexto) -> Conversion:
         if md:
             tramos.append(Tramo(f"hoja:{nombre}", md))
     return Conversion(
-        estado="parcial" if avisos else "ok", tramos=tramos, avisos=avisos, paginas=None, hojas=tuple(nombres)
+        estado="parcial" if avisos else "ok",
+        tramos=tramos,
+        avisos=avisos,
+        paginas=None,
+        hojas=tuple(nombres),
     )
 
 
@@ -329,12 +402,16 @@ def _pagina(pagina: Element, st: _Estado, tope: int, avisos: set[str]) -> tuple[
     resto: list[tuple[str, str, int]] = []
     notas: list[str] = []
     antes = st.imagenes
+    primera_nota = len(st.notas)
     for hijo in pagina:
         if hijo.tag == _NOTAS_PRES:
             notas.extend(_parrafos(hijo, st))
         else:
             destino = titulo if hijo.get(_CLASE) == "title" else resto
             _recorrer(_envolver(hijo), st, destino, tope, avisos)
+    notas.extend(
+        f"[{i}] {t}" for i, t in enumerate(st.notas[primera_nota:], start=primera_nota + 1) if t
+    )
     partes = [m for _, md, _ in titulo + resto if (m := md.replace(_IMAGEN, "").strip())]
     if notas:
         partes.append("Notas:\n" + "\n".join(notas))
@@ -347,6 +424,7 @@ def _envolver(hijo: Element) -> Element:
     return envoltorio
 
 
+@_protegido
 def convertir_odp(datos: bytes, contexto: Contexto) -> Conversion:
     raiz = _raiz(datos, contexto)
     if isinstance(raiz, Conversion):
@@ -359,21 +437,26 @@ def convertir_odp(datos: bytes, contexto: Contexto) -> Conversion:
     tramos: list[Tramo] = []
     sin_texto: list[int] = []
     paginas = cuerpo.findall(_PAGINA)
-    try:
-        for n, pagina in enumerate(paginas, start=1):
-            md, imagenes = _pagina(pagina, st, contexto.limites.filas_hoja, avisos)
-            if md:
-                tramos.append(Tramo(f"seccion:{n}", md))
-            elif imagenes:
-                sin_texto.append(n)
-    except RecursionError:
-        return _vacio(["xml_invalido"])
+    for n, pagina in enumerate(paginas, start=1):
+        md, imagenes = _pagina(pagina, st, contexto.limites.filas_hoja, avisos)
+        if md:
+            tramos.append(Tramo(f"seccion:{n}", md))
+        elif imagenes:
+            sin_texto.append(n)
     lista = sorted(avisos)
     if sin_texto:
         lista.append("diapositivas_sin_texto:[" + ",".join(map(str, sin_texto)) + "]")
     if not tramos and sin_texto:
-        return Conversion(estado="requiere_ocr", tramos=[], avisos=lista, paginas=len(paginas), hojas=None)
-    return Conversion(estado="parcial" if lista else "ok", tramos=tramos, avisos=lista, paginas=len(paginas), hojas=None)
+        return Conversion(
+            estado="requiere_ocr", tramos=[], avisos=lista, paginas=len(paginas), hojas=None
+        )
+    return Conversion(
+        estado="parcial" if lista else "ok",
+        tramos=tramos,
+        avisos=lista,
+        paginas=len(paginas),
+        hojas=None,
+    )
 
 
 registrar("odt", convertir_odt)

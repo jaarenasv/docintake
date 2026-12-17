@@ -36,12 +36,12 @@ def _odf(mimetype: str, content_xml: str) -> bytes:
 CONTENIDO_ODT = _doc(
     "<office:text>"
     '<text:h text:outline-level="1">Alcance</text:h>'
-    "<text:p>Texto con<text:s text:c=\"2\"/>espacios y una nota"
+    '<text:p>Texto con<text:s text:c="2"/>espacios y una nota'
     '<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation>'
     "<text:note-body><text:p>Texto de la nota</text:p></text:note-body></text:note>.</text:p>"
     "<text:list><text:list-item><text:p>uno</text:p></text:list-item>"
     "<text:list-item><text:p>dos</text:p></text:list-item></text:list>"
-    "<table:table table:name=\"T\">"
+    '<table:table table:name="T">'
     "<table:table-row><table:table-cell><text:p>A</text:p></table:table-cell>"
     "<table:table-cell><text:p>B</text:p></table:table-cell></table:table-row>"
     "<table:table-row><table:table-cell><text:p>1</text:p></table:table-cell>"
@@ -149,7 +149,6 @@ def test_odt_ya_no_se_expande_como_zip(tmp_path):
 # --- extras: seguridad y documentos danados ---
 
 
-
 def test_ods_columnas_repetidas_no_vacias_se_truncan():
     xml = _doc(
         '<office:spreadsheet><table:table table:name="H"><table:table-row>'
@@ -187,3 +186,107 @@ def test_ods_millon_de_filas_vacias_antes_de_contenido_se_trunca():
     r = convertir(_odf(ODS, xml), "a.ods")
     assert r.estado == "parcial" and "filas_truncadas:Precios" in r.avisos
     assert r.markdown.count("\n|") < 10
+
+
+def _corromper_content(datos: bytes) -> bytes:
+    with zipfile.ZipFile(io.BytesIO(datos)) as z:
+        info = z.getinfo("content.xml")
+        ini = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
+    b = bytearray(datos)
+    b[ini : ini + 8] = b"\xff" * 8
+    return bytes(b)
+
+
+def test_odf_deflate_corrupto_no_lanza():
+    for mime, nombre in ((ODT, "a.odt"), (ODS, "a.ods"), (ODP, "a.odp")):
+        r = convertir(_corromper_content(_odf(mime, CONTENIDO_ODT)), nombre)
+        assert r.estado == "no_soportado" and "xml_invalido" in r.avisos
+
+
+def _anidado(profundidad: int) -> str:
+    # atributos distintos por nivel: el zip no comprime 100:1 (si no, zipguard lo rechaza antes)
+    abre = "".join(f'<text:span text:style-name="s{i}">' for i in range(profundidad))
+    return abre + "x" + "</text:span>" * profundidad
+
+
+def test_odf_anidamiento_profundo_no_lanza():
+    n = 20_000
+    casos = (
+        (ODT, "a.odt", _doc(f"<office:text><text:p>{_anidado(n)}</text:p></office:text>")),
+        (
+            ODS,
+            "a.ods",
+            _doc(
+                '<office:spreadsheet><table:table table:name="H"><table:table-row><table:table-cell>'
+                f"<text:p>{_anidado(n)}</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet>"
+            ),
+        ),
+        (
+            ODP,
+            "a.odp",
+            _doc(
+                f"<office:presentation><draw:page><text:p>{_anidado(n)}</text:p></draw:page></office:presentation>"
+            ),
+        ),
+    )
+    for mime, nombre, xml in casos:
+        r = convertir(_odf(mime, xml), nombre)
+        assert r.estado == "no_soportado" and "xml_invalido" in r.avisos, nombre
+
+
+def _hoja_larga(nombre: str, texto: str, cols: int, filas: int) -> str:
+    return (
+        f'<table:table table:name="{nombre}"><table:table-row table:number-rows-repeated="{filas}">'
+        f'<table:table-cell table:number-columns-repeated="{cols}"><text:p>{texto}</text:p></table:table-cell>'
+        "</table:table-row></table:table>"
+    )
+
+
+def test_ods_celda_larga_repetida_no_amplifica_sin_limite():
+    texto = "y" * 2000
+    xml = _doc(
+        "<office:spreadsheet>"
+        + "".join(_hoja_larga(f"H{i}", texto, 1000, 20000) for i in range(3))
+        + "</office:spreadsheet>"
+    )
+    assert len(xml) < 10_000
+    r = convertir(_odf(ODS, xml), "a.ods")
+    assert r.estado == "parcial"
+    assert any(a.startswith(("filas_truncadas:", "columnas_truncadas:")) for a in r.avisos)
+    assert len(r.markdown) < 40 * 2**20
+
+
+def test_ods_presupuesto_de_documento_con_varias_hojas(monkeypatch):
+    from types import SimpleNamespace
+
+    from docintake.formatos import odf
+
+    monkeypatch.setattr(odf, "_PRESUPUESTO", 200_000)
+    xml = _doc(
+        "<office:spreadsheet>"
+        + "".join(_hoja_larga(f"H{i}", "z" * 100, 50, 500) for i in range(5))
+        + "</office:spreadsheet>"
+    )
+    c = odf.convertir_ods(_odf(ODS, xml), SimpleNamespace(limites=Limites()))
+    assert c.estado == "parcial"
+    assert sum(len(t.texto) for t in c.tramos) < 400_000
+
+
+def test_odt_ignora_cambios_registrados_borrados():
+    xml = _doc(
+        "<office:text><text:tracked-changes><text:changed-region><text:deletion><office:change-info/>"
+        "<text:p>Texto secreto borrado</text:p></text:deletion></text:changed-region></text:tracked-changes>"
+        "<text:p>Texto vigente del documento final</text:p></office:text>"
+    )
+    r = convertir(_odf(ODT, xml), "a.odt")
+    assert "vigente" in r.markdown and "secreto" not in r.markdown
+
+
+def test_odp_notas_al_pie_se_emiten():
+    xml = _doc(
+        "<office:presentation><draw:page><draw:frame><draw:text-box><text:p>Hola<text:note><text:note-citation>1"
+        "</text:note-citation><text:note-body><text:p>Pie de la diapositiva</text:p></text:note-body></text:note>"
+        "</text:p></draw:text-box></draw:frame></draw:page></office:presentation>"
+    )
+    r = convertir(_odf(ODP, xml), "a.odp")
+    assert "[1]" in r.markdown and "Pie de la diapositiva" in r.markdown
