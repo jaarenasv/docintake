@@ -170,6 +170,27 @@ fin)`.
 `xlsx`, `pptx`, `eml`, `html`, `csv`, `imagen`, `ole`, `texto`, `json`, `xml`, `rtf`, `odt`, `ods`,
 `odp`, `msg`, `tar`, `gz`, `bz2` or `desconocido`), without converting.
 
+### Metadata
+
+`convertir`, `convertir_carpeta` and `convertir_comprimido` accept `metadatos="basicos"`.
+On the command line use `--metadatos {ninguno,basicos,completos}`.
+
+| Mode | Available keys in `r.procedencia.metadatos` |
+|---|---|
+| `ninguno` | None (`None`). |
+| `basicos` (default) | `titulo`, `creado`, `modificado`, `idioma`. |
+| `completos` | The above plus `autor`, `ultimo_autor`, `empresa`, `remitente`. |
+
+Dates use ISO 8601. Control characters are removed, whitespace is normalized and each value is
+truncated to 300 characters. Empty values and invalid dates are omitted. If no keys remain,
+the result is `None` (`null` in JSON).
+
+**Personal data**. Only `completos` includes the four additional fields and the author of each
+DOCX comment when available.
+
+The manifest stores the mode in the top-level `metadatos` key and the values in each entry's
+`metadatos` key. Changing modes forces reconversion even for unchanged files.
+
 ### Folders
 
 ```python
@@ -179,10 +200,11 @@ m = convertir_carpeta(Path("origen"), Path("destino"), procesos=2)
 ```
 
 Writes `destino/<path>.md` for the files that came out `ok` or `parcial`, and
-`destino/manifiesto.json` (version, the `limites` of the run and, per file: `sha256`, `estado`, `avisos`, `md`). It is
-idempotent: it does not reconvert what keeps the same SHA-256 and version, except what depended on
-something missing or failed because of the environment (`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`,
-`arranque_fallido`, `sin_espacio_temporal`, `escritura_fallida`), which is retried. A `rechazado` entry is
+`destino/manifiesto.json` with the version, `limites` and metadata mode. Each entry contains
+`sha256`, `estado`, `avisos`, `md` and `metadatos`. When the SHA-256, version and mode match,
+existing Markdown is reused unless the entry carries `ocr_imagenes_incompleto`. Without Markdown,
+environment failures are retried (`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`,
+`arranque_fallido`, `sin_espacio_temporal`, `escritura_fallida`). A `rechazado` entry is
 also retried when the `limites` differ from the previous run (or the manifest has none). If the system
 temporary folder is `origen` or inside it, archives are extracted in a new `destino/.docintake-tmp-*` folder, removed at the end. Symbolic links and, on
 Windows, junctions and other name-surrogate reparse points are never followed (`enlace_simbolico`).
@@ -198,7 +220,8 @@ m = convertir_comprimido(Path("bases.zip"), Path("out"), procesos=2)
 ```
 
 Expands the archive into a private temporary folder and converts its contents like `convertir_carpeta`:
-writes `out/manifiesto.json` (version and, per internal path: `sha256`, `estado`, `avisos`, `md`).
+writes `out/manifiesto.json` with one entry per internal path
+(`sha256`, `estado`, `avisos`, `md`, `metadatos`).
 Keys are the internal paths of the archive. If the archive cannot be opened, the manifest has a single
 entry (the archive name) with its status and warning. Raises `ValueError` if the input is not zip, rar
 or 7z, or if it exceeds `comprimido_entrada_bytes`. Needs the `if __name__ == "__main__":` guard like
@@ -283,6 +306,30 @@ except RenderFallido as e:
 
 For pages that the text does not cover (drawings, scans). Misuse (`dpi` outside 1..300, empty or
 non-existent pages) raises `ValueError`.
+
+### PDF headings and DOCX blocks
+
+PDF headings come from bookmarks that match the text. If there are no bookmarks or none match,
+font size determines headings. Short lines can get `##` at 1.25 times the document's median font
+size and `#` at 1.6 times or more. Blocks keep their `pagina:<n>` references.
+
+In DOCX, after the optional `encabezado` block, each level 1 or 2 heading starts a `seccion:<n>`
+block. Text before the first heading gets its own block. `Notas:` (`notas`), `Comentarios:`
+(`comentarios`) and `pie` follow when present. Tracked changes appear as accepted (insertions
+kept and deletions omitted) with the warning `cambios_sin_aceptar`.
+
+### Embedded image OCR
+
+In DOCX, HTML, PPTX, ODT and ODP, recognized text appears as `> [imagen <n>] <texto>`. In a table
+it stays in the same cell as `[imagen <n>] <texto>`. With fewer than 20 alphanumeric characters,
+the image is marked `[imagen]` in retained blocks. OCR skips EMF, WMF and SVG.
+
+`Limites(imagenes_ocr=50)` limits OCR to the first 50 images per document by default. Set it to
+`0` to disable it. If OCR runs out of time and there is text, the result is `parcial` with
+`ocr_imagenes_incompleto`. `convertir_carpeta` retries the conversion on the next run.
+
+In PPTX, `contenido_no_extraido:[...]` flags missing charts or SmartArt, or unread images
+covering at least half a slide with text.
 
 ### Other formats
 
@@ -401,7 +448,7 @@ install command); they do not change the exit code, which still depends only on 
 Only `ok` and `parcial` carry Markdown: there are never half deliveries in the other statuses.
 
 How to read `parcial`: the Markdown is usable, but something was left out, and the warnings say
-what. `imagenes_no_extraidas:2` means two images became `[imagen]`; `paginas_sin_texto:[3,4]` means
+what. `imagenes_no_extraidas:2` means two images went unread; `paginas_sin_texto:[3,4]` means
 those pages need OCR or `renderizar_paginas`; `filas_truncadas:<sheet>` means the sheet was cut.
 Check `r.avisos` (or the line the command line prints) before trusting a `parcial` file as complete.
 
@@ -428,9 +475,15 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 | `columnas_truncadas:<sheet>` | The sheet was cut by columns. |
 | `formulas_sin_valor:<sheet>` | Formulas with no calculated value stored in the file. |
 | `diapositivas_sin_texto:[...]` | Slides without text. |
-| `contenido_no_extraido:[...]` | Slides with content that is not extracted (charts, SmartArt, or an image covering at least half the slide next to text). |
+| `contenido_no_extraido:[...]` | PPTX slides with missing content. |
 | `contenido_no_extraido:<sheet>` | XLSX: a sheet with no cells (e.g. a chart sheet); it is skipped and the workbook comes out `parcial`. |
-| `imagenes_no_extraidas:<n>` | DOCX/HTML with `n` embedded images: the Markdown carries `[imagen]` in their place (never base64). Images only: `requiere_ocr`; with text: `parcial`. |
+| `imagenes_no_extraidas:<n>` | Unread images. A presentation can still be `ok`. |
+| `ocr_imagenes:[...]` | Images with text recovered by OCR, numbered from 1. |
+| `ocr_imagenes_incompleto` | Time ran out before embedded image OCR could finish. |
+| `cambios_sin_aceptar` | DOCX with pending changes, treated as accepted. |
+| `parte_ilegible` | An unreadable or oversized auxiliary DOCX part was skipped. |
+| `docx_ilegible` | The DOCX could not be read (`no_soportado`). |
+| `titulos_no_disponibles` | PDF font measurement failed. The text is preserved. |
 | `sin_espacio_temporal` | The working directory could not be created (disk full or no permission): `rechazado`. |
 | `cuerpo_html_fallido` | The HTML body of an email could not be converted. |
 | `adjunto_<estado>:<n>` | Attachment `n` of an email came out with that status. |
@@ -486,6 +539,7 @@ raise `ValueError`.
 | `comprimido_entrada_bytes` | 500 MiB |
 | `comprimido_bytes` | 2 GiB |
 | `comprimido_archivos` | 5 000 |
+| `imagenes_ocr` | 50 (0 turns embedded-image OCR off) |
 
 If `convertir` receives a `Path` and the file exceeds `archivo_bytes`, it is rejected with a `stat`,
 without reading it: `procedencia.sha256` stays `""`.

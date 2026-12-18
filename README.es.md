@@ -173,6 +173,27 @@ fin)`.
 `xlsx`, `pptx`, `eml`, `html`, `csv`, `imagen`, `ole`, `texto`, `json`, `xml`, `rtf`, `odt`, `ods`,
 `odp`, `msg`, `tar`, `gz`, `bz2` o `desconocido`), sin convertir.
 
+### Metadatos
+
+`convertir`, `convertir_carpeta` y `convertir_comprimido` aceptan `metadatos="basicos"`.
+En la línea de comandos use `--metadatos {ninguno,basicos,completos}`.
+
+| Modo | Claves disponibles en `r.procedencia.metadatos` |
+|---|---|
+| `ninguno` | Ninguna (`None`). |
+| `basicos` (por defecto) | `titulo`, `creado`, `modificado`, `idioma`. |
+| `completos` | Las anteriores más `autor`, `ultimo_autor`, `empresa`, `remitente`. |
+
+Las fechas salen en formato ISO 8601. Se eliminan los caracteres de control, se normalizan los
+espacios y se corta cada valor a 300 caracteres. Se omiten los valores vacíos y las fechas
+inválidas. Si no queda ninguna clave, el resultado es `None` (`null` en JSON).
+
+**Datos personales**. Solo `completos` incluye los cuatro campos adicionales y el autor de cada
+comentario DOCX cuando está disponible.
+
+El manifiesto guarda el modo en la clave raíz `metadatos` y los valores en la clave `metadatos`
+de cada entrada. Cambiar de modo obliga a reconvertir incluso los archivos sin cambios.
+
 ### Carpetas
 
 ```python
@@ -182,10 +203,11 @@ m = convertir_carpeta(Path("origen"), Path("destino"), procesos=2)
 ```
 
 Escribe `destino/<ruta>.md` para los archivos `ok` y `parcial`, y `destino/manifiesto.json`
-(versión, los `limites` de la corrida y, por archivo: `sha256`, `estado`, `avisos`, `md`). Es idempotente: no reconvierte lo que
-mantiene sha-256 y versión, salvo lo que dependía de algo que faltaba o falló por el entorno
-(`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`, `arranque_fallido`, `sin_espacio_temporal`,
-`escritura_fallida`), que se reintenta. Una entrada `rechazado` también se reintenta si los `limites`
+con la versión, los `limites` y el modo de metadatos. Cada entrada lleva `sha256`, `estado`,
+`avisos`, `md` y `metadatos`. Si coinciden el SHA-256, la versión y el modo, se reutiliza el
+Markdown existente salvo con `ocr_imagenes_incompleto`. Sin Markdown se reintentan los fallos
+del entorno (`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`, `arranque_fallido`,
+`sin_espacio_temporal`, `escritura_fallida`). Se reintenta un `rechazado` si los `limites`
 difieren de la corrida anterior (o el manifiesto no los trae). Si la carpeta temporal del sistema es
 `origen` o está dentro, los comprimidos se extraen en una carpeta nueva `destino/.docintake-tmp-*`, que se borra al final. Nunca sigue enlaces simbólicos ni, en Windows, junctions ni otros
 reparse points que redirigen a otro nombre (`enlace_simbolico`). No toca `origen` y los nombres
@@ -201,7 +223,8 @@ m = convertir_comprimido(Path("bases.zip"), Path("out"), procesos=2)
 ```
 
 Expande el comprimido en una carpeta temporal privada y convierte su contenido como `convertir_carpeta`:
-escribe `out/manifiesto.json` (versión y, por ruta interna: `sha256`, `estado`, `avisos`, `md`).
+escribe `out/manifiesto.json` con una entrada por ruta interna
+(`sha256`, `estado`, `avisos`, `md`, `metadatos`).
 Las claves son las rutas internas del comprimido. Si el comprimido no se puede abrir, el manifiesto
 trae una sola entrada (el nombre del archivo) con su estado y aviso. Lanza `ValueError` si el origen
 no es zip, rar ni 7z, o si supera `comprimido_entrada_bytes`. Necesita la guarda
@@ -288,6 +311,32 @@ except RenderFallido as e:
 
 Para las páginas que el texto no cubre (planos, escaneos). El mal uso (`dpi` fuera de 1..300,
 páginas vacías o inexistentes) lanza `ValueError`.
+
+### Títulos en PDF y bloques de DOCX
+
+En PDF se buscan primero los títulos de los marcadores en el texto. Si ninguno coincide o no hay
+marcadores, se usa el tamaño de letra. Una línea corta puede recibir `##` a partir de 1,25 veces
+la mediana del documento y `#` a partir de 1,6 veces. Los bloques siguen siendo `pagina:<n>`.
+
+En DOCX, tras el bloque opcional `encabezado`, cada título de nivel 1 o 2 abre una sección
+(`seccion:<n>`).
+El texto anterior al primer título forma su propio bloque. Siguen `Notas:` (`notas`),
+`Comentarios:` (`comentarios`) y `pie`, si los hay. El control de cambios se presenta como
+aceptado (se conservan las inserciones y se omiten las eliminaciones) con el aviso
+`cambios_sin_aceptar`.
+
+### OCR de imágenes incrustadas
+
+En DOCX, HTML, PPTX, ODT y ODP el texto leído aparece como `> [imagen <n>] <texto>`. En una tabla
+queda en la misma celda como `[imagen <n>] <texto>`. Con menos de 20 caracteres alfanuméricos
+queda `[imagen]` en los bloques conservados. No se leen EMF, WMF ni SVG.
+
+`Limites(imagenes_ocr=50)` limita el OCR a las primeras 50 imágenes por documento por defecto.
+Con `0` se desactiva. Si se agota el plazo del OCR y hay texto, el resultado es `parcial` con
+`ocr_imagenes_incompleto`. `convertir_carpeta` reintenta la conversión en la siguiente corrida.
+
+En PPTX, `contenido_no_extraido:[...]` indica gráficos o SmartArt sin extraer, o imágenes sin
+leer que cubren al menos la mitad de una diapositiva con texto.
 
 ### Otros formatos
 
@@ -408,7 +457,7 @@ comando para instalarlos); no cambian el código de salida, que sigue dependiend
 Solo `ok` y `parcial` traen Markdown: nunca hay entregas a medias en los demás estados.
 
 Cómo leer `parcial`: el Markdown sirve, pero algo quedó fuera, y los avisos dicen qué.
-`imagenes_no_extraidas:2` quiere decir que dos imágenes quedaron como `[imagen]`;
+`imagenes_no_extraidas:2` quiere decir que dos imágenes quedaron sin leer;
 `paginas_sin_texto:[3,4]`, que esas páginas necesitan OCR o `renderizar_paginas`;
 `filas_truncadas:<hoja>`, que la hoja se cortó. Revise `r.avisos` (o la línea que imprime la línea
 de comandos) antes de dar por completo un archivo `parcial`.
@@ -436,9 +485,15 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `columnas_truncadas:<hoja>` | La hoja se recortó por columnas. |
 | `formulas_sin_valor:<hoja>` | Fórmulas sin valor calculado guardado en el archivo. |
 | `diapositivas_sin_texto:[...]` | Diapositivas sin texto. |
-| `contenido_no_extraido:[...]` | Diapositivas con contenido que no se extrae (gráficos, SmartArt, o una imagen que cubre al menos la mitad de la lámina junto a texto). |
+| `contenido_no_extraido:[...]` | Diapositivas PPTX con contenido sin extraer. |
 | `contenido_no_extraido:<hoja>` | XLSX: hoja que no tiene celdas (p. ej. una hoja de gráfico); se omite y el libro sale `parcial`. |
-| `imagenes_no_extraidas:<n>` | DOCX/HTML con `n` imágenes incrustadas: el Markdown lleva `[imagen]` en su lugar (nunca base64). Solo imágenes: `requiere_ocr`; con texto: `parcial`. |
+| `imagenes_no_extraidas:<n>` | Imágenes sin leer. Una presentación puede seguir en `ok`. |
+| `ocr_imagenes:[...]` | Imágenes con texto recuperado por OCR, numeradas desde 1. |
+| `ocr_imagenes_incompleto` | Se agotó el tiempo para completar el OCR de imágenes. |
+| `cambios_sin_aceptar` | DOCX con cambios pendientes, tratados como aceptados. |
+| `parte_ilegible` | Se omitió una parte auxiliar del DOCX ilegible o demasiado grande. |
+| `docx_ilegible` | No se pudo leer el DOCX (`no_soportado`). |
+| `titulos_no_disponibles` | Falló la medición de fuentes del PDF. Se conserva el texto. |
 | `sin_espacio_temporal` | No se pudo crear el directorio de trabajo (disco lleno o sin permisos): `rechazado`. |
 | `cuerpo_html_fallido` | No se pudo convertir el cuerpo HTML de un correo. |
 | `adjunto_<estado>:<n>` | El adjunto `n` de un correo salió con ese estado. |
@@ -494,6 +549,7 @@ mayores lanzan `ValueError`.
 | `comprimido_entrada_bytes` | 500 MiB |
 | `comprimido_bytes` | 2 GiB |
 | `comprimido_archivos` | 5 000 |
+| `imagenes_ocr` | 50 (0 desactiva el OCR de imágenes incrustadas) |
 
 Si `convertir` recibe un `Path` y el archivo supera `archivo_bytes`, se rechaza con un `stat`, sin
 leerlo: `procedencia.sha256` queda en `""`.
