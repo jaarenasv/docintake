@@ -1,6 +1,7 @@
 """CLI `python -m docintake doctor`, ejecutada como subproceso con los binarios falsos como unico PATH
 (los reales de la maquina no se ven)."""
 
+import io
 import json
 import os
 import subprocess
@@ -274,3 +275,73 @@ def test_cli_metadatos_raro_sale_64(tmp_path):
 
 def test_ayuda_metadatos():
     assert "document metadata" in _correr("convertir", "--help").stdout
+
+
+class _Stderr(io.StringIO):
+    def __init__(self, terminal):
+        super().__init__()
+        self._terminal = terminal
+
+    def isatty(self):
+        return self._terminal
+
+
+def test_progreso_en_terminal(tmp_path, monkeypatch):
+    origen = tmp_path / "o"
+    origen.mkdir()
+    (origen / "a.html").write_text(HTML, encoding="utf-8")
+    (origen / "b.html").write_text(HTML, encoding="utf-8")
+
+    err = _Stderr(True)
+    monkeypatch.setattr(sys, "stderr", err)
+    codigo = main(["convertir", str(origen), "--salida", str(tmp_path / "out")])
+    assert codigo == 0
+    assert "\r[2/2]" in err.getvalue()
+    assert err.getvalue().endswith("\n")
+    for linea in err.getvalue().splitlines():
+        assert "a.html" not in linea and "b.html" not in linea
+
+
+def test_sin_progreso_si_no_es_terminal(tmp_path, monkeypatch):
+    origen = tmp_path / "o"
+    origen.mkdir()
+    (origen / "a.html").write_text(HTML, encoding="utf-8")
+
+    err = _Stderr(False)
+    monkeypatch.setattr(sys, "stderr", err)
+    codigo = main(["convertir", str(origen), "--salida", str(tmp_path / "out")])
+    assert codigo == 0
+    assert err.getvalue() == ""
+
+
+def test_silencioso(tmp_path, monkeypatch, capsys):
+    origen = tmp_path / "o"
+    origen.mkdir()
+    (origen / "a.html").write_text(HTML, encoding="utf-8")
+
+    err = _Stderr(True)
+    monkeypatch.setattr(sys, "stderr", err)
+    codigo = main(["convertir", str(origen), "--salida", str(tmp_path / "out")])
+    assert codigo == 0
+    out1 = capsys.readouterr().out
+
+    err2 = _Stderr(True)
+    monkeypatch.setattr(sys, "stderr", err2)
+    codigo = main(["convertir", str(origen), "--salida", str(tmp_path / "out"), "--silencioso"])
+    assert codigo == 0
+    out2 = capsys.readouterr().out
+    assert out1 == out2
+    assert err2.getvalue() == ""
+
+
+def test_progreso_termina_antes_de_los_resultados(tmp_path, monkeypatch):
+    origen = tmp_path / "o"
+    origen.mkdir()
+    (origen / "a.html").write_text(HTML, encoding="utf-8")
+
+    flujo = _Stderr(True)
+    monkeypatch.setattr(sys, "stderr", flujo)
+    monkeypatch.setattr(sys, "stdout", flujo)
+    assert main(["convertir", str(origen), "--salida", str(tmp_path / "out")]) == 0
+    progreso, resultado = flujo.getvalue().split("\r[1/1]\n")
+    assert "a.html" not in progreso and "a.html" in resultado

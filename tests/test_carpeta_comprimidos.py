@@ -663,3 +663,31 @@ def test_convertir_comprimido_modo_invalido_no_toca_nada(tmp_path):
     with pytest.raises(ValueError):
         convertir_comprimido(o / "b.zip", d, metadatos="todo")
     assert not d.exists()
+
+
+def test_progreso_con_comprimido_anidado(tmp_path):
+    origen = tmp_path / "o"
+    origen.mkdir()
+    destino = tmp_path / "d"
+
+    (origen / "a.csv").write_bytes(b"x,y\n1,2\n")
+    interno = _zip({"c.csv": b"x,y\n5,6\n"})
+    (origen / "z.zip").write_bytes(_zip({"b.csv": b"x,y\n3,4\n", "interno.zip": interno}))
+
+    vistos = []
+    m = convertir_carpeta(origen, destino, progreso=lambda h, t: vistos.append((h, t)))
+    assert all(h <= t for h, t in vistos) and vistos == sorted(vistos)
+    assert vistos[-1] == (5, 5)
+    assert m["archivos"]["z.zip/interno.zip/c.csv"]["estado"] == "ok"
+
+
+def test_progreso_convertir_comprimido(tmp_path):
+    origen = tmp_path / "o"
+    origen.mkdir()
+    destino = tmp_path / "d"
+    zip_bytes = _zip({"a.csv": b"x,y\n1,2\n", "b.csv": b"x,y\n3,4\n"})
+    (origen / "bases.zip").write_bytes(zip_bytes)
+
+    vistos = []
+    convertir_comprimido(origen / "bases.zip", destino, progreso=lambda h, t: vistos.append((h, t)))
+    assert vistos == [(0, 2), (1, 2), (2, 2)]

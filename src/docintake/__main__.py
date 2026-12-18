@@ -9,6 +9,7 @@ salida no sirven."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -79,6 +80,7 @@ def _parser() -> argparse.ArgumentParser:
     conv.add_argument("--json", action="store_true", help="print the result (file) or the manifest (folder/archive) as JSON")
     conv.add_argument("--metadatos", choices=["ninguno", "basicos", "completos"], default="basicos",
                       help="document metadata mode (default: basicos)")
+    conv.add_argument("--silencioso", action="store_true", help="do not show progress")
     return p
 
 
@@ -132,6 +134,27 @@ def _es_comprimido(ruta: Path) -> bool:
         return detectar_tipo(f.read(), ruta.suffix.lower()) in COMPRIMIDOS
 
 
+@contextlib.contextmanager
+def _progreso(silencioso: bool):
+    """Entrega una funcion de progreso o None si no hay terminal o modo silencioso."""
+    escribio = False
+
+    def progreso(hechos: int, total: int) -> None:
+        nonlocal escribio
+        escribio = True
+        sys.stderr.write(f"\r[{hechos}/{total}]")
+        sys.stderr.flush()
+
+    if silencioso or not sys.stderr.isatty():
+        yield None
+    else:
+        try:
+            yield progreso
+        finally:
+            if escribio:
+                sys.stderr.write("\n")
+
+
 def _convertir(args: argparse.Namespace) -> int:
     """0 si todo salio `ok` o `parcial`, 1 si no; 64 si la entrada o la salida no sirven."""
     entrada, salida = args.entrada, args.salida
@@ -146,7 +169,8 @@ def _convertir(args: argparse.Namespace) -> int:
             return 1
         if comprimido:
             try:
-                manifiesto = convertir_comprimido(entrada, salida, metadatos=args.metadatos)
+                with _progreso(args.silencioso) as progreso:
+                    manifiesto = convertir_comprimido(entrada, salida, metadatos=args.metadatos, progreso=progreso)
             except ValueError as e:
                 return _error(str(e))
             except OSError as e:
@@ -178,7 +202,8 @@ def _convertir(args: argparse.Namespace) -> int:
         return _error(f"not a file, archive or folder: {entrada}")
 
     try:
-        manifiesto = convertir_carpeta(entrada, salida, metadatos=args.metadatos)
+        with _progreso(args.silencioso) as progreso:
+            manifiesto = convertir_carpeta(entrada, salida, metadatos=args.metadatos, progreso=progreso)
     except ValueError as e:
         return _error(str(e))
     except OSError as e:
