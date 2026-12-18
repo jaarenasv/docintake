@@ -209,6 +209,7 @@ def test_omite_ocultos_bloqueos_y_enlaces(tmp_path):
     for k in ("enlace.csv", "enlace_dir"):
         assert m["archivos"][k] == {
             "sha256": "", "estado": "no_soportado", "avisos": ["enlace_simbolico"], "md": None,
+            "metadatos": None,
         }
     assert not (d / "enlace_dir").exists()
 
@@ -368,6 +369,7 @@ def test_archivo_cambiado_por_enlace_tras_listar(tmp_path, monkeypatch):
     m = carpeta.convertir_carpeta(o, d, procesos=2)
     assert m["archivos"]["s.csv"] == {
         "sha256": "", "estado": "no_soportado", "avisos": ["enlace_simbolico"], "md": None,
+        "metadatos": None,
     }
     assert not list(d.glob("*.md"))
 
