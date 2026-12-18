@@ -114,7 +114,7 @@ def test_carpeta_zip_cifrado(tmp_path):
         assert not clave.startswith("bases.zip/")
 
 
-def test_anidacion_de_tres_niveles(tmp_path):
+def test_anidacion_de_tres_niveles(tmp_path, caplog):
     in_dir = tmp_path / "in"
     out_dir = tmp_path / "out"
     in_dir.mkdir()
@@ -136,6 +136,9 @@ def test_anidacion_de_tres_niveles(tmp_path):
     assert m["archivos"]["z1.zip/z2.zip"]["estado"] == "ok"
     assert m["archivos"]["z1.zip/z2.zip/z3.zip"]["estado"] == "rechazado"
     assert "anidacion" in m["archivos"]["z1.zip/z2.zip/z3.zip"]["avisos"]
+    caplog.set_level("INFO", logger="docintake")
+    convertir_carpeta(in_dir, out_dir)
+    assert "reconvertidos=0" in caplog.text
     # No debe existir la entrada del archivo interno del nivel 3
     assert "z1.zip/z2.zip/z3.zip/c.csv" not in m["archivos"]
 

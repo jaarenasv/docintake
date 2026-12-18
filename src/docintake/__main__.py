@@ -78,7 +78,7 @@ def _parser() -> argparse.ArgumentParser:
     conv.add_argument("--salida", type=Path, required=True, help="output folder for the .md files")
     conv.add_argument("--json", action="store_true", help="print the result (file) or the manifest (folder/archive) as JSON")
     conv.add_argument("--metadatos", choices=["ninguno", "basicos", "completos"], default="basicos",
-                      help="modo de metadatos del documento (default: basicos)")
+                      help="document metadata mode (default: basicos)")
     return p
 
 

@@ -202,7 +202,7 @@ m = convertir_carpeta(Path("origen"), Path("destino"), procesos=2)
 Writes `destino/<path>.md` for the files that came out `ok` or `parcial`, and
 `destino/manifiesto.json` with the version, `limites` and metadata mode. Each entry contains
 `sha256`, `estado`, `avisos`, `md` and `metadatos`. When the SHA-256, version and mode match,
-existing Markdown is reused unless the entry carries `ocr_imagenes_incompleto`. Without Markdown,
+existing Markdown is reused unless the entry carries `ocr_imagenes_incompleto`, including on an attachment. Without Markdown,
 environment failures are retried (`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`,
 `arranque_fallido`, `sin_espacio_temporal`, `escritura_fallida`). A `rechazado` entry is
 also retried when the `limites` differ from the previous run (or the manifest has none). If the system
@@ -318,6 +318,10 @@ block. Text before the first heading gets its own block. `Notas:` (`notas`), `Co
 (`comentarios`) and `pie` follow when present. Tracked changes appear as accepted (insertions
 kept and deletions omitted) with the warning `cambios_sin_aceptar`.
 
+DOCX footnotes use [1], [2], ... and endnotes use [i], [ii], ... in separate sequences.
+ODT comments appear under `Comentarios:` at the end of the text. Only `completos` includes
+the author. Comment dates are omitted.
+
 ### Embedded image OCR
 
 In DOCX, HTML, PPTX, ODT and ODP, recognized text appears as `> [imagen <n>] <texto>`. In a table
@@ -328,6 +332,8 @@ the image is marked `[imagen]` in retained blocks. OCR skips EMF, WMF and SVG.
 `0` to disable it. If OCR runs out of time and there is text, the result is `parcial` with
 `ocr_imagenes_incompleto`. `convertir_carpeta` retries the conversion on the next run.
 
+PPTX and ODP include `[imagen]` in Markdown for unread images. PPTX also reports
+`imagenes_no_extraidas:<n>` with the unread count.
 In PPTX, `contenido_no_extraido:[...]` flags missing charts or SmartArt, or unread images
 covering at least half a slide with text.
 

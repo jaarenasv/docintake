@@ -270,3 +270,7 @@ def test_cli_metadatos_raro_sale_64(tmp_path):
     r = _correr("convertir", str(entrada), "--salida", str(tmp_path / "out"),
                 "--metadatos", "raro")
     assert r.returncode == 64
+
+
+def test_ayuda_metadatos():
+    assert "document metadata" in _correr("convertir", "--help").stdout

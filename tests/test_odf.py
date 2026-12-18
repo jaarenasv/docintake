@@ -448,3 +448,16 @@ def test_odt_imagen_en_celda(falsos, monkeypatch):
         z.writestr("a.png", _png_pequeno())
     r = convertir(buf.getvalue(), "a.odt")
     assert r"| [imagen 1] Detalle de armadura \| viga estribos |" in r.markdown
+
+
+@pytest.mark.parametrize("modo", ["basicos", "completos"])
+def test_comentario_odt(modo):
+    xml = _doc("""<office:text><text:p>Antes<office:annotation xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:creator>Ana</dc:creator><dc:date>2019-01-10</dc:date><text:p>Revisar</text:p>
+    </office:annotation> despues<office:annotation-end/></text:p></office:text>""")
+    r = convertir(_odf(ODT, xml), "a.odt", metadatos=modo)
+    assert "Antes despues" in r.markdown and "2019" not in r.markdown
+    assert "Comentarios:\n- Revisar" in r.markdown
+    assert ("Ana" in str(r)) == (modo == "completos")
+    if modo == "completos":
+        assert "(Ana)" in r.markdown

@@ -205,7 +205,7 @@ m = convertir_carpeta(Path("origen"), Path("destino"), procesos=2)
 Escribe `destino/<ruta>.md` para los archivos `ok` y `parcial`, y `destino/manifiesto.json`
 con la versión, los `limites` y el modo de metadatos. Cada entrada lleva `sha256`, `estado`,
 `avisos`, `md` y `metadatos`. Si coinciden el SHA-256, la versión y el modo, se reutiliza el
-Markdown existente salvo con `ocr_imagenes_incompleto`. Sin Markdown se reintentan los fallos
+Markdown existente salvo con `ocr_imagenes_incompleto`, incluso en un adjunto. Sin Markdown se reintentan los fallos
 del entorno (`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`, `arranque_fallido`,
 `sin_espacio_temporal`, `escritura_fallida`). Se reintenta un `rechazado` si los `limites`
 difieren de la corrida anterior (o el manifiesto no los trae). Si la carpeta temporal del sistema es
@@ -325,6 +325,10 @@ El texto anterior al primer título forma su propio bloque. Siguen `Notas:` (`no
 aceptado (se conservan las inserciones y se omiten las eliminaciones) con el aviso
 `cambios_sin_aceptar`.
 
+En DOCX las notas al pie usan [1], [2], ... y las notas al final usan [i], [ii], ... en series independientes.
+En ODT los comentarios aparecen bajo `Comentarios:` al final del texto. Solo `completos` incluye
+el autor. Se omiten las fechas de los comentarios.
+
 ### OCR de imágenes incrustadas
 
 En DOCX, HTML, PPTX, ODT y ODP el texto leído aparece como `> [imagen <n>] <texto>`. En una tabla
@@ -335,6 +339,8 @@ queda `[imagen]` en los bloques conservados. No se leen EMF, WMF ni SVG.
 Con `0` se desactiva. Si se agota el plazo del OCR y hay texto, el resultado es `parcial` con
 `ocr_imagenes_incompleto`. `convertir_carpeta` reintenta la conversión en la siguiente corrida.
 
+PPTX y ODP incluyen `[imagen]` en Markdown para las imágenes sin leer. PPTX también indica
+la cantidad sin leer con `imagenes_no_extraidas:<n>`.
 En PPTX, `contenido_no_extraido:[...]` indica gráficos o SmartArt sin extraer, o imágenes sin
 leer que cubren al menos la mitad de una diapositiva con texto.
 

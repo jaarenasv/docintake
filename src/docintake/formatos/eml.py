@@ -63,7 +63,15 @@ def _texto(parte: Message) -> str:
         return (parte.get_payload(decode=True) or b"").decode("utf-8", "replace")
 
 
-def _cuerpo(msg: Message, registro_: dict, limites: Limites) -> tuple[str, list[str]]:
+def _html_a_texto(html: str, registro_: dict, limites: Limites, ctx: dict, avisos: list[str]) -> str:
+    fn = registro_.get("html") or registro.obtener("html")
+    contexto = registro.Contexto(limites, _fin=ctx["fin"], trabajo=ctx["trabajo"])
+    salida = fn(('<meta charset="utf-8">' + html).encode("utf-8"), contexto)
+    avisos.extend(a for a in salida.avisos if a.startswith("ocr_imagenes"))
+    return "\n\n".join(t.texto.strip() for t in salida.tramos if t.texto.strip())
+
+
+def _cuerpo(msg: Message, registro_: dict, limites: Limites, ctx: dict) -> tuple[str, list[str]]:
     partes = [p for p in _hojas(msg) if _es_cuerpo(p)]
     planos = [p for p in partes if p.get_content_type() == "text/plain" and _texto(p).strip()]
     if planos:
@@ -71,14 +79,11 @@ def _cuerpo(msg: Message, registro_: dict, limites: Limites) -> tuple[str, list[
     htmls = [p for p in partes if p.get_content_type() == "text/html"]
     if not htmls:
         return "", []
-    fn = registro_.get("html") or registro.obtener("html")
     textos: list[str] = []
     avisos: list[str] = []
     for p in htmls:
-        html = '<meta charset="utf-8">' + _texto(p)
         try:
-            tramos = fn(html.encode("utf-8"), registro.Contexto(limites)).tramos
-            textos.append("\n\n".join(t.texto.strip() for t in tramos if t.texto.strip()))
+            textos.append(_html_a_texto(_texto(p), registro_, limites, ctx, avisos))
         except Exception:  # noqa: BLE001 - nunca se propaga texto del documento
             avisos.append("cuerpo_html_fallido")
     return "\n\n".join(t for t in textos if t), avisos
@@ -145,10 +150,10 @@ def _mensaje(
     msg: Message, limites: Limites, registro_: dict, ctx: dict, profundidad: int
 ) -> tuple[str, list[Tramo], list[str]]:
     cabecera = [f"**{es}:** {_linea(msg[en])}" for es, en in _ENCABEZADOS if msg[en] is not None]
-    cuerpo, avisos = _cuerpo(msg, registro_, limites)
+    cuerpo, avisos = _cuerpo(msg, registro_, limites, ctx)
     texto = "\n".join(cabecera) + ("\n\n" + cuerpo if cuerpo else "")
     tramos = [Tramo("seccion:cuerpo", texto)]
-    parcial = bool(avisos)
+    parcial = any(not a.startswith("ocr_imagenes:") for a in avisos)
     n = 0
     for parte in _hojas(msg):
         if _es_cuerpo(parte):

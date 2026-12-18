@@ -301,11 +301,14 @@ def _resultado_final(
         return False
     if _es_expandido(e):
         return True  # sus internas se revisan aparte (_Corrida._internas)
-    if "ocr_imagenes_incompleto" in e["avisos"]:
+    if not all(isinstance(a, str) for a in e["avisos"]):
+        return False
+    codigos = {a.rsplit(":", 1)[-1] for a in e["avisos"]}
+    if "ocr_imagenes_incompleto" in codigos:
         return False
     if e["estado"] in ("ok", "parcial"):
         return e["md"] == md and (_dentro(destino, origen, md) or Path("/-")).is_file()
-    return e["md"] is None and not _REINTENTAR.intersection(e["avisos"])
+    return e["md"] is None and not _REINTENTAR.intersection(codigos)
 
 
 _REINTENTAR = frozenset(
@@ -615,7 +618,8 @@ class _Corrida:
         avisos = [a for a in self.nuevo[clave]["avisos"] if a != "es_comprimido"]
         sha = self.nuevo[clave]["sha256"]
         if profundidad + 1 > self.limites.anidacion:
-            self.nuevo[clave] = {"sha256": sha, "estado": "rechazado", "avisos": [*avisos, "anidacion"], "md": None}
+            self.nuevo[clave] = {"sha256": sha, "estado": "rechazado", "avisos": [*avisos, "anidacion"],
+                                 "md": None, "metadatos": None}
             return
         if partes:
             tipo = "rar" if ruta.suffix.lower() == ".rar" else "7z"
@@ -623,7 +627,8 @@ class _Corrida:
         datos, aviso = _leer_archivo(str(ruta), self.limites)  # se relee: el worker no devuelve los bytes
         if datos is None:
             estado = "rechazado" if aviso == "archivo_grande" else "no_soportado"
-            self.nuevo[clave] = {"sha256": "", "estado": estado, "avisos": [*avisos, aviso], "md": None}
+            self.nuevo[clave] = {"sha256": "", "estado": estado, "avisos": [*avisos, aviso],
+                                 "md": None, "metadatos": None}
             return
         tipo = detectar_tipo(datos, os.path.splitext(ruta.name)[1].lower())
         if tipo not in COMPRIMIDOS:

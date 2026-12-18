@@ -76,3 +76,23 @@ def test_indice_tiene_prioridad_solo_si_coincide():
     assert "# Bases" in md and "# Alcance" not in md
     sin_coincidencia = datos.replace(b"/Title (Bases)", b"/Title (Otros)")
     assert "# Alcance" in convertir(sin_coincidencia, "a.pdf").markdown
+
+
+def test_una_pasada(monkeypatch):
+    from docintake import Limites
+    from docintake.formatos import pdf
+    from docintake.registro import Contexto
+
+    datos = pdf_con_tamanos([("INFORME", 20), *[("Texto del cuerpo", 11)] * 10], paginas=3)
+    monkeypatch.setattr(pdf.titulos_pdf, "de_marcadores", lambda _: {1: [(1, "Ausente")]})
+    llamadas = []
+    original = pdf._cuerpo
+
+    def contar(pagina, cajas):
+        llamadas.append(pagina.page_number)
+        return original(pagina, cajas)
+
+    monkeypatch.setattr(pdf, "_cuerpo", contar)
+    r = pdf.convertir_pdf(datos, Contexto(Limites()))
+    assert all("# INFORME" in t.texto for t in r.tramos)
+    assert llamadas == [1, 2, 3]

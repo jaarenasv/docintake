@@ -47,6 +47,17 @@ def encabezados_y_pies(z, zip_bytes) -> tuple[str, str]:
     return "\n\n".join(margenes["header"]), "\n\n".join(margenes["footer"])
 
 
+def _romano(n: int) -> str:
+    partes = []
+    for valor, simbolo in (
+        (1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"),
+        (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i"),
+    ):
+        veces, n = divmod(n, valor)
+        partes.append(simbolo * veces)
+    return "".join(partes)
+
+
 def _numerar(auxiliares, doc):
     textos = {}
     for tipo in _REFS.values():
@@ -56,7 +67,7 @@ def _numerar(auxiliares, doc):
                 if nota.get(_W + "type") not in ("separator", "continuationSeparator"):
                     textos[tipo, nota.get(_ID)] = _texto(nota)
     numeros = {}
-    salida = []
+    listas = {"footnote": [], "endnote": []}
     for nodo in doc.iter():
         if nodo.tag in _REFS:
             clave = _REFS[nodo.tag], nodo.get(_ID)
@@ -64,10 +75,12 @@ def _numerar(auxiliares, doc):
             nodo.attrib.clear()
             if texto := textos.get(clave):
                 if clave not in numeros:
-                    numeros[clave] = len(salida) + 1
+                    salida = listas[clave[0]]
+                    n = len(salida) + 1
+                    numeros[clave] = str(n) if clave[0] == "footnote" else _romano(n)
                     salida.append(f"{numeros[clave]}. {texto}")
                 nodo.text = f"[{numeros[clave]}]"
-    return salida
+    return listas["footnote"] + listas["endnote"]
 
 
 def comentarios(raiz, doc, con_autor: bool) -> list[str]:
@@ -131,6 +144,16 @@ def preparar(z, zip_bytes, con_autor):
     datos_doc, doc = _leer(z, _DOC, zip_bytes)
     if doc is None:
         raise ValueError("docx_ilegible")
+    _, relaciones = _leer(z, "word/_rels/document.xml.rels", _TOPE)
+    medios = 0
+    if relaciones is not None:
+        ns = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+        referencias = {v for nodo in doc.iter() for k, v in nodo.items() if k.startswith(ns)}
+        medios = len({
+            r.get("Target") for r in relaciones
+            if r.get("Type", "").endswith("/image") and r.get("Id") in referencias
+            and r.get("TargetMode") != "External"
+        })
     auxiliares = {}
     omitida = False
     rutas = dict.fromkeys(z.namelist())
@@ -163,4 +186,4 @@ def preparar(z, zip_bytes, con_autor):
             else:
                 datos = z.read(ruta)
             nuevo.writestr(ruta, datos)
-    return destino.getvalue(), notas, lista, cambios, omitida
+    return destino.getvalue(), notas, lista, cambios, omitida, medios

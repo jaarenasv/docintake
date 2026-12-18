@@ -161,3 +161,54 @@ def test_dos_imagenes_en_fila():
 
     md = reemplazar("| @ | @ |", "@", {1: "a\nb", 2: "c|d"})
     assert md == r"| [imagen 1] a b | [imagen 2] c\|d |"
+
+
+@pytest.mark.parametrize("extension", ["eml", "msg"])
+def test_plazo_correo(extension, falsos, monkeypatch):
+    import base64
+    from email.message import EmailMessage
+
+    from docintake import convertir
+    from test_msg import _msg
+
+    monkeypatch.setenv("FALSO_DEMORA", "20")
+    uri = base64.b64encode(_png()).decode()
+    html = f'<html><body>Contenido suficientemente largo<img src="data:image/png;base64,{uri}"></body></html>'
+    msg = EmailMessage()
+    msg["Subject"] = "Informe"
+    msg.set_content(html, subtype="html")
+    datos = msg.as_bytes() if extension == "eml" else _msg("Informe", html=html)
+    r = convertir(datos, "a." + extension, limites=Limites(segundos=8))
+    assert r.estado == "parcial" and "ocr_imagenes_incompleto" in r.avisos
+    assert "tiempo" not in r.avisos
+
+
+@pytest.mark.parametrize("ext", ["html", "docx"])
+def test_sin_base64(monkeypatch, ext):
+    from markitdown import MarkItDown
+
+    from docintake.formatos.markitdown_ import convertir_docx, convertir_html
+
+    real = MarkItDown.convert_stream
+    opciones = []
+
+    def observar(self, *args, **kw):
+        opciones.append(kw.get("keep_data_uris"))
+        return real(self, *args, **kw)
+
+    monkeypatch.setattr(MarkItDown, "convert_stream", observar)
+    html = b'<html><body>Contenido suficientemente largo<img src="data:image/png;base64,AAAA"></body></html>'
+    contexto = Contexto(Limites(imagenes_ocr=0))
+    if ext == "html":
+        r = convertir_html(html, contexto)
+    else:
+        from docx import Document
+
+        doc = Document()
+        doc.add_paragraph("Contenido suficientemente largo")
+        doc.add_picture(io.BytesIO(_png()))
+        buf = io.BytesIO()
+        doc.save(buf)
+        r = convertir_docx(buf.getvalue(), contexto)
+    assert "[imagen]" in r.tramos[0].texto and "imagenes_no_extraidas:1" in r.avisos
+    assert opciones == [False]

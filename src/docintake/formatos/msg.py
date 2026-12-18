@@ -129,13 +129,7 @@ class _Lector:
             return None
 
 
-def _html_a_texto(html: str, registro_: dict, limites: Limites) -> str:
-    fn = registro_.get("html") or registro.obtener("html")
-    tramos = fn(('<meta charset="utf-8">' + html).encode("utf-8"), registro.Contexto(limites)).tramos
-    return "\n\n".join(t.texto.strip() for t in tramos if t.texto.strip())
-
-
-def _cuerpo(lector: _Lector, registro_: dict, limites: Limites) -> tuple[str, list[str], bool]:
+def _cuerpo(lector: _Lector, registro_: dict, limites: Limites, ctx: dict) -> tuple[str, list[str], bool]:
     """(texto, avisos, hubo_cuerpo_declarado)."""
     avisos: list[str] = []
     plano = lector.texto(0x1000)
@@ -146,7 +140,7 @@ def _cuerpo(lector: _Lector, registro_: dict, limites: Limites) -> tuple[str, li
     if html is not None and html.strip():
         declarado = True
         try:
-            texto = _html_a_texto(html, registro_, limites)
+            texto = eml._html_a_texto(html, registro_, limites, ctx, avisos)
         except Exception:  # noqa: BLE001 - nunca se propaga texto del documento
             texto = ""
             avisos.append("cuerpo_html_fallido")
@@ -196,11 +190,11 @@ def _mensaje(
         parcial = True
     else:
         try:
-            cuerpo, avisos_cuerpo, declarado = _cuerpo(lector, registro_, limites)
+            cuerpo, avisos_cuerpo, declarado = _cuerpo(lector, registro_, limites, ctx)
         except _Tope:
             cuerpo, avisos_cuerpo, declarado = "", [], True
         avisos.extend(avisos_cuerpo)
-        parcial = bool(avisos_cuerpo)
+        parcial = any(not a.startswith("ocr_imagenes:") for a in avisos_cuerpo)
         if declarado and not cuerpo:
             avisos.append("cuerpo_no_extraido")
             parcial = True

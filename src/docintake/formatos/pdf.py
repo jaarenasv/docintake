@@ -115,7 +115,7 @@ def _pagina(pagina):
         or len(pagina.lines) + len(pagina.rects) + len(pagina.curves) >= _MIN_VECTORES
     )
     escaneo = len(pagina.images) > 0 and _cobertura(pagina) >= _COBERTURA_IMAGEN
-    return "\n\n".join(partes), sin_texto, dudosa, len(pagina.images) > 0, escaneo, texto, cajas, cuerpo
+    return "\n\n".join(partes), sin_texto, dudosa, len(pagina.images) > 0, escaneo, texto, cuerpo
 
 
 def convertir_pdf(datos: bytes, contexto: Contexto) -> Conversion:
@@ -154,22 +154,22 @@ def convertir_pdf(datos: bytes, contexto: Contexto) -> Conversion:
         procesadas = min(total, contexto.limites.pdf_paginas)
         indice = titulos_pdf.de_marcadores(pdf)
         frecuencias = Counter()
+        avisos_medidas = []
         medidas = {}
         cuerpos = {}
         inicio_titulo = 0
         hay_titulos = False
         for n in range(1, procesadas + 1):
             try:
-                md, vacia, dudosa, con_imagen, escaneo, texto, cajas, cuerpo = _pagina(pdf.pages[n - 1])
+                md, vacia, dudosa, con_imagen, escaneo, texto, cuerpo = _pagina(pdf.pages[n - 1])
                 if texto:
-                    cuerpos[n] = texto, cajas
+                    cuerpos[n] = texto
+                    medidas[n] = _medir(cuerpo, texto, frecuencias, avisos_medidas)
                     if indice:
                         marcado = titulos_pdf.marcar(texto, indice.get(n, []), inicio=inicio_titulo)
                         hay_titulos |= marcado != texto
                         inicio_titulo = _distancia(texto, marcado, inicio_titulo)
                         md = marcado + md[len(texto):]
-                    else:
-                        medidas[n] = _medir(cuerpo, texto, frecuencias, avisos)
             except Exception:  # noqa: BLE001 - una pagina rota no pierde el documento
                 sin_texto.append(n)
                 continue
@@ -186,20 +186,13 @@ def convertir_pdf(datos: bytes, contexto: Contexto) -> Conversion:
             if md:
                 tramos.append(Tramo(f"pagina:{n}", md))
         if not hay_titulos:
-            # Si ningun titulo coincide, recuperar solo el cuerpo sin repetir find_tables.
-            if indice:
-                for n, (texto, cajas) in cuerpos.items():
-                    pagina = pdf.pages[n - 1]
-                    try:
-                        medidas[n] = _medir(_cuerpo(pagina, cajas), texto, frecuencias, avisos)
-                    finally:
-                        pagina.close()
+            avisos.extend(avisos_medidas)
             base = titulos_pdf.mediana(frecuencias)
             inicio_titulo = 0
             for i, tramo in enumerate(tramos):
                 n = int(tramo.ref.split(":")[1])
                 if lineas := medidas.get(n):
-                    texto = cuerpos[n][0]
+                    texto = cuerpos[n]
                     marcado = "\n".join(titulos_pdf.por_tamano(lineas, base, inicio=inicio_titulo))
                     inicio_titulo = _distancia(texto, marcado, inicio_titulo)
                     tramos[i] = Tramo(tramo.ref, marcado + tramo.texto[len(texto):])

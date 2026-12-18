@@ -25,8 +25,6 @@ _MIN_ALNUM = 20
 _IMAGEN_DATOS = re.compile(r"!\[(?:[^\]\n]|\](?!\())*\]\(\s*data:([^)]*)\)", re.IGNORECASE)
 _IMAGEN_MD = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 
-_EXT_IMAGEN = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".emf", ".wmf", ".svg", ".webp")
-
 
 def _crear(extension: str):
     """MarkItDown con UN solo conversor: sin ZipConverter ni el resto, para que no haya
@@ -40,12 +38,12 @@ def _crear(extension: str):
     return md
 
 
-def _a_markdown(datos: bytes, extension: str, charset: str | None = None) -> str:
+def _a_markdown(datos: bytes, extension: str, charset: str | None = None, *, conservar_imagenes: bool = False) -> str:
     from markitdown import StreamInfo
 
     md = _crear(extension)
     info = StreamInfo(extension=extension, charset=charset)
-    return md.convert_stream(io.BytesIO(datos), stream_info=info, keep_data_uris=extension != ".csv").markdown
+    return md.convert_stream(io.BytesIO(datos), stream_info=info, keep_data_uris=conservar_imagenes).markdown
 
 
 def _una_seccion(texto: str, estado="ok", avisos: list[str] | None = None, metadatos: dict | None = None) -> Conversion:
@@ -101,21 +99,17 @@ def convertir_docx(datos: bytes, contexto: Contexto) -> Conversion:
         estado = "rechazado" if aviso == "zip_grande" else "no_soportado"
         return Conversion(estado=estado, tramos=[], avisos=[aviso], paginas=None, hojas=None)
     with zipfile.ZipFile(io.BytesIO(datos)) as z:
-        medios = sum(
-            1 for e in z.namelist()
-            if e.startswith("word/media/") and e.lower().endswith(_EXT_IMAGEN)
-        )  # fmt: skip
         crudos = de_ooxml(z)
         zip_bytes = contexto.limites.zip_bytes
         encabezado, pie = docx_partes.encabezados_y_pies(z, zip_bytes)
         try:
-            cuerpo, notas, comentarios, cambios, omitida = docx_partes.preparar(
+            cuerpo, notas, comentarios, cambios, omitida, medios = docx_partes.preparar(
                 z, zip_bytes, contexto._extra.get("metadatos") == "completos"
             )
         except Exception:
             return Conversion(estado="no_soportado", tramos=[], avisos=["docx_ilegible"], metadatos=crudos)
     try:
-        md = _a_markdown(cuerpo, ".docx")
+        md = _a_markdown(cuerpo, ".docx", conservar_imagenes=contexto.limites.imagenes_ocr > 0)
     except Exception:
         return Conversion(estado="no_soportado", tramos=[], avisos=["docx_ilegible"], metadatos=crudos)
     resultado = _con_imagenes(md, contexto, medios, crudos)
@@ -140,7 +134,8 @@ def convertir_docx(datos: bytes, contexto: Contexto) -> Conversion:
 
 
 def convertir_html(datos: bytes, contexto: Contexto) -> Conversion:
-    return _con_imagenes(_a_markdown(datos, ".html"), contexto)
+    md = _a_markdown(datos, ".html", conservar_imagenes=contexto.limites.imagenes_ocr > 0)
+    return _con_imagenes(md, contexto)
 
 
 def _decodificar(datos: bytes) -> str:

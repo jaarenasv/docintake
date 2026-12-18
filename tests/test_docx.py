@@ -76,7 +76,8 @@ def test_encabezado_y_pie_una_vez():
 
 def test_notas_numeradas():
     md = convertir(_docx("notas"), "a.docx").markdown
-    assert md.index("Notas:") < md.index("1. Ver anexo A") < md.index("2. Norma NCh 430")
+    assert md.index("Notas:") < md.index("1. Norma NCh 430") < md.index("i. Ver anexo A")
+    assert "[i]" in md and "[1]" in md
     assert md.count("Ver anexo A") == 1 and "Omitir" not in md
 
 
@@ -281,3 +282,20 @@ def test_cuadro_alternativo():
     md = convertir(_paquete(d), "a.docx").markdown
     assert md.count("Nota del cuadro") == 1
     assert md.index("Antes") < md.index("Nota del cuadro") < md.index("Final")
+
+
+def test_logo_margen(falsos, monkeypatch):
+    from ocr_falso import textos
+    from PIL import Image
+
+    from test_incrustadas import _png
+
+    textos(monkeypatch, p1="Texto de imagen suficientemente largo")
+    d = Document()
+    d.add_paragraph("Texto del cuerpo suficientemente largo")
+    d.add_picture(io.BytesIO(_png()))
+    logo = io.BytesIO()
+    Image.new("RGB", (40, 40)).save(logo, format="PNG")
+    d.sections[0].header.paragraphs[0].add_run().add_picture(logo)
+    r = convertir(_paquete(d), "a.docx")
+    assert r.estado == "ok" and "[imagen 1]" in r.markdown

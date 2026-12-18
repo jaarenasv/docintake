@@ -135,20 +135,20 @@ def _odf_zip(mimetype: str, content_xml: str, meta_xml: str) -> bytes:
     return buf.getvalue()
 
 
-def _odf_documento(titulo: str, autor: str, creado: datetime) -> bytes:
+def _odf_documento(titulo: str, autor: str, creado: datetime, modificado: str | None = None) -> bytes:
     iso = creado.strftime("%Y-%m-%dT%H:%M:%S")
     content = _doc_odt("<office:text><text:p>contenido</text:p></office:text>")
     meta = (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"'
-        ' xmlns:dc="urn:oasis:names:tc:opendocument:xmlns:dc:1.0"'
+        ' xmlns:dc="http://purl.org/dc/elements/1.1/"'
         ' xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.3">'
         "<office:meta>"
         f"<dc:title>{titulo}</dc:title>"
         f"<meta:initial-creator>{autor}</meta:initial-creator>"
         f"<dc:creator>{autor}</dc:creator>"
         f"<meta:creation-date>{iso}</meta:creation-date>"
-        f"<dc:date>{iso}</dc:date>"
+        f"<dc:date>{modificado or iso}</dc:date>"
         "<dc:language>es-CL</dc:language>"
         "</office:meta>"
         "</office:document-meta>"
@@ -331,7 +331,7 @@ def _odf_hostil(titulo: str, creado: str) -> bytes:
     meta = (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"'
-        ' xmlns:dc="urn:oasis:names:tc:opendocument:xmlns:dc:1.0"'
+        ' xmlns:dc="http://purl.org/dc/elements/1.1/"'
         ' xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.3">'
         "<office:meta>"
         f"<dc:title>{titulo}</dc:title>"
@@ -460,3 +460,56 @@ def test_pdf_xmp_excesivo_no_se_decodifica(longitud, carga):
     pdf = SimpleNamespace(doc=doc, metadata={"CreationDate": "basura", "ModDate": "basura"})
     assert de_pdf(pdf) == {"idioma": "es-CL"}
     stream.get_data.assert_not_called()
+
+
+def test_libreoffice_dc():
+    datos = _odf_documento("Informe", "Autor", datetime(2018, 1, 1), "2019-01-10T09:42:18.326000000")
+    assert convertir(datos, "a.odt").procedencia.metadatos == {
+        "titulo": "Informe", "idioma": "es-CL", "creado": "2018-01-01T00:00:00",
+        "modificado": "2019-01-10T09:42:18.326000",
+    }
+
+
+@pytest.mark.parametrize("entrada, salida", [
+    ("2019-01-10T09:42:18.326000000", "2019-01-10T09:42:18.326000"),
+    ("2019-01-10T09:42:18.123Z", "2019-01-10T09:42:18.123000+00:00"),
+    ("D:20231201120000+03'00", "2023-12-01T12:00:00+03:00"),
+    ("D:20231201120000Z00'00'", "2023-12-01T12:00:00+00:00"),
+    ("D:2023", "2023-01-01"), ("D:202312", "2023-12-01"), ("D:20231201", "2023-12-01"),
+    ("D:2023120112", "2023-12-01T12:00:00"), ("D:202312011230", "2023-12-01T12:30:00"),
+    ("D:20231201120000+99'99'", None), ("D:20231201120000-14'01'", None),
+    ("2019-01-10T09:42:18+14:01", None),
+])
+def test_variantes_fecha(entrada, salida):
+    assert fecha_iso(entrada) == salida
+
+
+def test_flate_acotado(monkeypatch):
+    import zlib
+
+    from pdfminer.pdftypes import PDFStream
+    from pdfminer.psparser import LIT
+
+    from docintake.metadatos import _titulo_xmp
+
+    stream = PDFStream({"Filter": LIT("FlateDecode")}, zlib.compress(b"x" * (2**20 + 1)))
+    monkeypatch.setattr(stream, "get_data", lambda: pytest.fail("descompresion sin limite"))
+    assert _titulo_xmp(stream) is None
+
+
+def test_flate_titulo_y_filtros_omitidos():
+    import zlib
+
+    from pdfminer.pdftypes import PDFStream
+    from pdfminer.psparser import LIT
+
+    from docintake.metadatos import _titulo_xmp
+
+    xml = (b'<dc:title xmlns:dc="http://purl.org/dc/elements/1.1/" '
+           b'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+           b'<rdf:Alt><rdf:li>Informe</rdf:li></rdf:Alt></dc:title>')
+    datos = zlib.compress(b"<meta>" + xml + b"</meta>")
+    flate = LIT("FlateDecode")
+    assert _titulo_xmp(PDFStream({"Filter": flate}, datos)) == "Informe"
+    for filtro in ([flate], LIT("LZWDecode")):
+        assert _titulo_xmp(PDFStream({"Filter": filtro}, datos)) is None

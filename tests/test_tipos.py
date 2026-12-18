@@ -123,3 +123,12 @@ def test_limites_imagenes_ocr():
     for valor in (51, -1, False, 1.5):
         with pytest.raises(ValueError):
             Limites(imagenes_ocr=valor)
+
+
+def test_hash_metadatos():
+    from docintake import convertir
+    from test_msg import _msg
+
+    r = convertir(_msg("Informe", cuerpo="Texto"), "a.msg")
+    assert r.procedencia.metadatos
+    assert isinstance(hash(r), int)

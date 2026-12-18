@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from typing import Any, Literal
 
 Estado = Literal["ok", "parcial", "requiere_ocr", "no_soportado", "rechazado"]
@@ -48,7 +48,7 @@ class Procedencia:
     paginas: int | None
     hojas: tuple[str, ...] | None
     version_docintake: str
-    metadatos: dict[str, str] | None = None
+    metadatos: dict[str, str] | None = field(default=None, hash=False)
 
 
 @dataclass(frozen=True)

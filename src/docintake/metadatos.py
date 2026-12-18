@@ -27,17 +27,10 @@ COMPLETOS = BASICOS + ("autor", "ultimo_autor", "empresa", "remitente")
 _MODOS_VALIDOS = ("ninguno", "basicos", "completos")
 _MAX = 300
 
-_PDF_FECHA = re.compile(
-    r"^D:(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})([+-])(\d{2})'(\d{2})'$"
+_PDF_FECHA = re.compile(r"D:(\d{4}(?:\d{2}){0,5})(Z(?:00'00'?)?|[+-]\d{2}'\d{2}'?)?")
+_ISO_FECHA = re.compile(
+    r"(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}:\d{2}(?:\.\d+)?)(Z|[+-]\d{2}:?\d{2})?)?"
 )
-_PDF_FECHA_Z = re.compile(r"^D:(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$")
-_PDF_FECHA_SIN_OFFSET = re.compile(r"^D:(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$")
-_PDF_FECHA_CORTA = re.compile(r"^D:(\d{4})(\d{2})(\d{2})$")
-_ISO_FECHA_HORA = re.compile(
-    r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})([+-])(\d{2}):?(\d{2})$"
-)
-_ISO_FECHA_HORA_Z = re.compile(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})Z$")
-_ISO_FECHA_HORA_SIN_OFFSET = re.compile(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})$")
 
 
 def validar_modo(modo: Modo) -> None:
@@ -97,114 +90,43 @@ def aplicar(crudos: dict | None, modo: Modo) -> dict[str, str] | None:
     return resultado or None
 
 
-def _fecha_valida(y: int, mo: int, d: int, h: int = 0, mi: int = 0, s: int = 0) -> bool:
-    """True si la fecha/hora esta en rango valido (usa datetime para validar de verdad)."""
-    try:
-        datetime(y, mo, d, h, mi, s)
-        return True
-    except ValueError:
-        return False
-
-
-def _offset_iso(sign: str, hh: str, mm: str) -> str:
-    return f"{sign}{int(hh):02d}:{int(mm):02d}"
-
-
 def fecha_iso(valor: str | datetime) -> str | None:
-    """Convierte una fecha a ISO 8601.
-
-    Acepta ISO 8601 (con o sin offset, con Z o sin offset), `D:YYYYMMDDHHmmSS±HH'mm'` de PDF (con
-    Z, con offset o sin offset, y formas truncadas D:YYYYMMDD), y fechas RFC 2822 de correo.
-    Devuelve ISO 8601 o None si no se puede interpretar o la fecha esta fuera de rango. Para Z
-    conserva la forma ISO con +00:00.
-    """
+    """Normaliza fechas ISO, PDF y RFC 2822 con desfases de hasta 14 horas."""
     if isinstance(valor, datetime):
-        if valor.tzinfo is None:
-            return valor.strftime("%Y-%m-%dT%H:%M:%S")
-        offset = valor.utcoffset()
-        if offset is None:
-            return valor.strftime("%Y-%m-%dT%H:%M:%S")
-        total = int(offset.total_seconds())
-        sign = "+" if total >= 0 else "-"
-        hh, mm = divmod(abs(total), 3600)
-        mm //= 60
-        return f"{valor.strftime('%Y-%m-%dT%H:%M:%S')}{sign}{hh:02d}:{mm:02d}"
-    if not isinstance(valor, str):
+        dt = valor
+    elif isinstance(valor, str):
+        texto = valor.strip()
+        if m := _PDF_FECHA.fullmatch(texto):
+            cifras, zona = m.groups()
+            # El mes y dia por defecto son 01 y la hora es medianoche.
+            completa = cifras + "00000101000000"[len(cifras):]
+            texto = f"{completa[:4]}-{completa[4:6]}-{completa[6:8]}"
+            if len(cifras) > 8 or zona:
+                texto += f"T{completa[8:10]}:{completa[10:12]}:{completa[12:]}"
+            if zona:
+                texto += "Z" if zona.startswith("Z") else zona.replace("'", "")
+        elif texto.startswith("D:"):
+            return None
+        try:
+            if m := _ISO_FECHA.fullmatch(texto):
+                fecha, hora, zona = m.groups()
+                if not hora:
+                    return datetime.fromisoformat(fecha).date().isoformat()
+                if zona and zona != "Z" and int(zona[-2:]) >= 60:
+                    return None
+                dt = datetime.fromisoformat(texto.replace("Z", "+00:00"))
+            else:
+                dt = parsedate_to_datetime(texto)
+                if dt.tzinfo is None:
+                    return dt.date().isoformat()
+        except (TypeError, ValueError, IndexError, OverflowError):
+            return None
+    else:
         return None
-    texto = valor.strip()
-    # PDF D:YYYYMMDDHHmmSS±HH'mm'
-    m = _PDF_FECHA.match(texto)
-    if m:
-        y, mo, d, h, mi, s, sign, hh, mm = m.groups()
-        if not _fecha_valida(int(y), int(mo), int(d), int(h), int(mi), int(s)):
-            return None
-        return f"{y}-{mo}-{d}T{h}:{mi}:{s}{_offset_iso(sign, hh, mm)}"
-    # PDF D:YYYYMMDDHHmmSSZ
-    m = _PDF_FECHA_Z.match(texto)
-    if m:
-        y, mo, d, h, mi, s = m.groups()
-        if not _fecha_valida(int(y), int(mo), int(d), int(h), int(mi), int(s)):
-            return None
-        return f"{y}-{mo}-{d}T{h}:{mi}:{s}+00:00"
-    # PDF D:YYYYMMDDHHmmSS (sin offset)
-    m = _PDF_FECHA_SIN_OFFSET.match(texto)
-    if m:
-        y, mo, d, h, mi, s = m.groups()
-        if not _fecha_valida(int(y), int(mo), int(d), int(h), int(mi), int(s)):
-            return None
-        return f"{y}-{mo}-{d}T{h}:{mi}:{s}"
-    # PDF D:YYYYMMDD (truncada)
-    m = _PDF_FECHA_CORTA.match(texto)
-    if m:
-        y, mo, d = m.groups()
-        if not _fecha_valida(int(y), int(mo), int(d)):
-            return None
-        return f"{y}-{mo}-{d}"
-    # Fecha simple ISO: YYYY-MM-DD
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", texto):
-        if not _fecha_valida(int(texto[:4]), int(texto[5:7]), int(texto[8:10])):
-            return None
-        return texto
-    # ISO 8601 con hora y offset (con o sin dos puntos en el offset)
-    m = _ISO_FECHA_HORA.match(texto)
-    if m:
-        y, mo, d = m[1].split("-")
-        h, mi, s = m[2].split(":")
-        if not _fecha_valida(int(y), int(mo), int(d), int(h), int(mi), int(s)):
-            return None
-        return f"{m[1]}T{m[2]}{m[3]}{m[4]}:{m[5]}"
-    # ISO 8601 con hora y Z
-    m = _ISO_FECHA_HORA_Z.match(texto)
-    if m:
-        y, mo, d = m[1].split("-")
-        h, mi, s = m[2].split(":")
-        if not _fecha_valida(int(y), int(mo), int(d), int(h), int(mi), int(s)):
-            return None
-        return f"{m[1]}T{m[2]}+00:00"
-    # ISO 8601 con hora sin offset
-    m = _ISO_FECHA_HORA_SIN_OFFSET.match(texto)
-    if m:
-        y, mo, d = m[1].split("-")
-        h, mi, s = m[2].split(":")
-        if not _fecha_valida(int(y), int(mo), int(d), int(h), int(mi), int(s)):
-            return None
-        return f"{m[1]}T{m[2]}"
-    try:
-        dt = parsedate_to_datetime(texto)
-    except (TypeError, ValueError, IndexError):
-        return None
-    if dt is None:
-        return None
-    if dt.tzinfo is None:
-        return dt.strftime("%Y-%m-%d")
     offset = dt.utcoffset()
-    if offset is None:
-        return dt.strftime("%Y-%m-%d")
-    total = int(offset.total_seconds())
-    sign = "+" if total >= 0 else "-"
-    hh, mm = divmod(abs(total), 3600)
-    mm //= 60
-    return f"{dt.strftime('%Y-%m-%dT%H:%M:%S')}{sign}{hh:02d}:{mm:02d}"
+    if offset is not None and abs(offset.total_seconds()) > 14 * 3600:
+        return None
+    return dt.isoformat()
 
 
 # Tope de lectura de cada parte de un documento de oficina (zip): 1 MiB + 1; si se pasa, se ignora.
@@ -297,7 +219,6 @@ def de_ooxml(z: zipfile.ZipFile) -> dict[str, str]:
 
 
 # Namespaces OpenDocument.
-_NS_ODF_DC = "urn:oasis:names:tc:opendocument:xmlns:dc:1.0"
 _NS_ODF_META = "urn:oasis:names:tc:opendocument:xmlns:meta:1.0"
 
 
@@ -310,22 +231,22 @@ def de_odf(z: zipfile.ZipFile) -> dict[str, str]:
     try:
         meta = _parsear_xml(_leer_parte(z, "meta.xml"))
         if meta is not None:
-            v = _texto_etiqueta(meta, _NS_ODF_DC, "title")
+            v = _texto_etiqueta(meta, _NS_DC, "title")
             if v:
                 crudos["titulo"] = v
             v = _texto_etiqueta(meta, _NS_ODF_META, "creation-date")
             if v:
                 crudos["creado"] = v
-            v = _texto_etiqueta(meta, _NS_ODF_DC, "date")
+            v = _texto_etiqueta(meta, _NS_DC, "date")
             if v:
                 crudos["modificado"] = v
-            v = _texto_etiqueta(meta, _NS_ODF_DC, "language")
+            v = _texto_etiqueta(meta, _NS_DC, "language")
             if v:
                 crudos["idioma"] = v
             v = _texto_etiqueta(meta, _NS_ODF_META, "initial-creator")
             if v:
                 crudos["autor"] = v
-            v = _texto_etiqueta(meta, _NS_ODF_DC, "creator")
+            v = _texto_etiqueta(meta, _NS_DC, "creator")
             if v:
                 crudos["ultimo_autor"] = v
     except Exception:  # noqa: BLE001 - un lector de metadatos nunca lanza
@@ -344,7 +265,23 @@ def _titulo_xmp(stream) -> str | None:
         return None
     if len(stream.rawdata or b"") > _LIMITE_PARTE:
         return None
-    datos = stream.get_data()
+    if stream.get("F") is not None:
+        return None
+    filtro = resolve1(stream.get("Filter"))
+    if filtro is None:
+        datos = stream.rawdata or b""
+    elif getattr(filtro, "name", None) == "FlateDecode":
+        import zlib
+
+        lector = zlib.decompressobj()
+        try:
+            datos = lector.decompress(stream.rawdata or b"", _LIMITE_PARTE + 1)
+        except zlib.error:
+            return None
+        if not lector.eof:
+            return None
+    else:
+        return None
     if len(datos) > _LIMITE_PARTE:
         return None
     raiz = _parsear_xml(datos)

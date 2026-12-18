@@ -32,6 +32,11 @@
 
 ### Changed (output)
 
+- PPTX and ODP emit `[imagen]` in Markdown for unread images. PPTX also reports
+  `imagenes_no_extraidas:<n>`.
+- DOCX numbers footnotes [1], [2], ... and endnotes [i], [ii], ... independently.
+  Unreadable DOCX files return `no_soportado` with `docx_ilegible`.
+- ODT places comments under `Comentarios:` without dates. Only `completos` includes authors.
 - DOCX now splits the body at level 1 and 2 headings into `seccion:<n>` blocks instead of a
   single `seccion:1`, with separate `encabezado` and `pie` blocks when present.
 - PDF headings gain Markdown `#` prefixes within the existing `pagina:<n>` blocks.

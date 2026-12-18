@@ -564,3 +564,11 @@ def test_reintento_en_carpeta(tmp_path, aviso, esperado):
     m["archivos"]["a.csv"].update(estado="parcial", avisos=[aviso])
     (d / "manifiesto.json").write_text(json.dumps(m), encoding="utf-8")
     assert convertir_carpeta(o, d)["archivos"]["a.csv"]["estado"] == esperado
+
+
+def test_reintentar_adjunto(tmp_path):
+    from docintake.carpeta import _resultado_final
+
+    (tmp_path / "a.md").write_text("texto")
+    e = {"estado": "parcial", "avisos": ["adjunto:1:ocr_imagenes_incompleto"], "md": "a.md"}
+    assert not _resultado_final(e, "a.md", tmp_path, tmp_path / "in")

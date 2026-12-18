@@ -68,8 +68,13 @@ _FILAS_REP = _q("table", "number-rows-repeated")
 _COLS_REP = _q("table", "number-columns-repeated")
 _PAGINA = _q("draw", "page")
 _OMITIR = frozenset(
-    {_q("text", "tracked-changes"), _q("text", "changed-region")}
-)  # revisiones: texto borrado
+    {
+        _q("text", "tracked-changes"),
+        _q("text", "changed-region"),
+        _q("office", "annotation"),
+        _q("office", "annotation-end"),
+    }
+)
 
 # Presupuesto de todo el documento para lo que se materializa por repeticion (columnas y filas no
 # vacias repetidas, filas vacias previas a contenido): unos 20 MiB de texto de celda. Los topes por
@@ -141,7 +146,9 @@ def _texto(el: Element, st: _Estado) -> str:
     """Texto de un parrafo: respeta espacios, tabuladores y saltos; la nota al pie deja `[n]`."""
     partes = [el.text or ""]
     for hijo in el:
-        if hijo.tag == _S:
+        if hijo.tag in _OMITIR:
+            pass
+        elif hijo.tag == _S:
             partes.append(" " * min(_entero(hijo.get(_q("text", "c"))), _MAX_ESPACIOS))
         elif hijo.tag == _TAB:
             partes.append(" ")
@@ -418,11 +425,23 @@ def convertir_odt(datos: bytes, contexto: Contexto) -> Conversion:
         actual.append(md)
     if actual:
         bloques.append(actual)
+    comentarios = []
+    for comentario in cuerpo.iter(_q("office", "annotation")):
+        texto = " ".join(_parrafos(comentario, st)).strip()
+        if texto:
+            autor = ""
+            if contexto._extra.get("metadatos") == "completos":
+                autor = comentario.findtext("{http://purl.org/dc/elements/1.1/}creator", "").strip()
+            comentarios.append(f"- {texto}" + (f" ({autor})" if autor else ""))
     notas = [f"[{i}] {t}" for i, t in enumerate(st.notas, start=1) if t]
     if notas:
         if not bloques:
             bloques.append([])
         bloques[-1].append("Notas:\n" + "\n".join(notas))
+    if comentarios:
+        if not bloques:
+            bloques.append([])
+        bloques[-1].append("Comentarios:\n" + "\n".join(comentarios))
     textos, lectura, total = _ocr(datos, contexto, st, ["\n\n".join(b) for b in bloques])
     tramos = [Tramo(f"seccion:{i}", t) for i, t in enumerate(textos, 1)]
     md = "\n".join(textos)
