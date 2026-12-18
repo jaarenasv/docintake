@@ -1,6 +1,9 @@
 import io
 import zipfile
 
+import pytest
+from ocr_falso import textos
+
 from docintake import Limites, convertir
 from docintake.carpeta import convertir_carpeta
 
@@ -30,6 +33,27 @@ def _odf(mimetype: str, content_xml: str) -> bytes:
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr(zipfile.ZipInfo("mimetype"), mimetype, compress_type=zipfile.ZIP_STORED)
         z.writestr("content.xml", content_xml, compress_type=zipfile.ZIP_DEFLATED)
+    return buf.getvalue()
+
+
+def _png_pequeno() -> bytes:
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), (200, 30, 30)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _odt_con_imagen(href: str, datos: bytes | None) -> bytes:
+    content = _doc(
+        f'<office:text><text:p>Detalle del informe de obra <draw:frame><draw:image xlink:href="{href}"/></draw:frame></text:p></office:text>'
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), ODT, compress_type=zipfile.ZIP_STORED)
+        z.writestr("content.xml", content, compress_type=zipfile.ZIP_DEFLATED)
+        if datos is not None:
+            z.writestr(href, datos)
     return buf.getvalue()
 
 
@@ -328,3 +352,112 @@ def test_ods_filas_estrechas_con_una_ancha_se_cobran_al_ancho_final(monkeypatch)
     c = odf.convertir_ods(_odf(ODS, xml), SimpleNamespace(limites=Limites()))
     assert c.estado == "parcial" and any(a.startswith("filas_truncadas:") for a in c.avisos)
     assert sum(len(t.texto) for t in c.tramos) < 2 * 150_000
+
+
+def test_odt_imagen_leida(falsos, monkeypatch):
+    textos(monkeypatch, p1="Detalle de armadura viga V-12 estribos")
+    r = convertir(_odt_con_imagen("Pictures/a.png", _png_pequeno()), "a.odt")
+    assert "> [imagen 1] Detalle de armadura viga V-12 estribos" in r.markdown
+
+
+@pytest.mark.parametrize("href", [
+    "../../secreto.png", "%2e%2e/x", "http://x/a.png", "/x.png", r"C:\x.png", "C:/x.png",
+])
+def test_odt_href_fuera_del_paquete_no_se_lee(href):
+    from unittest.mock import Mock
+
+    from docintake.formatos import odf
+
+    paquete = Mock()
+    assert odf._leer_imagen(paquete, href) == b""
+    paquete.read.assert_not_called()
+    r = convertir(_odt_con_imagen(href, None), "a.odt")
+    assert "[imagen]" in r.markdown
+    assert r.estado == "parcial"
+
+
+def _odp_con_imagen_y_texto() -> bytes:
+    content = _doc(
+        "<office:presentation>"
+        '<draw:page draw:name="p1"><draw:frame presentation:class="title"><draw:text-box>'
+        "<text:p>Titulo uno</text:p></draw:text-box></draw:frame></draw:page>"
+        '<draw:page draw:name="p2"><draw:frame><draw:text-box>'
+        "<text:p><draw:frame><draw:image xlink:href=\"Pictures/a.png\"/></draw:frame></text:p>"
+        "</draw:text-box></draw:frame></draw:page>"
+        "</office:presentation>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), ODP, compress_type=zipfile.ZIP_STORED)
+        z.writestr("content.xml", content, compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("Pictures/a.png", _png_pequeno())
+    return buf.getvalue()
+
+
+def test_odp_imagen_y_diapositiva_sin_texto(falsos, monkeypatch):
+    textos(monkeypatch, p1="Plano de planta escala 1:100 nivel 2")
+    r = convertir(_odp_con_imagen_y_texto(), "a.odp")
+    assert "diapositivas_sin_texto" not in " ".join(r.avisos), r.avisos
+    assert "> [imagen 1] Plano de planta escala 1:100 nivel 2" in r.markdown
+    assert "Titulo uno" in r.markdown
+
+
+@pytest.mark.parametrize("tope", [0, 1])
+def test_odp_logo(tope):
+    xml = _doc(
+        '<office:presentation><draw:page><draw:frame><draw:text-box>'
+        '<text:p>Informe</text:p></draw:text-box></draw:frame>'
+        '<draw:frame><draw:image xlink:href="logo.png"/></draw:frame>'
+        '</draw:page></office:presentation>'
+    )
+    r = convertir(_odf(ODP, xml), "a.odp", limites=Limites(imagenes_ocr=tope))
+    assert r.estado == "ok"
+    assert list(r.avisos) == (["imagenes_no_extraidas:1"] if tope else [])
+
+
+def test_odt_imagen_descartada(monkeypatch):
+    from docintake.formatos import odf
+    from docintake.registro import Contexto
+
+    def recorrer(el, st, salida, tope, avisos):
+        st.hrefs.append("logo.png")
+        salida.append(("p", "Breve", 0))
+
+    monkeypatch.setattr(odf, "_recorrer", recorrer)
+    r = odf.convertir_odt(_odf(ODT, SOLO_IMAGEN), Contexto(Limites()))
+    assert r.estado == "ok"
+
+
+def test_odt_href_codificado():
+    from docintake.formatos import odf
+
+    datos = _odt_con_imagen("Pictures/mi img.png", b"png")
+    with zipfile.ZipFile(io.BytesIO(datos)) as z:
+        assert odf._leer_imagen(z, "Pictures/mi%20img.png") == b"png"
+
+
+def test_odt_imagen_en_celda(falsos, monkeypatch):
+    textos(monkeypatch, p1="Detalle de armadura | viga estribos")
+    xml = _doc(
+        '<office:text><table:table><table:table-row><table:table-cell>'
+        '<text:p><draw:frame><draw:image xlink:href="a.png"/></draw:frame></text:p>'
+        '</table:table-cell></table:table-row></table:table></office:text>'
+    )
+    buf = io.BytesIO(_odf(ODT, xml))
+    with zipfile.ZipFile(buf, "a") as z:
+        z.writestr("a.png", _png_pequeno())
+    r = convertir(buf.getvalue(), "a.odt")
+    assert r"| [imagen 1] Detalle de armadura \| viga estribos |" in r.markdown
+
+
+@pytest.mark.parametrize("modo", ["basicos", "completos"])
+def test_comentario_odt(modo):
+    xml = _doc("""<office:text><text:p>Antes<office:annotation xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:creator>Ana</dc:creator><dc:date>2019-01-10</dc:date><text:p>Revisar</text:p>
+    </office:annotation> despues<office:annotation-end/></text:p></office:text>""")
+    r = convertir(_odf(ODT, xml), "a.odt", metadatos=modo)
+    assert "Antes despues" in r.markdown and "2019" not in r.markdown
+    assert "Comentarios:\n- Revisar" in r.markdown
+    assert ("Ana" in str(r)) == (modo == "completos")
+    if modo == "completos":
+        assert "(Ana)" in r.markdown

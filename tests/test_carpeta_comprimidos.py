@@ -114,7 +114,7 @@ def test_carpeta_zip_cifrado(tmp_path):
         assert not clave.startswith("bases.zip/")
 
 
-def test_anidacion_de_tres_niveles(tmp_path):
+def test_anidacion_de_tres_niveles(tmp_path, caplog):
     in_dir = tmp_path / "in"
     out_dir = tmp_path / "out"
     in_dir.mkdir()
@@ -136,6 +136,9 @@ def test_anidacion_de_tres_niveles(tmp_path):
     assert m["archivos"]["z1.zip/z2.zip"]["estado"] == "ok"
     assert m["archivos"]["z1.zip/z2.zip/z3.zip"]["estado"] == "rechazado"
     assert "anidacion" in m["archivos"]["z1.zip/z2.zip/z3.zip"]["avisos"]
+    caplog.set_level("INFO", logger="docintake")
+    convertir_carpeta(in_dir, out_dir)
+    assert "reconvertidos=0" in caplog.text
     # No debe existir la entrada del archivo interno del nivel 3
     assert "z1.zip/z2.zip/z3.zip/c.csv" not in m["archivos"]
 
@@ -157,6 +160,7 @@ def test_omitido_en_manifiesto(tmp_path):
     assert m["archivos"]["bases.zip/A.csv"]["estado"] == "ok"
     assert m["archivos"]["bases.zip/a.csv"] == {
         "sha256": "", "estado": "no_soportado", "avisos": ["nombre_duplicado"], "md": None,
+        "metadatos": None,
     }
 
 
@@ -533,7 +537,8 @@ def test_volumenes_7z_completos(tmp_path):
     m = convertir_carpeta(o, d)
     assert m["archivos"]["b.7z.001"]["avisos"] == ["comprimido_expandido"]
     assert m["archivos"]["b.7z.002"] == {
-        "sha256": "", "estado": "ok", "avisos": ["volumen_de_comprimido"], "md": None}
+        "sha256": "", "estado": "ok", "avisos": ["volumen_de_comprimido"], "md": None,
+        "metadatos": None}
     assert m["archivos"]["b.7z.001/a.csv"]["estado"] == "ok"
     (o / "b.7z.004").unlink()
     assert convertir_carpeta(o, d)["archivos"]["b.7z.001"]["avisos"] == ["volumen_faltante"]
@@ -649,3 +654,12 @@ def test_partes_plazo(tmp_path, monkeypatch):
     with pytest.raises(carpeta.comprimidos._Falla, match="tiempo"):
         carpeta._copiar_volumenes(partes, trabajo, Limites(), fin=10)
     assert len(list(trabajo.iterdir())) == 1
+
+
+def test_convertir_comprimido_modo_invalido_no_toca_nada(tmp_path):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / "b.zip").write_bytes(b"PK\x03\x04" + b"\x00" * 20)
+    with pytest.raises(ValueError):
+        convertir_comprimido(o / "b.zip", d, metadatos="todo")
+    assert not d.exists()

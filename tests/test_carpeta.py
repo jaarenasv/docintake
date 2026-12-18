@@ -62,8 +62,9 @@ def _viejo(destino: Path) -> None:
 def test_carpeta_convierte_y_escribe_manifiesto(tmp_path):
     o, d = _origen(tmp_path), tmp_path / "destino"
     m = convertir_carpeta(o, d, procesos=2)
-    assert set(m) == {"version", "limites", "archivos"}
+    assert set(m) == {"version", "limites", "archivos", "metadatos"}
     assert m["version"] == __version__
+    assert m["metadatos"] == "basicos"
     assert set(m["archivos"]) == {"a.csv", "sub/b.html"}
     e = m["archivos"]["a.csv"]
     assert e["estado"] == "ok" and e["md"] == "a.csv.md"
@@ -77,9 +78,10 @@ def test_manifiesto_sin_campos_de_opciones(tmp_path):
     o, d = _origen(tmp_path), tmp_path / "destino"
     convertir_carpeta(o, d, procesos=2)
     bruto = json.loads((d / "manifiesto.json").read_text(encoding="utf-8"))
-    assert set(bruto) == {"version", "limites", "archivos"}
+    assert set(bruto) == {"version", "limites", "archivos", "metadatos"}
+    assert bruto["metadatos"] == "basicos"
     for e in bruto["archivos"].values():
-        assert set(e) == {"sha256", "estado", "avisos", "md"}
+        assert set(e) == {"sha256", "estado", "avisos", "md", "metadatos"}
     assert "contrasena" not in (d / "manifiesto.json").read_text(encoding="utf-8")
 
 
@@ -207,6 +209,7 @@ def test_omite_ocultos_bloqueos_y_enlaces(tmp_path):
     for k in ("enlace.csv", "enlace_dir"):
         assert m["archivos"][k] == {
             "sha256": "", "estado": "no_soportado", "avisos": ["enlace_simbolico"], "md": None,
+            "metadatos": None,
         }
     assert not (d / "enlace_dir").exists()
 
@@ -366,6 +369,7 @@ def test_archivo_cambiado_por_enlace_tras_listar(tmp_path, monkeypatch):
     m = carpeta.convertir_carpeta(o, d, procesos=2)
     assert m["archivos"]["s.csv"] == {
         "sha256": "", "estado": "no_soportado", "avisos": ["enlace_simbolico"], "md": None,
+        "metadatos": None,
     }
     assert not list(d.glob("*.md"))
 
@@ -436,6 +440,7 @@ def test_no_entra_en_junction(tmp_path):
         m = convertir_carpeta(o, d, procesos=1)
         assert m["archivos"]["j"] == {
             "sha256": "", "estado": "no_soportado", "avisos": ["enlace_simbolico"], "md": None,
+            "metadatos": None,
         }  # fmt: skip
         assert m["archivos"]["a.csv"]["estado"] == "ok"
         assert not any(k.startswith("j/") for k in m["archivos"])
@@ -504,3 +509,68 @@ def test_limites_previos_corruptos_se_tratan_como_cambio(tmp_path):
     m2 = convertir_carpeta(o, d)
     assert m2["archivos"]["a.csv"]["estado"] == "ok"
     assert isinstance(m2["limites"], dict)
+
+
+def test_manifiesto_lleva_metadatos(tmp_path):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / "a.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    m = convertir_carpeta(o, d, metadatos="basicos")
+    assert m["metadatos"] == "basicos"
+    for e in m["archivos"].values():
+        assert "metadatos" in e
+
+
+def test_cambiar_modo_reconvierte(tmp_path):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / "a.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    convertir_carpeta(o, d, metadatos="basicos")
+    _viejo(d)
+    mt = {p: p.stat().st_mtime_ns for p in d.rglob("*.md")}
+    m2 = convertir_carpeta(o, d, metadatos="completos")
+    assert m2["metadatos"] == "completos"
+    assert {p: p.stat().st_mtime_ns for p in d.rglob("*.md")} != mt
+
+
+def test_modo_invalido_no_toca_nada(tmp_path):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / "a.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        convertir_carpeta(o, d, metadatos="todo")
+    assert not d.exists()
+
+
+def test_segunda_corrida_mismo_modo_reutiliza_no_reescribe(tmp_path):
+    o, d = tmp_path / "o", tmp_path / "d"
+    o.mkdir()
+    (o / "a.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    m1 = convertir_carpeta(o, d, metadatos="basicos")
+    _viejo(d)
+    antes = (d / "manifiesto.json").read_bytes()
+    mt = {p: p.stat().st_mtime_ns for p in d.rglob("*.md")}
+    m2 = convertir_carpeta(o, d, metadatos="basicos")
+    assert m2 == m1
+    assert (d / "manifiesto.json").read_bytes() == antes
+    assert {p: p.stat().st_mtime_ns for p in d.rglob("*.md")} == mt
+
+
+@pytest.mark.parametrize("aviso, esperado", [
+    ("ocr_imagenes_incompleto", "ok"),
+    ("ocr_no_disponible", "parcial"),
+])
+def test_reintento_en_carpeta(tmp_path, aviso, esperado):
+    o, d = _origen(tmp_path), tmp_path / "destino"
+    m = convertir_carpeta(o, d)
+    m["archivos"]["a.csv"].update(estado="parcial", avisos=[aviso])
+    (d / "manifiesto.json").write_text(json.dumps(m), encoding="utf-8")
+    assert convertir_carpeta(o, d)["archivos"]["a.csv"]["estado"] == esperado
+
+
+def test_reintentar_adjunto(tmp_path):
+    from docintake.carpeta import _resultado_final
+
+    (tmp_path / "a.md").write_text("texto")
+    e = {"estado": "parcial", "avisos": ["adjunto:1:ocr_imagenes_incompleto"], "md": "a.md"}
+    assert not _resultado_final(e, "a.md", tmp_path, tmp_path / "in")

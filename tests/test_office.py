@@ -1,6 +1,9 @@
 import io
 import zipfile
 
+import pytest
+from ocr_falso import textos
+
 from docintake import Limites, convertir
 from docintake.zipguard import revisar_zip
 
@@ -145,7 +148,7 @@ def _png_b64() -> str:
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def _docx_con_imagen(texto: str | None) -> bytes:
+def _docx_con_imagen(texto: str | None, n: int = 1) -> bytes:
     from docx import Document
     from PIL import Image
 
@@ -155,20 +158,21 @@ def _docx_con_imagen(texto: str | None) -> bytes:
     d = Document()
     if texto:
         d.add_paragraph(texto)
-    d.add_picture(png)
+    for _ in range(n):
+        d.add_picture(png)
     buf = io.BytesIO()
     d.save(buf)
     return buf.getvalue()
 
 
-def test_docx_solo_imagen_requiere_ocr_sin_base64():
+def test_docx_solo_imagen_requiere_ocr_sin_base64(falsos):
     r = convertir(_docx_con_imagen(None), "a.docx")
     assert r.estado == "requiere_ocr", r.avisos
     assert "imagenes_no_extraidas:1" in r.avisos
     assert r.markdown == ""
 
 
-def test_docx_texto_e_imagen_parcial_sin_base64():
+def test_docx_texto_e_imagen_parcial_sin_base64(falsos):
     r = convertir(_docx_con_imagen("Texto del informe de obra con suficientes letras"), "a.docx")
     assert r.estado == "parcial", r.avisos
     assert "imagenes_no_extraidas:1" in r.avisos
@@ -176,14 +180,14 @@ def test_docx_texto_e_imagen_parcial_sin_base64():
     assert "Texto del informe de obra" in r.markdown
 
 
-def test_html_solo_imagen_requiere_ocr():
+def test_html_solo_imagen_requiere_ocr(falsos):
     html = f'<html><body><img src="data:image/png;base64,{_png_b64()}"></body></html>'.encode()
     r = convertir(html, "a.html")
     assert r.estado == "requiere_ocr", r.avisos
     assert "imagenes_no_extraidas:1" in r.avisos
 
 
-def test_html_texto_e_imagen_parcial_sin_base64():
+def test_html_texto_e_imagen_parcial_sin_base64(falsos):
     html = (
         "<html><body><p>Texto largo del documento de prueba</p>"
         f'<img src="data:image/png;base64,{_png_b64()}"></body></html>'
@@ -192,3 +196,57 @@ def test_html_texto_e_imagen_parcial_sin_base64():
     assert r.estado == "parcial", r.avisos
     assert "imagenes_no_extraidas:1" in r.avisos
     assert "[imagen]" in r.markdown and "base64" not in r.markdown
+
+
+def test_docx_imagen_con_texto_se_cita(falsos, monkeypatch):
+    textos(monkeypatch, p1="Plano de planta escala 1:100 nivel 2")
+    r = convertir(_docx_con_imagen("Antes"), "a.docx")
+    assert "> [imagen 1] Plano de planta escala 1:100 nivel 2" in r.markdown
+    assert "ocr_imagenes:[1]" in r.avisos and r.estado == "ok"
+
+
+def test_texto_corto_queda_marcador(falsos, monkeypatch):
+    textos(monkeypatch, p1="ab")
+    r = convertir(_docx_con_imagen("Antes"), "a.docx")
+    assert "[imagen]" in r.markdown and "imagenes_no_extraidas:1" in r.avisos
+
+
+def test_html_data_uri(falsos, monkeypatch):
+    textos(monkeypatch, p1="Cuadro de cantidades partida 3.1")
+    html = f'<html><body><img src="data:image/png;base64,{_png_b64()}"></body></html>'.encode()
+    r = convertir(html, "a.html")
+    assert "> [imagen 1] Cuadro de cantidades partida 3.1" in r.markdown
+    assert r.estado == "ok"
+
+
+def test_imagenes_ocr_cero_apaga(falsos, monkeypatch):
+    textos(monkeypatch, p1="Plano de planta escala 1:100 nivel 2")
+    r = convertir(_docx_con_imagen("Antes"), "a.docx", limites=Limites(imagenes_ocr=0))
+    assert "[imagen]" in r.markdown and not any(a.startswith("ocr_imagenes") for a in r.avisos)
+
+
+def test_plazo_deja_parcial_e_incompleto(falsos, monkeypatch):
+    monkeypatch.setenv("FALSO_DEMORA", "3")
+    textos(monkeypatch, p1="Plano de planta escala 1:100 nivel 2")
+    r = convertir(_docx_con_imagen("Texto", 25), "a.docx", limites=Limites(segundos=8))
+    assert r.estado == "parcial" and "ocr_imagenes_incompleto" in r.avisos and "tiempo" not in r.avisos
+    assert "Texto" in r.markdown
+
+
+@pytest.mark.parametrize("rara", ["emf", "wmf", "svg", "corrupta", "vacia", "gigante"])
+def test_imagen_rara_queda_marcador(falsos, monkeypatch, rara):
+    from PIL import Image
+
+    textos(monkeypatch, p1="Plano de planta escala 1:100 nivel 2")
+    datos = {"emf": b"\x01\0\0\0" + bytes(36) + b" EMF", "wmf": b"\xd7\xcd\xc6\x9a",
+             "svg": b"<svg/>", "corrupta": b"basura", "vacia": b""}
+    buf = io.BytesIO()
+    if rara == "gigante":
+        Image.new("1", (7000, 7000)).save(buf, format="PNG")
+    salida = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(_docx_con_imagen("Cuerpo"))) as z, zipfile.ZipFile(salida, "w") as nuevo:
+        for nombre in z.namelist():
+            contenido = datos.get(rara, buf.getvalue()) if nombre.startswith("word/media/") else z.read(nombre)
+            nuevo.writestr(nombre, contenido)
+    r = convertir(salida.getvalue(), "a.docx")
+    assert r.estado in ("ok", "parcial") and "[imagen]" in r.markdown and "Cuerpo" in r.markdown

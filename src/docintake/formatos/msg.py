@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 
@@ -73,7 +74,7 @@ class _Lector:
             if tam > self.limites.archivo_bytes - self.ctx.get("leido", 0):
                 raise _Tope
             datos = self.ole.openstream(ruta).read(tam)
-        except _Tope:
+        except (_Tope, MemoryError):
             raise
         except Exception:  # noqa: BLE001 - un stream roto es un stream ausente
             return None
@@ -128,13 +129,7 @@ class _Lector:
             return None
 
 
-def _html_a_texto(html: str, registro_: dict, limites: Limites) -> str:
-    fn = registro_.get("html") or registro.obtener("html")
-    tramos = fn(('<meta charset="utf-8">' + html).encode("utf-8"), registro.Contexto(limites)).tramos
-    return "\n\n".join(t.texto.strip() for t in tramos if t.texto.strip())
-
-
-def _cuerpo(lector: _Lector, registro_: dict, limites: Limites) -> tuple[str, list[str], bool]:
+def _cuerpo(lector: _Lector, registro_: dict, limites: Limites, ctx: dict) -> tuple[str, list[str], bool]:
     """(texto, avisos, hubo_cuerpo_declarado)."""
     avisos: list[str] = []
     plano = lector.texto(0x1000)
@@ -145,7 +140,7 @@ def _cuerpo(lector: _Lector, registro_: dict, limites: Limites) -> tuple[str, li
     if html is not None and html.strip():
         declarado = True
         try:
-            texto = _html_a_texto(html, registro_, limites)
+            texto = eml._html_a_texto(html, registro_, limites, ctx, avisos)
         except Exception:  # noqa: BLE001 - nunca se propaga texto del documento
             texto = ""
             avisos.append("cuerpo_html_fallido")
@@ -195,11 +190,11 @@ def _mensaje(
         parcial = True
     else:
         try:
-            cuerpo, avisos_cuerpo, declarado = _cuerpo(lector, registro_, limites)
+            cuerpo, avisos_cuerpo, declarado = _cuerpo(lector, registro_, limites, ctx)
         except _Tope:
             cuerpo, avisos_cuerpo, declarado = "", [], True
         avisos.extend(avisos_cuerpo)
-        parcial = bool(avisos_cuerpo)
+        parcial = any(not a.startswith("ocr_imagenes:") for a in avisos_cuerpo)
         if declarado and not cuerpo:
             avisos.append("cuerpo_no_extraido")
             parcial = True
@@ -325,6 +320,25 @@ def convertir_msg(datos: bytes, contexto: Contexto) -> Conversion:
         # del try de abajo para que una falla de ole no se disfrace de `msg_ilegible`.
         return convertir_ole(datos, contexto)
     try:
+        try:
+            limites_meta = replace(
+                contexto.limites, archivo_bytes=min(contexto.limites.archivo_bytes, 1 << 20)
+            )
+            lector_meta = _Lector(ole, [], limites_meta, {}, _CABECERA_RAIZ)
+            crudos: dict[str, str] = {}
+            asunto = lector_meta.texto(0x0037)
+            if asunto:
+                crudos["titulo"] = asunto
+            fecha = lector_meta.fecha()
+            if fecha:
+                crudos["creado"] = fecha
+            remitente = lector_meta.texto(0x5D01) or lector_meta.texto(0x0C1A)
+            if remitente:
+                crudos["remitente"] = remitente
+        except MemoryError:
+            raise
+        except Exception:  # noqa: BLE001 - los metadatos son opcionales
+            crudos = {}
         ctx = eml._nuevo_ctx(contexto)
         estado, tramos, avisos = _mensaje(
             ole, [], _CABECERA_RAIZ, contexto.limites, registro_, ctx, 1
@@ -339,7 +353,7 @@ def convertir_msg(datos: bytes, contexto: Contexto) -> Conversion:
         avisos.append(f"adjuntos_omitidos:{ctx['omitidos']}")
     if ctx["anidacion"]:
         avisos.append("anidacion")
-    return Conversion(estado=estado, tramos=tramos, avisos=avisos, paginas=None, hojas=None)
+    return Conversion(estado=estado, tramos=tramos, avisos=avisos, paginas=None, hojas=None, metadatos=crudos)
 
 
 registrar("msg", convertir_msg)

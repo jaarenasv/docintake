@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: ["**"] # Las etiquetas las prueba release.yml (via workflow_call), no dos veces.
+    branches: ["main"] # Las ramas de trabajo se prueban por su PR; las etiquetas, por release.yml.
   pull_request:
+  workflow_dispatch: # Para probar a mano una rama sin PR.
   workflow_call: # Lo reutiliza release.yml como puerta de pruebas antes de publicar.
 
 permissions:

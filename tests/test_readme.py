@@ -63,3 +63,11 @@ def test_readme_scripts_apuntan_a_la_version():
     texto = "".join(_bloques_instalacion("README.md"))
     for script in ("instalar-ocr.sh", "instalar-ocr.ps1"):
         assert f"/v{__version__}/scripts/{script}" in texto
+
+
+def test_cambios_salida():
+    for nombre in ("README.md", "README.es.md", "CHANGELOG.md"):
+        texto = (RAIZ / nombre).read_text("utf-8")
+        assert "PPTX" in texto and "ODP" in texto and "[imagen]" in texto
+        assert "docx_ilegible" in texto and "imagenes_no_extraidas:" in texto
+        assert "[i]" in texto and "Comentarios:" in texto

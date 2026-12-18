@@ -20,6 +20,30 @@
   a missing part gives `volumen_faltante`, and more parts than `comprimido_archivos` give
   `demasiados_volumenes`. Split ZIP (`.zip.001`, `.z01`) is not supported yet.
 - New dependencies: `olefile` (BSD), `striprtf` (BSD-3-Clause) and `defusedxml` (PSF).
+- Document metadata in three modes (`ninguno`, `basicos` by default and `completos`) via
+  `metadatos=` or `--metadatos`. Only `completos` includes author, last author, company, sender
+  and DOCX comment authors.
+- Embedded image OCR with `Limites(imagenes_ocr=50)` (0 disables it), `ocr_imagenes:[...]` and
+  automatic folder retries after `ocr_imagenes_incompleto`.
+- PDF heading detection from bookmarks or font sizes, with `titulos_no_disponibles` if font
+  measurement fails.
+- DOCX headers, footers, notes and comments. Tracked changes appear as accepted with
+  `cambios_sin_aceptar`. Skipped auxiliary parts give `parte_ilegible`.
+
+### Changed (output)
+
+- PPTX and ODP emit `[imagen]` in Markdown for unread images. PPTX also reports
+  `imagenes_no_extraidas:<n>`.
+- DOCX numbers footnotes [1], [2], ... and endnotes [i], [ii], ... independently.
+  Unreadable DOCX files return `no_soportado` with `docx_ilegible`.
+- ODT places comments under `Comentarios:` without dates. Only `completos` includes authors.
+- DOCX now splits the body at level 1 and 2 headings into `seccion:<n>` blocks instead of a
+  single `seccion:1`, with separate `encabezado` and `pie` blocks when present.
+- PDF headings gain Markdown `#` prefixes within the existing `pagina:<n>` blocks.
+- DOCX, PPTX, ODT, ODP and HTML now include text read from embedded images.
+- `procedencia` and each manifest entry gain `metadatos`. The manifest also stores the mode
+  under `metadatos` at the top level. Changing modes forces reconversion.
+- Regenerate stored references and chunks after upgrading.
 
 ### Changed
 

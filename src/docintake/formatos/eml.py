@@ -23,6 +23,7 @@ from email.message import Message
 
 from docintake import registro
 from docintake.deteccion import _detectar_con, detectar_tipo
+from docintake.metadatos import fecha_iso
 from docintake.registro import Conversion, registrar
 from docintake.tipos import Limites, Tramo
 
@@ -62,7 +63,15 @@ def _texto(parte: Message) -> str:
         return (parte.get_payload(decode=True) or b"").decode("utf-8", "replace")
 
 
-def _cuerpo(msg: Message, registro_: dict, limites: Limites) -> tuple[str, list[str]]:
+def _html_a_texto(html: str, registro_: dict, limites: Limites, ctx: dict, avisos: list[str]) -> str:
+    fn = registro_.get("html") or registro.obtener("html")
+    contexto = registro.Contexto(limites, _fin=ctx["fin"], trabajo=ctx["trabajo"])
+    salida = fn(('<meta charset="utf-8">' + html).encode("utf-8"), contexto)
+    avisos.extend(a for a in salida.avisos if a.startswith("ocr_imagenes"))
+    return "\n\n".join(t.texto.strip() for t in salida.tramos if t.texto.strip())
+
+
+def _cuerpo(msg: Message, registro_: dict, limites: Limites, ctx: dict) -> tuple[str, list[str]]:
     partes = [p for p in _hojas(msg) if _es_cuerpo(p)]
     planos = [p for p in partes if p.get_content_type() == "text/plain" and _texto(p).strip()]
     if planos:
@@ -70,14 +79,11 @@ def _cuerpo(msg: Message, registro_: dict, limites: Limites) -> tuple[str, list[
     htmls = [p for p in partes if p.get_content_type() == "text/html"]
     if not htmls:
         return "", []
-    fn = registro_.get("html") or registro.obtener("html")
     textos: list[str] = []
     avisos: list[str] = []
     for p in htmls:
-        html = '<meta charset="utf-8">' + _texto(p)
         try:
-            tramos = fn(html.encode("utf-8"), registro.Contexto(limites)).tramos
-            textos.append("\n\n".join(t.texto.strip() for t in tramos if t.texto.strip()))
+            textos.append(_html_a_texto(_texto(p), registro_, limites, ctx, avisos))
         except Exception:  # noqa: BLE001 - nunca se propaga texto del documento
             avisos.append("cuerpo_html_fallido")
     return "\n\n".join(t for t in textos if t), avisos
@@ -113,7 +119,8 @@ def _convertir_adjunto(
     if tipo == "imagen" and registro_.get("imagen") is None:
         return "requiere_ocr", [], []
     if tipo == "eml":
-        estado, tramos, avisos = _mensaje(datos, limites, registro_, ctx, profundidad + 1)
+        mensaje = email.message_from_bytes(datos, policy=email.policy.default)
+        estado, tramos, avisos = _mensaje(mensaje, limites, registro_, ctx, profundidad + 1)
         return estado, tramos, avisos
     fn = registro_.get(tipo)
     if fn is None:
@@ -140,14 +147,13 @@ def _convertir_adjunto(
 
 
 def _mensaje(
-    datos: bytes, limites: Limites, registro_: dict, ctx: dict, profundidad: int
+    msg: Message, limites: Limites, registro_: dict, ctx: dict, profundidad: int
 ) -> tuple[str, list[Tramo], list[str]]:
-    msg = email.message_from_bytes(datos, policy=email.policy.default)
     cabecera = [f"**{es}:** {_linea(msg[en])}" for es, en in _ENCABEZADOS if msg[en] is not None]
-    cuerpo, avisos = _cuerpo(msg, registro_, limites)
+    cuerpo, avisos = _cuerpo(msg, registro_, limites, ctx)
     texto = "\n".join(cabecera) + ("\n\n" + cuerpo if cuerpo else "")
     tramos = [Tramo("seccion:cuerpo", texto)]
-    parcial = bool(avisos)
+    parcial = any(not a.startswith("ocr_imagenes:") for a in avisos)
     n = 0
     for parte in _hojas(msg):
         if _es_cuerpo(parte):
@@ -204,15 +210,37 @@ def _nuevo_ctx(contexto: registro.Contexto) -> dict:
             "deteccion": contexto._extra.get("deteccion")}  # fmt: skip
 
 
+def _metadatos_eml(msg: Message) -> dict[str, str]:
+    """Metadatos crudos de un .eml: Subject, Date, From. Nunca lanza."""
+    crudos: dict[str, str] = {}
+    try:
+        asunto = msg["Subject"]
+        if asunto is not None:
+            crudos["titulo"] = str(asunto)
+        fecha = msg["Date"]
+        if fecha is not None:
+            iso = fecha_iso(str(fecha))
+            if iso is not None:
+                crudos["creado"] = iso
+        remitente = msg["From"]
+        if remitente is not None:
+            crudos["remitente"] = str(remitente)
+    except Exception:  # noqa: BLE001 - los metadatos de correo nunca lanzan
+        return {}
+    return crudos
+
+
 def convertir_eml(datos: bytes, contexto: registro.Contexto) -> Conversion:
     registro_ = contexto._registro or dict(registro._CONVERSORES)
     ctx = _nuevo_ctx(contexto)
-    estado, tramos, avisos = _mensaje(datos, contexto.limites, registro_, ctx, 1)
+    msg = email.message_from_bytes(datos, policy=email.policy.default)
+    crudos = _metadatos_eml(msg)
+    estado, tramos, avisos = _mensaje(msg, contexto.limites, registro_, ctx, 1)
     if ctx["omitidos"]:
         avisos.append(f"adjuntos_omitidos:{ctx['omitidos']}")
     if ctx["anidacion"]:
         avisos.append("anidacion")
-    return Conversion(estado=estado, tramos=tramos, avisos=avisos, paginas=None, hojas=None)
+    return Conversion(estado=estado, tramos=tramos, avisos=avisos, paginas=None, hojas=None, metadatos=crudos)
 
 
 registrar("eml", convertir_eml)
