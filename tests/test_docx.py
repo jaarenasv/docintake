@@ -150,3 +150,134 @@ def test_notas_con_imagenes_y_preambulo(monkeypatch):
     assert [t.ref for t in r.tramos] == ["seccion:1", "seccion:2", "seccion:3", "notas"]
     assert "> [imagen 1] primera" in r.tramos[1].texto
     assert "> [imagen 2] segunda" in r.tramos[2].texto
+
+
+def _paquete(d, cambios=None):
+    original = io.BytesIO()
+    d.save(original)
+    salida = io.BytesIO()
+    with zipfile.ZipFile(original) as z, zipfile.ZipFile(salida, "w") as nuevo:
+        for ruta in z.namelist():
+            datos = z.read(ruta)
+            if cambios and ruta in cambios:
+                datos = cambios[ruta](datos)
+            nuevo.writestr(ruta, datos)
+    return salida.getvalue()
+
+
+def test_imagen_grande(falsos, monkeypatch):
+    from ocr_falso import textos
+    from PIL import Image
+
+    from docintake import Limites
+    from docintake.formatos import markitdown_
+    from docintake.registro import Contexto
+
+    textos(monkeypatch, p1="contenido de imagen grande")
+    png = io.BytesIO()
+    Image.new("RGB", (30, 30)).save(png, format="PNG")
+    png.write(bytes(5 * 2**20))
+    d = Document()
+    d.add_picture(png)
+    totales = []
+    original = markitdown_._con_imagenes
+
+    def comprobar(md, contexto, medios, crudos):
+        totales.append(medios)
+        return original(md, contexto, medios, crudos)
+
+    monkeypatch.setattr(markitdown_, "_con_imagenes", comprobar)
+    r = markitdown_.convertir_docx(_paquete(d), Contexto(Limites()))
+    assert totales == [1] and r.estado == "ok"
+    assert "> [imagen 1] contenido de imagen grande" in r.tramos[0].texto
+
+
+def test_documento_grande():
+    d = Document()
+    d.add_paragraph("Inicio")
+    d.add_paragraph("Final")
+    relleno = b"<w:p><!--" + b"x" * 8192 + b"--></w:p>"
+    datos = _paquete(
+        d, {"word/document.xml": lambda x: x.replace(b"<w:body>", b"<w:body>" + relleno * 650)}
+    )
+    md = convertir(datos, "a.docx").markdown
+    assert "Inicio" in md and "Final" in md
+
+
+def test_comentarios_ilegibles():
+    d = Document(io.BytesIO(_docx("comentario")))
+    for cambio in (lambda _: b"<roto", lambda x: x + b" " * (5 * 2**20)):
+        r = convertir(_paquete(d, {"word/comments.xml": cambio}), "a.docx")
+        assert r.estado == "parcial" and "parte_ilegible" in r.avisos
+        assert "Antes" in r.markdown and "Comentarios:" not in r.markdown
+
+
+def test_orden_y_pasajes():
+    d = Document()
+    a, b, c = [d.add_paragraph(t).runs[0] for t in ("Uno", "Dos", "Tres")]
+    d.add_comment(c, "segundo", author="B")
+    d.add_comment([a, b], "primero", author="A")
+    d.add_comment(c, "suelto", author="C")
+
+    def quitar_rango(xml):
+        import re
+
+        return re.sub(rb'<w:commentRange(?:Start|End) w:id="2"\s*/>', b"", xml)
+
+    datos = _paquete(d, {"word/document.xml": quitar_rango})
+    md = convertir(datos, "a.docx").markdown
+    assert "- «Uno Dos»: primero\n- «Tres»: segundo\n- suelto" in md
+    assert "- (C): suelto" in convertir(datos, "a.docx", metadatos="completos").markdown
+
+
+def test_codigo_cercado():
+    from docintake.formatos.docx_partes import secciones
+
+    for marca in ("~~~", "```"):
+        bloque = f"{marca}python\n# Uno\n## Dos\n{marca}"
+        assert [s.texto for s in secciones(bloque + "\n# Fin")] == [bloque, "# Fin"]
+
+
+def test_lectura_unica(monkeypatch):
+    from docintake import Limites
+    from docintake.formatos import docx_partes
+    from docintake.formatos.markitdown_ import convertir_docx
+    from docintake.registro import Contexto
+
+    original = docx_partes.fromstring
+    lecturas = []
+
+    def contar(*args, **kwargs):
+        raiz = original(*args, **kwargs)
+        lecturas.append(raiz.tag)
+        return raiz
+
+    monkeypatch.setattr(docx_partes, "fromstring", contar)
+    convertir_docx(_docx("comentario"), Contexto(Limites()))
+    assert lecturas.count(f"{{{_W}}}document") == 1
+
+
+def test_cuadro_alternativo():
+    from docx.oxml import parse_xml
+
+    d = Document()
+    p = d.add_paragraph("Antes")
+    caja = "<w:txbxContent><w:p><w:r><w:t>Nota del cuadro</w:t></w:r></w:p></w:txbxContent>"
+    p.add_run()._r.append(
+        parse_xml(f"""
+    <mc:AlternateContent xmlns:w="{_W}" xmlns:v="urn:schemas-microsoft-com:vml"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+        xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <mc:Choice Requires="wps"><w:drawing><wp:inline><a:graphic>
+        <a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+          <wps:wsp><wps:txbx>{caja}</wps:txbx></wps:wsp>
+        </a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice>
+      <mc:Fallback><w:pict><v:shape><v:textbox>{caja}</v:textbox></v:shape></w:pict></mc:Fallback>
+    </mc:AlternateContent>""")
+    )
+    d.add_paragraph("Final")
+    md = convertir(_paquete(d), "a.docx").markdown
+    assert md.count("Nota del cuadro") == 1
+    assert md.index("Antes") < md.index("Nota del cuadro") < md.index("Final")

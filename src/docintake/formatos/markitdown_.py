@@ -106,10 +106,14 @@ def convertir_docx(datos: bytes, contexto: Contexto) -> Conversion:
             if e.startswith("word/media/") and e.lower().endswith(_EXT_IMAGEN)
         )  # fmt: skip
         crudos = de_ooxml(z)
-        encabezado, pie = docx_partes.encabezados_y_pies(z)
-        comentarios = docx_partes.comentarios(z, contexto._extra.get("metadatos") == "completos")
-        cambios = docx_partes.tiene_cambios(z)
-        cuerpo, notas, omitida = docx_partes.preparar(z)
+        zip_bytes = contexto.limites.zip_bytes
+        encabezado, pie = docx_partes.encabezados_y_pies(z, zip_bytes)
+        try:
+            cuerpo, notas, comentarios, cambios, omitida = docx_partes.preparar(
+                z, zip_bytes, contexto._extra.get("metadatos") == "completos"
+            )
+        except Exception:
+            return Conversion(estado="no_soportado", tramos=[], avisos=["docx_ilegible"], metadatos=crudos)
     try:
         md = _a_markdown(cuerpo, ".docx")
     except Exception:
