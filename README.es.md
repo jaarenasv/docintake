@@ -214,6 +214,16 @@ reparse points que redirigen a otro nombre (`enlace_simbolico`). No toca `origen
 raros (`../`, 200 caracteres, tildes) siempre quedan dentro de `destino`. Devuelve un `Manifiesto`
 (alias de tipo de ese `dict`).
 
+`convertir_carpeta` y `convertir_comprimido` aceptan `progreso=`, un invocable con `(hechos,
+total)`. Se llama una vez al conocer los trabajos nuevos (`total` sube, también cuando aparecen los
+archivos de un comprimido) y una por trabajo terminado (`hechos` sube en 1), siempre desde el hilo
+que llama. Sin trabajos no hay llamadas.
+
+Cuentan los archivos que pasan por la conversión, también los reutilizados; un comprimido
+reutilizado cuenta como uno, no por los archivos que trae. Si `progreso` lanza una excepción, la
+corrida se cancela y no se escribe el manifiesto. Algo que no sea `None` ni invocable: `TypeError`
+antes de tocar `destino`.
+
 ### Comprimidos
 
 ```python
@@ -424,6 +434,38 @@ El registro hecho dentro de la guarda `__main__` llega a los procesos de `conver
 Estabilidad: cambiar la firma de `registrar` o los campos de `Conversion`/`Contexto` será un cambio
 incompatible (versión mayor).
 
+### Troceado para RAG
+
+`trocear(fuente, *, max_caracteres=2000, solape=200)` devuelve una tupla de `Trozo(indice, texto,
+refs, inicio, fin)`; ambos se importan de `docintake`. `fuente` es un `Resultado` o el texto de un
+`.md` escrito por `convertir_carpeta`: de ese texto lee los marcadores `<!-- docintake: ... -->` y
+devuelve las refs con su forma original (`pagina=1` -> `pagina:1`).
+
+```python
+from docintake import convertir, trocear
+
+resultado = convertir("informe.pdf")
+for trozo in trocear(resultado, max_caracteres=1500, solape=150):
+    print(trozo.indice, trozo.refs, len(trozo.texto))
+```
+
+Corta, en orden de preferencia, en un límite de bloque, un título, un párrafo, una oración, un
+espacio y, si no hay nada, a la fuerza. `inicio` y `fin` son el tramo del Markdown de origen, con
+marcadores. `texto` es ese tramo sin los marcadores (no deben llegar a los embeddings) y, en una
+tabla partida, con el encabezado delante: por eso `texto` no siempre es `markdown[inicio:fin]`.
+`refs`: los bloques que toca el trozo, en orden y sin repetir.
+
+Una tabla que cabe no se parte. Si no cabe, se parte por filas y cada trozo repite el encabezado y
+la fila separadora (cuentan en el máximo), salvo que pasen de `max_caracteres // 2`. Una fila que
+cabe en un trozo no se corta.
+
+`solape` se cuenta sobre el Markdown de origen y empieza en una palabra; no hay solape alrededor de
+una tabla. Debe ser como mucho `max_caracteres // 2`; si no, o si un valor no es entero,
+`ValueError`. Otra cosa que no sea `Resultado` o `str`: `TypeError`.
+
+Cuenta caracteres, no tokens: el tamaño lo elige quien llama según su modelo. Es determinista y no
+calcula embeddings.
+
 ## Línea de comandos
 
 ```
@@ -449,6 +491,18 @@ estado, ruta y avisos. `--json` imprime el `Resultado` sin el Markdown (archivo)
 `convertir_comprimido`; imprime una línea por archivo interno; `--json` imprime el manifiesto.
 `python -m docintake doctor` informa además LibreOffice y 7-Zip (`[optional]` si faltan, con el
 comando para instalarlos); no cambian el código de salida, que sigue dependiendo solo del OCR.
+
+`python -m docintake convertir` muestra el avance como `[hechos/total]` en stderr cuando stderr es
+una terminal; `--silencioso` lo oculta.
+
+`python -m docintake trocear <archivo.md> [--max-caracteres N] [--solape N] [--json]`: sin
+`--json`, una línea por trozo, `<indice>  <inicio>-<fin>  <refs>`, sin el texto del documento; con
+`--json`, una lista de objetos `indice`, `texto`, `refs`, `inicio`, `fin`. Lee UTF-8 con o sin BOM;
+las posiciones son las del texto sin BOM. Sale con 0, con 1 si no puede leer el archivo o no es
+UTF-8, y con 64 si el archivo no existe o los números no sirven.
+
+Toda salida `--json` va en ASCII: lo que no es ASCII sale como `\uXXXX`, así el JSON es válido en
+cualquier codificación de consola.
 
 ## Estados
 
@@ -624,6 +678,15 @@ conocer. Además, las etiquetas `<documento_no_confiable` y `</documento_no_conf
 el contenido se neutralizan (su `<` pasa a `&lt;`), también si traen caracteres invisibles, letras
 de ancho completo o mayúsculas, y los valores de los atributos se escapan. No sustituye las demás
 defensas: no dé herramientas con efectos laterales al agente que lee documentos.
+
+Un trozo también es dato no confiable. Para dárselo a un modelo, envuélvalo igual que un resultado:
+
+```python
+from dataclasses import replace
+from docintake import como_dato
+
+dato = como_dato(replace(resultado, markdown=trozo.texto, bloques=()))
+```
 
 Otras garantías: sin red; los logs y errores nunca llevan texto del documento ni nombres de archivo
 completos (solo sha-256, tipo, bytes, páginas, duración, estado y códigos de aviso); las

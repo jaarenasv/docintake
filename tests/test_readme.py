@@ -71,3 +71,10 @@ def test_cambios_salida():
         assert "PPTX" in texto and "ODP" in texto and "[imagen]" in texto
         assert "docx_ilegible" in texto and "imagenes_no_extraidas:" in texto
         assert "[i]" in texto and "Comentarios:" in texto
+
+
+def test_troceado_documentado():
+    for nombre in ("README.md", "README.es.md", "CHANGELOG.md"):
+        texto = (RAIZ / nombre).read_text("utf-8")
+        for palabra in ("trocear", "max_caracteres", "progreso", "--silencioso"):
+            assert palabra in texto, (nombre, palabra)

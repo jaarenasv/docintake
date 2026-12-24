@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import conversores_prueba as cp
-from docintake import __version__, diagnosticar_ocr, registro
+from docintake import __version__, diagnosticar_ocr, registro, trocear
 from docintake.__main__ import _descarga_windows, _texto, main
 from ocr_falso import GS_REAL_EN_PROGRAM_FILES, aislar, instalar_falsos, quitar, quitar_ghostscript
 
@@ -345,3 +345,96 @@ def test_progreso_termina_antes_de_los_resultados(tmp_path, monkeypatch):
     assert main(["convertir", str(origen), "--salida", str(tmp_path / "out")]) == 0
     progreso, resultado = flujo.getvalue().split("\r[1/1]\n")
     assert "a.html" not in progreso and "a.html" in resultado
+
+
+MD_TROCEAR = """<!-- docintake: pagina=1 -->
+# Titulo
+
+Un par de lineas de texto para trocear.
+
+<!-- docintake: pagina=2 -->
+Otro bloque de texto.
+"""
+
+
+def test_trocear_json(tmp_path):
+    entrada = tmp_path / "a.md"
+    entrada.write_text(MD_TROCEAR, encoding="utf-8", newline="")
+    r = _correr("trocear", str(entrada), "--json")
+    assert r.returncode == 0, r.stderr
+    j = json.loads(r.stdout)
+    esperados = trocear(MD_TROCEAR)
+    assert len(j) == len(esperados)
+    for got, esp in zip(j, esperados):
+        assert got["indice"] == esp.indice
+        assert got["texto"] == esp.texto
+        assert got["refs"] == list(esp.refs)
+        assert got["inicio"] == esp.inicio
+        assert got["fin"] == esp.fin
+
+
+def test_trocear_lineas_sin_texto(tmp_path):
+    entrada = tmp_path / "a.md"
+    entrada.write_text(MD_TROCEAR, encoding="utf-8", newline="")
+    r = _correr("trocear", str(entrada))
+    assert r.returncode == 0, r.stderr
+    assert "Un par de lineas" not in r.stdout
+    assert "pagina:1" in r.stdout or "pagina:2" in r.stdout
+
+
+def test_trocear_bom(tmp_path):
+    entrada = tmp_path / "a.md"
+    entrada.write_text("\ufeff" + MD_TROCEAR, encoding="utf-8", newline="")
+    r = _correr("trocear", str(entrada), "--json", "--max-caracteres", "60", "--solape", "0")
+    assert r.returncode == 0, r.stderr
+    j = json.loads(r.stdout)
+    assert j[0]["refs"] == ["pagina:1"]
+    assert j[0]["inicio"] == MD_TROCEAR.index("# Titulo")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["no-existe.md"],
+        ["{md}", "--solape", "1500"],
+        ["{md}", "--max-caracteres", "x"],
+    ],
+)
+def test_trocear_uso_incorrecto(args, tmp_path):
+    if "{md}" in args:
+        entrada = tmp_path / "a.md"
+        entrada.write_text(MD_TROCEAR, encoding="utf-8")
+        args = [str(entrada) if a == "{md}" else a for a in args]
+    r = _correr("trocear", *args)
+    assert r.returncode == 64, r.stderr
+    assert r.stdout == ""
+
+
+def test_trocear_no_utf8(tmp_path):
+    entrada = tmp_path / "a.md"
+    entrada.write_bytes(b"\xff\xfe\x00")
+    r = _correr("trocear", str(entrada))
+    assert r.returncode == 1, r.stderr
+    assert "not UTF-8 text" in r.stderr
+
+
+def _correr_cp1252(*args):
+    env = {**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252"}
+    return subprocess.run(
+        [sys.executable, "-m", "docintake", *args],
+        capture_output=True, text=True, encoding="cp1252", env=env, stdin=subprocess.DEVNULL, timeout=120,
+    )  # fmt: skip
+
+
+def test_json_valido_en_cp1252(tmp_path):
+    md = tmp_path / "a.md"
+    md.write_text("Titulo \U0001f4a1 \x81", encoding="utf-8")
+    r = _correr_cp1252("trocear", str(md), "--json")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.isascii() and json.loads(r.stdout)[0]["texto"] == "Titulo \U0001f4a1 \x81"
+
+    html = tmp_path / "b\U0001f4a1.html"
+    html.write_text("<html><body>x</body></html>", encoding="utf-8")
+    r = _correr_cp1252("convertir", str(html), "--salida", str(tmp_path / "out"), "--json")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.isascii() and json.loads(r.stdout)["procedencia"]["nombre"] == html.name

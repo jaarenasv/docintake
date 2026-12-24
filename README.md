@@ -211,6 +211,15 @@ Windows, junctions and other name-surrogate reparse points are never followed (`
 It never touches `origen`, and odd names (`../`, 200 characters, accents) always stay inside
 `destino`. The return value is a `Manifiesto` (type alias of that `dict`).
 
+`convertir_carpeta` and `convertir_comprimido` accept `progreso=`, a callable with `(hechos,
+total)`. It is called once when new jobs are known (`total` goes up, also when the files of an
+archive appear) and once per finished job (`hechos` goes up by 1), always from the calling thread.
+Without jobs there are no calls.
+
+They count the files that go through conversion, including reused ones; a reused archive counts as
+one, not for the files it brings. If `progreso` raises, the run is cancelled and no manifest is
+written. Anything that is not `None` or callable: `TypeError` before touching `destino`.
+
 ### Archives
 
 ```python
@@ -416,6 +425,38 @@ processes.
 Stability: changing the signature of `registrar` or the fields of `Conversion`/`Contexto` will be a
 breaking change (major version).
 
+### Chunking for RAG
+
+`trocear(fuente, *, max_caracteres=2000, solape=200)` returns a tuple of `Trozo(indice, texto, refs,
+inicio, fin)`; both are imported from `docintake`. `fuente` is a `Resultado` or the text of a `.md`
+written by `convertir_carpeta`: from that text it reads the `<!-- docintake: ... -->` markers and
+returns the refs in their original form (`pagina=1` -> `pagina:1`).
+
+```python
+from docintake import convertir, trocear
+
+resultado = convertir("informe.pdf")
+for trozo in trocear(resultado, max_caracteres=1500, solape=150):
+    print(trozo.indice, trozo.refs, len(trozo.texto))
+```
+
+It cuts, in order of preference, at a block limit, a heading, a paragraph, a sentence, a space, and,
+if nothing else, by force. `inicio` and `fin` are the span of the source Markdown, with markers.
+`texto` is that span without the markers (they must not reach the embeddings) and, in a split table,
+with the header in front: that is why `texto` is not always `markdown[inicio:fin]`. `refs`: the
+blocks the chunk touches, in order and without repeats.
+
+A table that fits is not split. If it does not fit, it is split by rows and each chunk repeats the
+heading and the separator row (they count toward the maximum), unless they exceed `max_caracteres //
+2`. A row that fits in a chunk is not cut.
+
+`solape` is counted on the source Markdown and starts at a word; there is no overlap around a table.
+It must be at most `max_caracteres // 2`; otherwise, or if a value is not an integer, `ValueError`.
+Anything other than `Resultado` or `str`: `TypeError`.
+
+It counts characters, not tokens: the size is chosen by the caller according to their model. It is
+deterministic and does not compute embeddings.
+
 ## Command line
 
 ```
@@ -440,6 +481,18 @@ manifest (folder).
 `convertir_comprimido`; prints one line per internal file; `--json` prints the manifest.
 `python -m docintake doctor` also reports LibreOffice and 7-Zip (`[optional]` if missing, with the
 install command); they do not change the exit code, which still depends only on OCR.
+
+`python -m docintake convertir` shows progress as `[hechos/total]` on stderr when stderr is a
+terminal; `--silencioso` hides it.
+
+`python -m docintake trocear <archivo.md> [--max-caracteres N] [--solape N] [--json]`: without
+`--json`, one line per chunk, `<indice>  <inicio>-<fin>  <refs>`, without the document text; with
+`--json`, a list of objects `indice`, `texto`, `refs`, `inicio`, `fin`. It reads UTF-8 with or
+without BOM; positions are those of the text without BOM. It exits 0, 1 if it cannot read the file
+or it is not UTF-8, and 64 if the file does not exist or the numbers are not valid.
+
+All `--json` output is ASCII: what is not ASCII comes out as `\uXXXX`, so the JSON is valid in any
+console encoding.
 
 ## Statuses
 
@@ -612,6 +665,15 @@ document ends only at the closing tag with that boundary, which the content cann
 (their `<` becomes `&lt;`), even with invisible characters, full-width letters or capitals, and
 attribute values are escaped. It does not replace the other defenses: do not give the agent that reads
 documents tools with side effects.
+
+A chunk is also untrusted data. To pass it to a model, wrap it like a result:
+
+```python
+from dataclasses import replace
+from docintake import como_dato
+
+dato = como_dato(replace(resultado, markdown=trozo.texto, bloques=()))
+```
 
 Other guarantees: no network access; logs and errors never contain document text or full file names
 (only SHA-256, type, bytes, pages, duration, status and warning codes); passwords never go through

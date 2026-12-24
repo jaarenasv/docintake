@@ -29,11 +29,15 @@
   measurement fails.
 - DOCX headers, footers, notes and comments. Tracked changes appear as accepted with
   `cambios_sin_aceptar`. Skipped auxiliary parts give `parte_ilegible`.
+- `trocear` and `Trozo` (chunking for RAG with provenance) and the `python -m docintake trocear`
+  subcommand; `progreso=` in `convertir_carpeta`/`convertir_comprimido` and the CLI progress with
+  `--silencioso`; `trocear(fuente, *, max_caracteres=2000, solape=200)`.
 
 ### Changed (output)
 
 - PPTX and ODP emit `[imagen]` in Markdown for unread images. PPTX also reports
   `imagenes_no_extraidas:<n>`.
+- All `--json` output is ASCII (`\uXXXX`), valid in any console encoding.
 - DOCX numbers footnotes [1], [2], ... and endnotes [i], [ii], ... independently.
   Unreadable DOCX files return `no_soportado` with `docx_ilegible`.
 - ODT places comments under `Comentarios:` without dates. Only `completos` includes authors.
