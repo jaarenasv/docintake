@@ -11,14 +11,17 @@ from docintake.tipos import Resultado
 MARCA = re.compile(r"^<!-- docintake: (.*?) -->\r?$\n?", re.MULTILINE)
 
 _SEP_TABLA = re.compile(r"\|(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*$")
-_CODIGO_ABRE = re.compile(r" {0,3}(`{3,})")
+_CODIGO_ABRE = re.compile(r" {0,3}(`{3,})[^`]*$")
 _TITULO = re.compile(r" {0,3}#{1,6}[ \t]")
-_CIERRE = r"[\"')\u201d\u2019\u00bb\]]?"          # un cierre opcional, SIN espacio dentro de la clase
+# un cierre opcional, SIN espacio dentro de la clase
+_CIERRE = r"[\"')\u201d\u2019\u00bb\]]?"
 _SENTENCIA = re.compile(r"[.!?…]" + _CIERRE + r"\s")
 
 
 @dataclass(frozen=True)
 class Trozo:
+    """Tramo `inicio:fin` del Markdown de origen (con marcadores). `texto` es ese tramo sin
+    marcadores y, si parte una tabla, con su encabezado delante; `refs`, los bloques que toca."""
     indice: int
     texto: str
     refs: tuple[str, ...]
@@ -32,6 +35,7 @@ class _Tabla:
     fin: int
     encabezado: str
     filas: tuple[int, ...]
+    fines: tuple[int, ...]  # fin de cada fila, sin el salto
 
 
 def _ref_original(marcador: str) -> str:
@@ -47,13 +51,13 @@ class _Documento:
         halladas = list(MARCA.finditer(md))
         self.marcas = [(m.start(), m.end()) for m in halladas]
         self._ini = [a for a, _ in self.marcas]
-        self._antes = [0]                                  # caracteres de marcadores antes del marcador i
+        self._antes = [0]  # caracteres de marcadores antes del marcador i
         for a, b in self.marcas:
             self._antes.append(self._antes[-1] + b - a)
         self._armar_bloques(halladas, refs)
         self._recorrer_lineas()
 
-    def _ocultos(self, p: int) -> int:                                 # caracteres de marcadores en md[:p]
+    def _ocultos(self, p: int) -> int:  # caracteres de marcadores en md[:p]
         i = bisect_right(self._ini, p) - 1
         return 0 if i < 0 else self._antes[i] + min(p, self.marcas[i][1]) - self._ini[i]
 
@@ -123,24 +127,31 @@ class _Documento:
                 abre = _CODIGO_ABRE.match(texto)
                 codigo = len(abre.group(1)) if abre else 0
 
-            if texto.startswith("|") and codigo == 0 and idx + 1 < num and _SEP_TABLA.match(lineas[idx + 1][2]):
+            sig = lineas[idx + 1][2] if idx + 1 < num else ""
+            if texto.startswith("|") and codigo == 0 and _SEP_TABLA.match(sig):
                 sig_fin = lineas[idx + 1][1]
                 tabla_inicio = ini
                 tabla_fin = sig_fin
-                filas: list[tuple[int, str]] = []
+                filas: list[tuple[int, int, str]] = []
                 j = idx + 2
                 while j < num:
                     f_ini, f_fin, f_texto = lineas[j]
                     if f_ini in inicios_marcas:
                         break
                     if f_texto.startswith("|"):
-                        filas.append((f_ini, f_texto))
+                        filas.append((f_ini, f_fin, f_texto))
                         tabla_fin = f_fin
                         j += 1
                     else:
                         break
                 encabezado = f"{texto}\n{lineas[idx + 1][2]}\n"
-                t = _Tabla(tabla_inicio, tabla_fin, encabezado, tuple(f_ini for f_ini, _ in filas))
+                t = _Tabla(
+                    tabla_inicio,
+                    tabla_fin,
+                    encabezado,
+                    tuple(f[0] for f in filas),
+                    tuple(f[1] for f in filas),
+                )
                 self.tablas.append(t)
                 if ini > 0:
                     if previa == "blanca":
@@ -148,8 +159,8 @@ class _Documento:
                     elif previa == "texto":
                         cortes[3].append(ini)
                 if t.fin - t.inicio > self.maximo:
-                    cortes[2].extend(f_ini for f_ini, _ in filas[1:])
-                    for f_ini, f_texto in filas:
+                    cortes[2].extend(f[0] for f in filas[1:])
+                    for f_ini, _f_fin, f_texto in filas:
                         if len(f_texto) > self.maximo:
                             _espacios(f_ini, f_texto, cortes)
                 previa = "texto"
@@ -209,9 +220,8 @@ def _es_inicio_fila(t: _Tabla, a: int) -> bool:
     return i < len(t.filas) and t.filas[i] == a
 
 
-def _largo_fila(md: str, a: int) -> int:
-    fin = md.find("\n", a)
-    return (len(md) if fin == -1 else fin) - a
+def _largo_fila(t: _Tabla, i: int) -> int:
+    return t.fines[i] - t.filas[i]
 
 
 def _tabla_que_cabe(
@@ -237,10 +247,13 @@ def _inicio_de_fila(
     if t is None or not t.filas:
         return None
     i = bisect_right(t.filas, limite) - 1
-    ini = t.filas[i] if i > 0 else t.inicio          # la primera fila va con su encabezado
-    fila = t.filas[max(i, 0)]
-    cabe = fila + _largo_fila(md, fila) - ini <= maxc
-    return ini if a < ini and cabe else None
+    if i >= 1:
+        return t.filas[i] if a < t.filas[i] and _largo_fila(t, i) <= maxc else None
+    if a < t.inicio and t.fines[0] - t.inicio <= maxc:     # la primera fila va con su encabezado
+        return t.inicio
+    if i == 0 and a < t.filas[0] and _largo_fila(t, 0) <= maxc:
+        return t.filas[0]
+    return None
 
 
 def _es_inicio_tabla_o_fila(tablas: list[_Tabla], inicios: list[int], b: int) -> bool:
@@ -332,6 +345,7 @@ def trocear(
 
     tablas = doc.tablas
     inicios_tablas = [t.inicio for t in tablas]
+    util = _recortar(md, 0, n, doc)[1]
     trozos: list[Trozo] = []
     a = 0
     while True:
@@ -346,12 +360,12 @@ def trocear(
             and _es_inicio_fila(t, a)
             and t.fin - t.inicio > max_caracteres
             and len(t.encabezado) <= max_caracteres // 2
-            and len(t.encabezado) + _largo_fila(md, a) <= max_caracteres
+            and len(t.encabezado) + _largo_fila(t, bisect_left(t.filas, a)) <= max_caracteres
         ):
             prefijo = t.encabezado
 
         limite = doc.alcance(a, max_caracteres - len(prefijo))
-        if limite == n:
+        if limite >= util:  # el resto cabe
             b = n
         elif t := _tabla_que_cabe(tablas, inicios_tablas, a, limite, max_caracteres):
             b = t.inicio

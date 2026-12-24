@@ -1,4 +1,4 @@
-"""Pruebas del analisis de trozos (parte A). Valores exactos con md.index(...)."""
+"""Pruebas de trozos: analisis y trocear. Valores exactos con md.index(...)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import pytest
 
 from docintake.dato import como_dato
 from docintake.nucleo import Tramo, armar_markdown
-from docintake.tipos import Procedencia, Resultado, Tramo as _Tramo
+from docintake.tipos import Procedencia, Resultado
 from docintake.trozos import MARCA, _Documento, _ref_original, trocear
 
 
@@ -180,7 +180,6 @@ def test_fila_enorme_conserva_espacios():
 def test_analisis_lineal():
     md = "| a |\n| --- |\n" + "| 1 |\n" * 200_000
     md2 = "| a |\n| --- |\n| 1 |\n\n" * 50_000
-    import time
 
     for m in (md, md2):
         inicio = time.perf_counter()
@@ -233,7 +232,7 @@ def test_largo_y_alcance():
 
 
 def _md(*tramos: tuple[str, str]) -> tuple[Resultado, str]:
-    ts = [_Tramo(ref, texto) for ref, texto in tramos]
+    ts = [Tramo(ref, texto) for ref, texto in tramos]
     md, bloques = armar_markdown(ts)
     r = Resultado(
         estado="ok",
@@ -264,7 +263,11 @@ def test_bloques_cortos_se_juntan():
 
 
 def test_resultado_y_md_dan_lo_mismo():
-    r, md = _md(("seccion:cuerpo", "x " * 900), ("adjunto:1/a.pdf#pagina:2", "y " * 900), ("hoja:a=b", "z"))
+    r, md = _md(
+        ("seccion:cuerpo", "x " * 900),
+        ("adjunto:1/a.pdf#pagina:2", "y " * 900),
+        ("hoja:a=b", "z"),
+    )
     assert trocear(r) == trocear(md) and trocear(md)[-1].refs[-1] == "hoja:a=b"
 
 
@@ -325,7 +328,8 @@ def test_tabla_larga_repite_encabezado():
 @pytest.mark.parametrize("md", [
     "| a |\n| --- |\n| " + "y" * 500 + " |\n| z |",
     "| " + "h" * 500 + " |\n| --- |\n| 1 |\n| 2 |"])
-def test_fila_o_encabezado_enorme(md): _invariantes(md, trocear(md, max_caracteres=100, solape=50), 100)
+def test_fila_o_encabezado_enorme(md):
+    _invariantes(md, trocear(md, max_caracteres=100, solape=50), 100)
 
 
 def test_trocear_no_corta_en_titulo_dentro_de_codigo():
@@ -345,7 +349,12 @@ def test_trocear_con_crlf():
 
 
 def test_grande():
-    for md in ["字" * 3_000_000, "palabra " * 400_000, "| a |\n| --- |\n" + "| 1 |\n" * 400_000, "<!-- docintake: pagina=1 -->\nx\n\n" * 60_000]:
+    for md in [
+        "字" * 3_000_000,
+        "palabra " * 400_000,
+        "| a |\n| --- |\n" + "| 1 |\n" * 400_000,
+        "<!-- docintake: pagina=1 -->\nx\n\n" * 60_000,
+    ]:
         t0 = time.perf_counter()
         ts = trocear(md)
         assert time.perf_counter() - t0 < 60
@@ -390,9 +399,38 @@ def test_argumentos():
         trocear("hola", max_caracteres=True)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         trocear("hola", max_caracteres=1.5)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        trocear("hola", solape=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        trocear("hola", solape=1.5)  # type: ignore[arg-type]
 
 
 def test_vacio(): assert trocear("") == () == trocear("<!-- docintake: pagina=1 -->\n\n\n")
+
+
+def test_fila_enorme_sin_espacios_es_lineal():
+    md = "| a |\n| --- |\n| " + "\u5b57" * 16_000_000 + " |"
+    t0 = time.perf_counter()
+    ts = trocear(md)
+    assert time.perf_counter() - t0 < 8 and all(len(t.texto) <= 2000 for t in ts)
+
+
+def test_fila_que_cabe_tras_encabezado_largo():
+    md = "| " + "h" * 51 + " |\n| --- |\n| " + "y" * 80 + " |\n| z |"
+    ts = trocear(md, max_caracteres=100, solape=0)
+    lineas = set(md.split("\n"))
+    assert all(f in lineas for t in ts for f in t.texto.split("\n"))
+    _invariantes(md, ts, 100)
+
+
+def test_blancos_finales_no_dan_otro_trozo():
+    ts = trocear("aaaa bbbb\n\n\n", max_caracteres=9, solape=0)
+    assert [t.texto for t in ts] == ["aaaa bbbb"]
+
+
+def test_codigo_en_linea_no_abre_bloque():
+    md = "```x``` y\n" + "a" * 56 + "\n# T\nb\n" + "c" * 80
+    assert trocear(md, max_caracteres=100, solape=0)[1].inicio == md.index("# T")
 
 
 def test_trozo_hacia_un_modelo():
