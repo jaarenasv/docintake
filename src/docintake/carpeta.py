@@ -765,11 +765,11 @@ def convertir_carpeta(
     """Convierte cada archivo de `origen` a `destino/<ruta>.md` y devuelve el manifiesto. Los
     comprimidos que encuentra se expanden (ver el docstring del modulo).
 
-    `progreso` (si no es None) es invocable con `(hechos, total)`: una vez al conocer los trabajos nuevos
-    (total sube) y una por trabajo terminado (hechos sube en 1), siempre desde el hilo que llamo. Sin
-    trabajos no hay llamadas. Algo que no sea None ni invocable lanza TypeError
-    antes de tocar destino. Si una llamada lanza, la excepcion cancela la corrida y no se escribe el
-    manifiesto.
+    `progreso` (si no es None) es invocable con `(hechos, total)`: una vez al conocer los
+    trabajos nuevos (total sube) y una por trabajo terminado (hechos sube en 1), siempre desde el
+    hilo que llamo. Sin trabajos no hay llamadas. Algo que no sea None ni invocable lanza
+    TypeError antes de tocar destino. Si una llamada lanza, la excepcion cancela la corrida y no
+    se escribe el manifiesto.
 
     Usa procesos `spawn`, que vuelven a importar el script principal: el script que llama necesita la
     guarda `if __name__ == "__main__":`. Sin ella, el hijo lanza RuntimeError con ese mensaje (sale por stderr)
@@ -816,11 +816,11 @@ def convertir_comprimido(
     comprimido no se puede abrir, el manifiesto trae una sola entrada (su nombre) con el estado y el
     aviso. Lanza ValueError si `origen` no es un comprimido. Necesita la misma guarda `__main__`.
 
-    `progreso` (si no es None) es invocable con `(hechos, total)`: una vez al conocer los trabajos nuevos
-    (total sube) y una por trabajo terminado (hechos sube en 1), siempre desde el hilo que llamo. Sin
-    trabajos no hay llamadas. Algo que no sea None ni invocable lanza TypeError
-    antes de tocar destino. Si una llamada lanza, la excepcion cancela la corrida y no se escribe el
-    manifiesto."""
+    `progreso` (si no es None) es invocable con `(hechos, total)`: una vez al conocer los
+    trabajos nuevos (total sube) y una por trabajo terminado (hechos sube en 1), siempre desde el
+    hilo que llamo. Sin trabajos no hay llamadas. Algo que no sea None ni invocable lanza
+    TypeError antes de tocar destino. Si una llamada lanza, la excepcion cancela la corrida y no
+    se escribe el manifiesto."""
     validar_modo(metadatos)
     if progreso is not None and not callable(progreso):
         raise TypeError("progreso debe ser invocable o None")
