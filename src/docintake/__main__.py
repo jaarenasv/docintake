@@ -195,7 +195,9 @@ def _convertir(args: argparse.Namespace) -> int:
         if comprimido:
             try:
                 with _progreso(args.silencioso) as progreso:
-                    manifiesto = convertir_comprimido(entrada, salida, metadatos=args.metadatos, progreso=progreso)
+                    manifiesto = convertir_comprimido(
+                        entrada, salida, metadatos=args.metadatos, progreso=progreso
+                    )
             except ValueError as e:
                 return _error(str(e))
             except OSError as e:
@@ -228,7 +230,9 @@ def _convertir(args: argparse.Namespace) -> int:
 
     try:
         with _progreso(args.silencioso) as progreso:
-            manifiesto = convertir_carpeta(entrada, salida, metadatos=args.metadatos, progreso=progreso)
+            manifiesto = convertir_carpeta(
+                entrada, salida, metadatos=args.metadatos, progreso=progreso
+            )
     except ValueError as e:
         return _error(str(e))
     except OSError as e:
@@ -254,8 +258,9 @@ def _trocear(args: argparse.Namespace) -> int:
         return 1
     try:
         trozos = trocear(texto, max_caracteres=args.max_caracteres, solape=args.solape)
-    except ValueError as e:
-        return _error(f"invalid --max-caracteres or --solape: {e}")
+    except ValueError:
+        return _error("--max-caracteres must be at least 1 and --solape between 0 and"
+                      " --max-caracteres // 2")
     if args.json:
         campos = ("indice", "texto", "refs", "inicio", "fin")
         print(_json([{c: getattr(t, c) for c in campos} for t in trozos]))

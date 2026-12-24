@@ -578,7 +578,9 @@ def test_reintentar_adjunto(tmp_path):
 
 def test_progreso(tmp_path):
     vistos = []
-    convertir_carpeta(_origen(tmp_path), tmp_path / "d", progreso=lambda h, t: vistos.append((h, t)))
+    convertir_carpeta(
+        _origen(tmp_path), tmp_path / "d", progreso=lambda h, t: vistos.append((h, t))
+    )
     assert vistos == [(0, 2), (1, 2), (2, 2)]
 
 

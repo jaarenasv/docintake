@@ -408,6 +408,29 @@ def test_argumentos():
 def test_vacio(): assert trocear("") == () == trocear("<!-- docintake: pagina=1 -->\n\n\n")
 
 
+def test_tabla_con_crlf_repite_encabezado():
+    md = "| a | b |\r\n| --- | --- |\r\n" + "\r\n".join(f"| {i:03} | x |" for i in range(60))
+    ts = trocear(md, max_caracteres=120, solape=30)
+    assert len(ts) > 1
+    assert all(t.texto.startswith("| a | b |\r\n| --- | --- |\r\n| ") for t in ts)
+    assert sum(t.texto.count(" | x |") for t in ts) == 60
+
+
+def test_bom_antes_del_primer_marcador():
+    (t,) = trocear("\ufeff<!-- docintake: pagina=1 -->\nHola mundo.\n")
+    assert t.refs == ("pagina:1",) and t.texto == "Hola mundo."
+
+
+def test_bom_sin_marcador_no_entra_al_texto():
+    assert trocear("\ufeffHola")[0].texto == "Hola"
+
+
+def test_cerca_de_virgulillas_es_codigo():
+    md = "~~~\n" + "a" * 56 + "\n# x\nb\n" + "c" * 80
+    ts = trocear(md, max_caracteres=100, solape=0)
+    assert ts[1].inicio == md.index("c" * 80)
+
+
 def test_fila_enorme_sin_espacios_es_lineal():
     md = "| a |\n| --- |\n| " + "\u5b57" * 16_000_000 + " |"
     t0 = time.perf_counter()

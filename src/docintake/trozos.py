@@ -8,10 +8,10 @@ from dataclasses import dataclass
 
 from docintake.tipos import Resultado
 
-MARCA = re.compile(r"^<!-- docintake: (.*?) -->\r?$\n?", re.MULTILINE)
+MARCA = re.compile(r"^\ufeff?<!-- docintake: (.*?) -->\r?$\n?", re.MULTILINE)
 
-_SEP_TABLA = re.compile(r"\|(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*$")
-_CODIGO_ABRE = re.compile(r" {0,3}(`{3,})[^`]*$")
+_SEP_TABLA = re.compile(r"\|(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*\r?$")
+_CODIGO_ABRE = re.compile(r" {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$")
 _TITULO = re.compile(r" {0,3}#{1,6}[ \t]")
 # un cierre opcional, SIN espacio dentro de la clase
 _CIERRE = r"[\"')\u201d\u2019\u00bb\]]?"
@@ -103,6 +103,7 @@ class _Documento:
                 cortes[0].append(a)
 
         codigo = 0
+        cerca = ""
         previa = "inicio"
         idx = 0
         num = len(lineas)
@@ -121,11 +122,13 @@ class _Documento:
                 continue
 
             if codigo > 0:
-                if len(texto.strip()) >= codigo and not texto.strip().strip("`"):
+                limpio = texto.strip()
+                if len(limpio) >= codigo and limpio == cerca[0] * len(limpio):
                     codigo = 0
             else:
                 abre = _CODIGO_ABRE.match(texto)
-                codigo = len(abre.group(1)) if abre else 0
+                cerca = (abre.group(1) or abre.group(2)) if abre else ""
+                codigo = len(cerca)
 
             sig = lineas[idx + 1][2] if idx + 1 < num else ""
             if texto.startswith("|") and codigo == 0 and _SEP_TABLA.match(sig):
@@ -189,6 +192,10 @@ def _espacios(ini: int, texto: str, cortes: list[list[int]]) -> None:
             cortes[4].append(ini + m.end())
 
 
+def _blanco(c: str) -> bool:
+    return c.isspace() or c == "\ufeff"                  # un BOM tampoco es texto
+
+
 def _avanzar(md: str, a: int, doc: _Documento) -> int:
     """Avanza `a` sobre blancos y marcadores; si cae dentro de un marcador, va a su fin."""
     n = len(md)
@@ -199,7 +206,7 @@ def _avanzar(md: str, a: int, doc: _Documento) -> int:
         if i >= 0 and marcas[i][0] <= a < marcas[i][1]:
             a = marcas[i][1]
             continue
-        if md[a].isspace():
+        if _blanco(md[a]):
             a += 1
             continue
         break
@@ -271,7 +278,7 @@ def _recortar(md: str, a: int, b: int, doc: _Documento) -> tuple[int, int]:
         if i >= 0 and marcas[i][0] <= ini < marcas[i][1]:
             ini = marcas[i][1]
             continue
-        if md[ini].isspace():
+        if _blanco(md[ini]):
             ini += 1
             continue
         break
@@ -282,7 +289,7 @@ def _recortar(md: str, a: int, b: int, doc: _Documento) -> tuple[int, int]:
         if i >= 0 and marcas[i][0] <= p < marcas[i][1]:
             fin = marcas[i][0]
             continue
-        if md[p].isspace():
+        if _blanco(md[p]):
             fin -= 1
             continue
         break

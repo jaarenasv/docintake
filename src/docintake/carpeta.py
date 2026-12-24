@@ -767,8 +767,9 @@ def convertir_carpeta(
 
     `progreso` (si no es None) es invocable con `(hechos, total)`: una vez al conocer los trabajos nuevos
     (total sube) y una por trabajo terminado (hechos sube en 1), siempre desde el hilo que llamo. Sin
-    trabajos no hay llamadas. Algo que no sea None ni invocable lanza TypeError antes de tocar destino.
-    Si una llamada lanza, la excepcion cancela la corrida y no se escribe el manifiesto.
+    trabajos no hay llamadas. Algo que no sea None ni invocable lanza TypeError
+    antes de tocar destino. Si una llamada lanza, la excepcion cancela la corrida y no se escribe el
+    manifiesto.
 
     Usa procesos `spawn`, que vuelven a importar el script principal: el script que llama necesita la
     guarda `if __name__ == "__main__":`. Sin ella, el hijo lanza RuntimeError con ese mensaje (sale por stderr)
@@ -790,7 +791,8 @@ def convertir_carpeta(
         # ese nombre). Si destino no admite escribir, falla aqui como fallaria el manifiesto.
         base = Path(tempfile.mkdtemp(prefix=".docintake-tmp-", dir=base))
     corrida = _Corrida(destino_r, origen_r, limites, procesos, reciclar_cada, previos, mismo_version,
-                       _mismos(previos_lim, limites), previo_metadatos == metadatos, metadatos, base, progreso=progreso)
+                       _mismos(previos_lim, limites), previo_metadatos == metadatos, metadatos,
+                       base, progreso=progreso)
     try:
         corrida.arbol(origen_r, "", 0)
         return corrida.cerrar()
@@ -816,8 +818,9 @@ def convertir_comprimido(
 
     `progreso` (si no es None) es invocable con `(hechos, total)`: una vez al conocer los trabajos nuevos
     (total sube) y una por trabajo terminado (hechos sube en 1), siempre desde el hilo que llamo. Sin
-    trabajos no hay llamadas. Algo que no sea None ni invocable lanza TypeError antes de tocar destino.
-    Si una llamada lanza, la excepcion cancela la corrida y no se escribe el manifiesto."""
+    trabajos no hay llamadas. Algo que no sea None ni invocable lanza TypeError
+    antes de tocar destino. Si una llamada lanza, la excepcion cancela la corrida y no se escribe el
+    manifiesto."""
     validar_modo(metadatos)
     if progreso is not None and not callable(progreso):
         raise TypeError("progreso debe ser invocable o None")
@@ -837,6 +840,7 @@ def convertir_comprimido(
     destino_r.mkdir(parents=True, exist_ok=True)
     # origen_r es el propio archivo: _dentro nunca deja escribir ni borrar sobre el.
     corrida = _Corrida(destino_r, origen_r, limites, procesos, reciclar_cada, previos, mismo_version,
-                       _mismos(previos_lim, limites), previo_metadatos == metadatos, metadatos, progreso=progreso)
+                       _mismos(previos_lim, limites), previo_metadatos == metadatos, metadatos,
+                       progreso=progreso)
     corrida.desplegar(datos, tipo, _clave(origen_r.name), [], "", 1, con_entrada=False, nombre=origen_r.name)
     return corrida.cerrar()
