@@ -455,9 +455,9 @@ marcadores. `texto` es ese tramo sin los marcadores (no deben llegar a los embed
 tabla partida, con el encabezado delante: por eso `texto` no siempre es `markdown[inicio:fin]`.
 `refs`: los bloques que toca el trozo, en orden y sin repetir.
 
-Una tabla que cabe no se parte. Si no cabe, se parte por filas y cada trozo repite el encabezado y
-la fila separadora (cuentan en el máximo), salvo que pasen de `max_caracteres // 2`. Una fila que
-cabe en un trozo no se corta.
+Una tabla que cabe no se parte. Si no cabe, se parte por filas y cada trozo repite el encabezado y la
+fila separadora (cuentan en el máximo), salvo que pasen de `max_caracteres // 2` o que con ellos no
+quepa la fila. Una fila que cabe en un trozo no se corta.
 
 `solape` se cuenta sobre el Markdown de origen y empieza en una palabra; no hay solape alrededor de
 una tabla. Debe ser como mucho `max_caracteres // 2`; si no, o si un valor no es entero,
@@ -492,8 +492,8 @@ estado, ruta y avisos. `--json` imprime el `Resultado` sin el Markdown (archivo)
 `python -m docintake doctor` informa además LibreOffice y 7-Zip (`[optional]` si faltan, con el
 comando para instalarlos); no cambian el código de salida, que sigue dependiendo solo del OCR.
 
-`python -m docintake convertir` muestra el avance como `[hechos/total]` en stderr cuando stderr es
-una terminal; `--silencioso` lo oculta.
+`python -m docintake convertir` con una carpeta o un comprimido muestra el avance como
+`[hechos/total]` en stderr cuando stderr es una terminal; `--silencioso` lo oculta.
 
 `python -m docintake trocear <archivo.md> [--max-caracteres N] [--solape N] [--json]`: sin
 `--json`, una línea por trozo, `<indice>  <inicio>-<fin>  <refs>`, sin el texto del documento; con

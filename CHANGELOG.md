@@ -29,9 +29,9 @@
   measurement fails.
 - DOCX headers, footers, notes and comments. Tracked changes appear as accepted with
   `cambios_sin_aceptar`. Skipped auxiliary parts give `parte_ilegible`.
-- `trocear` and `Trozo` (chunking for RAG with provenance) and the `python -m docintake trocear`
-  subcommand; `progreso=` in `convertir_carpeta`/`convertir_comprimido` and the CLI progress with
-  `--silencioso`; `trocear(fuente, *, max_caracteres=2000, solape=200)`.
+- `trocear(fuente, *, max_caracteres=2000, solape=200)` and `Trozo`: chunking for RAG with
+  provenance, also as `python -m docintake trocear`. `progreso=` in `convertir_carpeta` and
+  `convertir_comprimido`, and CLI progress that `--silencioso` hides.
 
 ### Changed (output)
 

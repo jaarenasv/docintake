@@ -241,21 +241,21 @@ def _trocear(args: argparse.Namespace) -> int:
     """Corta un archivo Markdown en trozos con procedencia y los imprime."""
     entrada: Path = args.entrada
     if not entrada.is_file():
-        print(f"no such file: {entrada}", file=sys.stderr)
-        return _EX_USAGE
+        return _error(f"no such file: {entrada}")
     try:
         texto = entrada.read_bytes().decode("utf-8-sig")
     except OSError as e:
-        print(f"cannot read {entrada}: {e.strerror}", file=sys.stderr)
+        mensaje = f"cannot read {entrada}: {e.strerror}"
+        print(f"python -m docintake: error: {_visible(mensaje)}", file=sys.stderr)
         return 1
     except UnicodeDecodeError:
-        print(f"not UTF-8 text: {entrada}", file=sys.stderr)
+        mensaje = f"not UTF-8 text: {entrada}"
+        print(f"python -m docintake: error: {_visible(mensaje)}", file=sys.stderr)
         return 1
     try:
         trozos = trocear(texto, max_caracteres=args.max_caracteres, solape=args.solape)
     except ValueError as e:
-        print(f"invalid --max-caracteres or --solape: {e}", file=sys.stderr)
-        return _EX_USAGE
+        return _error(f"invalid --max-caracteres or --solape: {e}")
     if args.json:
         campos = ("indice", "texto", "refs", "inicio", "fin")
         print(_json([{c: getattr(t, c) for c in campos} for t in trozos]))

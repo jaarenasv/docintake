@@ -379,7 +379,8 @@ def test_trocear_lineas_sin_texto(tmp_path):
     r = _correr("trocear", str(entrada))
     assert r.returncode == 0, r.stderr
     assert "Un par de lineas" not in r.stdout
-    assert "pagina:1" in r.stdout or "pagina:2" in r.stdout
+    esperado = [f"{t.indice}  {t.inicio}-{t.fin}  {', '.join(t.refs)}" for t in trocear(MD_TROCEAR)]
+    assert r.stdout.splitlines() == esperado
 
 
 def test_trocear_bom(tmp_path):
@@ -415,15 +416,20 @@ def test_trocear_no_utf8(tmp_path):
     entrada.write_bytes(b"\xff\xfe\x00")
     r = _correr("trocear", str(entrada))
     assert r.returncode == 1, r.stderr
-    assert "not UTF-8 text" in r.stderr
+    assert r.stderr.startswith("python -m docintake: error: not UTF-8 text")
 
 
 def _correr_cp1252(*args):
     env = {**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252"}
     return subprocess.run(
         [sys.executable, "-m", "docintake", *args],
-        capture_output=True, text=True, encoding="cp1252", env=env, stdin=subprocess.DEVNULL, timeout=120,
-    )  # fmt: skip
+        capture_output=True,
+        text=True,
+        encoding="cp1252",
+        env=env,
+        stdin=subprocess.DEVNULL,
+        timeout=120,
+    )
 
 
 def test_json_valido_en_cp1252(tmp_path):
@@ -438,3 +444,17 @@ def test_json_valido_en_cp1252(tmp_path):
     r = _correr_cp1252("convertir", str(html), "--salida", str(tmp_path / "out"), "--json")
     assert r.returncode == 0, r.stderr
     assert r.stdout.isascii() and json.loads(r.stdout)["procedencia"]["nombre"] == html.name
+
+
+def test_trocear_nombre_con_control(tmp_path):
+    r = _correr("trocear", str(tmp_path / "a\u202eb.md"))
+    assert r.returncode == 64 and "\u202e" not in r.stderr and "\\u202e" in r.stderr
+
+
+def test_trocear_crlf_sin_traducir(tmp_path):
+    texto = MD_TROCEAR.replace("\n", "\r\n")
+    entrada = tmp_path / "a.md"
+    entrada.write_bytes(texto.encode("utf-8"))
+    r = _correr("trocear", str(entrada), "--json")
+    obtenido = [(t["inicio"], t["fin"]) for t in json.loads(r.stdout)]
+    assert obtenido == [(t.inicio, t.fin) for t in trocear(texto)]

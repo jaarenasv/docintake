@@ -447,8 +447,8 @@ with the header in front: that is why `texto` is not always `markdown[inicio:fin
 blocks the chunk touches, in order and without repeats.
 
 A table that fits is not split. If it does not fit, it is split by rows and each chunk repeats the
-heading and the separator row (they count toward the maximum), unless they exceed `max_caracteres //
-2`. A row that fits in a chunk is not cut.
+header and the separator row (they count toward the maximum), unless they exceed
+`max_caracteres // 2` or the row does not fit with them. A row that fits in a chunk is not cut.
 
 `solape` is counted on the source Markdown and starts at a word; there is no overlap around a table.
 It must be at most `max_caracteres // 2`; otherwise, or if a value is not an integer, `ValueError`.
@@ -482,8 +482,8 @@ manifest (folder).
 `python -m docintake doctor` also reports LibreOffice and 7-Zip (`[optional]` if missing, with the
 install command); they do not change the exit code, which still depends only on OCR.
 
-`python -m docintake convertir` shows progress as `[hechos/total]` on stderr when stderr is a
-terminal; `--silencioso` hides it.
+`python -m docintake convertir` with a folder or an archive shows progress as `[hechos/total]` on
+stderr when stderr is a terminal; `--silencioso` hides it.
 
 `python -m docintake trocear <archivo.md> [--max-caracteres N] [--solape N] [--json]`: without
 `--json`, one line per chunk, `<indice>  <inicio>-<fin>  <refs>`, without the document text; with
