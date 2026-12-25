@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 - 2026-12-25
 
 ### Added
 
+- MCP server (`python -m docintake mcp`, over stdio) with its four tools (`convertir`,
+  `convertir_carpeta`, `convertir_comprimido`, `doctor`) and the optional `mcp` extra:
+  `pip install "docintake[mcp]"`. Markdown longer than 200 000 characters is cut and gets the new
+  warning `respuesta_truncada`.
 - Plain text (`.txt`, `.md`, `.log` and extensionless text, type `texto`), JSON and XML (types
   `json` and `xml`, in a fenced code block).
 - RTF (type `rtf`) to plain text, with `striprtf`.

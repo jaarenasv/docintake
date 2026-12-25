@@ -66,7 +66,7 @@ read it, then run it. Do not pipe a download straight into a shell.
 Linux and macOS:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.1/scripts/instalar-ocr.sh
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.sh
 bash instalar-ocr.sh
 ```
 
@@ -74,7 +74,7 @@ Windows (PowerShell):
 
 ```
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.1/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
@@ -494,6 +494,62 @@ or it is not UTF-8, and 64 if the file does not exist or the numbers are not val
 All `--json` output is ASCII: what is not ASCII comes out as `\uXXXX`, so the JSON is valid in any
 console encoding.
 
+## MCP server
+
+```
+pip install "docintake[mcp]"
+```
+
+```
+python -m docintake mcp --leer <folder> [--leer <folder> ...] [--escribir <folder> ...]
+```
+
+MCP server over stdio. `--leer` (folders it may read) is required and repeatable; `--escribir`
+(folders it may write to) is optional and repeatable. The folders must exist, and an `--escribir`
+folder cannot be equal to, inside or contain a `--leer` folder.
+
+Tools:
+
+- `convertir(ruta)`: one file. Returns `documento` (Markdown already wrapped with `como_dato`),
+  `estado` and `avisos`.
+- `convertir_carpeta(origen, destino)` and `convertir_comprimido(origen, destino)`: write the `.md`
+  files and `manifiesto.json` in `destino`; they do not return the Markdown. They return `destino`,
+  `manifiesto` (path of the manifest), `total`, `estados` (how many files per status), `problemas`
+  (up to 100 entries with `ruta`, `estado` and `avisos`, sorted by path; every status other than
+  `ok` goes in, `parcial` too) and `problemas_omitidos` (how many were left out).
+- `doctor()`: the diagnosis of OCR, LibreOffice and 7-Zip as JSON (like
+  `python -m docintake doctor --json`).
+
+The paths passed to the tools must be absolute, and symlinks are resolved before checking them:
+`ruta` and `origen` must be inside a `--leer` folder, `destino` inside an `--escribir` folder.
+Without `--escribir` only `convertir` and `doctor` work (the other two answer with an error).
+
+Tool calls run one at a time, and a call that the client cancels or abandons on timeout keeps
+running to completion and holds the lock meanwhile, so later calls wait. Rejections (path not
+allowed, invalid input) arrive as tool errors, with the message in English. File system errors
+arrive as `file system error:` followed by the operating system's description, without the path.
+
+If the Markdown of `convertir` is longer than 200 000 characters, it is cut to that length (before
+wrapping) and the warning `respuesta_truncada` is added. The `estado` does not change, so check
+`avisos`.
+
+Exit codes at startup: 64 for wrong usage or invalid folders; 1 if the extra is missing (it prints
+`python -m docintake: error: the MCP server needs the extra: pip install "docintake[mcp]"`).
+
+Example of an MCP client configuration (`python` must be the interpreter where the extra was
+installed):
+
+```json
+{
+  "mcpServers": {
+    "docintake": {
+      "command": "python",
+      "args": ["-m", "docintake", "mcp", "--leer", "/srv/docs", "--escribir", "/srv/markdown"]
+    }
+  }
+}
+```
+
 ## Statuses
 
 | Status | What it guarantees |
@@ -580,6 +636,7 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 | `volumen_de_comprimido` | Part 2..n of a multi-volume set, with the status of the whole set. |
 | `volumen_faltante` | A volume of a multi-volume set is missing: part 1 `no_soportado`. |
 | `demasiados_volumenes` | More volumes than `comprimido_archivos`: part 1 `no_soportado`. |
+| `respuesta_truncada` | MCP `convertir`: the Markdown was cut at 200 000 characters. |
 
 ## Limits
 
@@ -675,9 +732,17 @@ from docintake import como_dato
 dato = como_dato(replace(resultado, markdown=trozo.texto, bloques=()))
 ```
 
-Other guarantees: no network access; logs and errors never contain document text or full file names
-(only SHA-256, type, bytes, pages, duration, status and warning codes); passwords never go through
-argv, environment or logs; `markitdown` runs with plugins disabled, only from bytes, never from a URL.
+Other guarantees: no network access; the library's logs never contain document text or full file
+names (only SHA-256, type, bytes, pages, duration, status and warning codes). Exceptions such as
+`OSError`, the CLI's output and error messages, and the MCP tool errors described below do name the
+paths you passed in, never document text. Passwords never go through argv, environment or logs;
+`markitdown` runs with plugins disabled, only from bytes, never from a URL.
+
+Through MCP, the text returned by `convertir` already arrives wrapped with `como_dato`; the `.md`
+files written by the folder tools are not wrapped. The `ruta` of each entry in `problemas` is a
+third-party file name: control characters are escaped, but it is not wrapped with `como_dato`, so
+treat it as data too. Tool errors may repeat the path the agent sent; they are not logged (the MCP
+SDK logging is silenced while serving).
 
 ## Development
 
