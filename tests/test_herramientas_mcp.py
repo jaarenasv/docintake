@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import zipfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -311,3 +312,60 @@ def test_mensaje_de_error_visible(tmp_path):
     with pytest.raises(RutaNoPermitida) as error:
         carpetas.para_leer("a\x1b.txt")
     assert str(error.value) == "path must be absolute: a\\x1b.txt"
+
+
+def _carpetas_solapadas(tmp_path: Path) -> Carpetas:
+    """Carpetas con leer y escribir iguales, sin pasar por Carpetas.crear."""
+    d = tmp_path.resolve()
+    return Carpetas(leer=(d,), escribir=(d,))
+
+
+def test_convertir_carpeta_ruta_origen_inexistente_ingles(tmp_path):
+    d = tmp_path.resolve()
+    carpetas = _carpetas_solapadas(tmp_path)
+    with pytest.raises(ValueError) as error:
+        convertir_carpeta_ruta(carpetas, str(d / "noexiste"), str(d / "out"))
+    assert str(error.value) == "source must be an existing folder"
+
+
+def test_convertir_comprimido_ruta_origen_inexistente_ingles(tmp_path):
+    d = tmp_path.resolve()
+    carpetas = _carpetas_solapadas(tmp_path)
+    with pytest.raises(ValueError) as error:
+        convertir_comprimido_ruta(carpetas, str(d / "noexiste.zip"), str(d / "out"))
+    assert str(error.value) == "source must be an existing archive file"
+
+
+def test_convertir_carpeta_ruta_solape_ingles(tmp_path):
+    d = tmp_path.resolve()
+    carpetas = _carpetas_solapadas(tmp_path)
+    with pytest.raises(ValueError) as error:
+        convertir_carpeta_ruta(carpetas, str(d), str(d))
+    assert str(error.value) == "source and destination must not overlap"
+
+
+def test_convertir_comprimido_ruta_solape_ingles(tmp_path):
+    d = tmp_path.resolve()
+    carpetas = _carpetas_solapadas(tmp_path)
+    zip_path = d / "archivo.zip"
+    with zipfile.ZipFile(zip_path, "w") as z:
+        z.writestr("interno.txt", "contenido interno")
+    # origen y destino son el mismo archivo .zip: solape detectado primero en carpeta.py
+    with pytest.raises(ValueError) as error:
+        convertir_comprimido_ruta(carpetas, str(zip_path), str(zip_path))
+    assert str(error.value) == "source and destination must not overlap"
+
+
+def test_convertir_carpeta_ruta_mensaje_desconocido_pasa_tal_cual(tmp_path, monkeypatch):
+    d = tmp_path.resolve()
+    carpetas = _carpetas_solapadas(tmp_path)
+
+    def falso(*args, **kwargs):
+        raise ValueError("otro mensaje")
+
+    import docintake.herramientas_mcp as hm
+
+    monkeypatch.setattr(hm, "convertir_carpeta", falso)
+    with pytest.raises(ValueError) as error:
+        convertir_carpeta_ruta(carpetas, str(d / "a"), str(d / "b"))
+    assert str(error.value) == "otro mensaje"

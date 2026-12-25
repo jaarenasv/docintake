@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 from pathlib import Path
@@ -29,6 +30,58 @@ def _llamar(servidor, nombre: str, args: dict):
             return await c.call_tool(nombre, args)
 
     return anyio.run(_uno)
+
+
+def _lanzador_con_ruido(tmp_path: Path, leer: Path, ruido_previo: bool = False) -> Path:
+    """Escribe un lanzador que registra ruido en stdout y sirve el servidor MCP."""
+    lanzador = tmp_path / "lanzador.py"
+    lanzador.write_text(
+        r"""
+import sys
+import os
+sys.path.insert(0, %r)
+import conversores_prueba as cp
+from docintake import registrar
+from docintake.herramientas_mcp import Carpetas
+from docintake import servidor_mcp
+
+registrar("ruido", cp.ruido_en_stdout, extensiones=[".ruido"])
+
+if __name__ == "__main__":
+    %s
+    from pathlib import Path
+    servidor_mcp.servir(Carpetas.crear([Path(%r)], []))
+"""
+        % (
+            str(Path(__file__).resolve().parent),
+            "os.write(1, b\"ruido-previo\\n\")" if ruido_previo else "",
+            str(leer),
+        ),
+        encoding="utf-8",
+    )
+    return lanzador
+
+
+def _cliente_stdio(lanzador: Path, leer: Path):
+    """Abre un Client(stdio) con el lanzador y devuelve (resultado, excepciones)."""
+
+    async def _cliente():
+        excepciones: list = []
+
+        async def guardar(mensaje):
+            if isinstance(mensaje, Exception):
+                excepciones.append(mensaje)
+
+        env = {**os.environ, "DOCINTAKE_SOFFICE": ""}
+        async with Client(
+            StdioServerParameters(command=sys.executable, args=[str(lanzador)], env=env),
+            message_handler=guardar,
+        ) as c:
+            r = await c.call_tool("convertir", {"ruta": str(leer / "a.ruido")})
+            await anyio.sleep(0.5)
+            return r, excepciones
+
+    return anyio.run(_cliente)
 
 
 def _servidor(leer: Path, escribir: Path | None = None):
@@ -147,39 +200,67 @@ def test_ruido_en_stdout_no_rompe_el_protocolo(tmp_path):
     escribir.mkdir()
     (leer / "a.ruido").write_text("x", encoding="utf-8")
 
-    lanzador = tmp_path / "lanzador.py"
-    lanzador.write_text(
-        r"""
-import sys
-import os
-sys.path.insert(0, %r)
-import conversores_prueba as cp
-from docintake import registrar
-from docintake.herramientas_mcp import Carpetas
-from docintake import servidor_mcp
+    lanzador = _lanzador_con_ruido(tmp_path, leer, ruido_previo=False)
+    resultado, excepciones = _cliente_stdio(lanzador, leer)
+    assert not resultado.is_error
+    assert resultado.structured_content["estado"] == "ok"
+    assert excepciones == []
 
-registrar("ruido", cp.ruido_en_stdout, extensiones=[".ruido"])
 
-if __name__ == "__main__":
-    from pathlib import Path
-    servidor_mcp.servir(Carpetas.crear([Path(%r)], []))
-"""
-        % (str(Path(__file__).resolve().parent), str(leer)),
-        encoding="utf-8",
-    )
+def test_detector_de_ruido_detecta_basura_en_stdout(tmp_path):
+    """Basura en stdout antes de servir: el detector la registra como excepcion."""
+    leer = tmp_path / "leer"
+    escribir = tmp_path / "escribir"
+    leer.mkdir()
+    escribir.mkdir()
+    (leer / "a.ruido").write_text("x", encoding="utf-8")
 
-    env = {**os.environ, "DOCINTAKE_SOFFICE": ""}
+    lanzador = _lanzador_con_ruido(tmp_path, leer, ruido_previo=True)
+    resultado, excepciones = _cliente_stdio(lanzador, leer)
+    assert excepciones != []
+    assert not resultado.is_error
+    assert resultado.structured_content["estado"] == "ok"
 
-    async def _cliente():
-        async with Client(
-            StdioServerParameters(
-                command=sys.executable,
-                args=[str(lanzador)],
-                env=env,
-            )
-        ) as c:
-            return await c.call_tool("convertir", {"ruta": str(leer / "a.ruido")})
 
-    r = anyio.run(_cliente)
-    assert not r.is_error
-    assert r.structured_content["estado"] == "ok"
+def test_crear_servidor_no_toca_el_logger_raiz(tmp_path, monkeypatch):
+    """crear_servidor con log_level=None no configura el logger raiz (no toca handlers ni nivel)."""
+    from docintake.servidor_mcp import crear_servidor
+
+    leer = tmp_path / "leer"
+    escribir = tmp_path / "escribir"
+    leer.mkdir()
+    escribir.mkdir()
+    carpetas = Carpetas.crear([leer], [escribir])
+    monkeypatch.setattr(logging.root, "handlers", [])
+    nivel_antes = logging.root.level
+    try:
+        crear_servidor(carpetas)
+        assert logging.root.handlers == []
+        assert logging.root.level == nivel_antes
+    finally:
+        logging.root.setLevel(nivel_antes)
+
+
+def test_servir_acota_el_logger_mcp(tmp_path, monkeypatch):
+    """servir() pone logging.getLogger("mcp") en CRITICAL antes de run."""
+    from docintake import servidor_mcp
+
+    leer = tmp_path / "leer"
+    escribir = tmp_path / "escribir"
+    leer.mkdir()
+    escribir.mkdir()
+    carpetas = Carpetas.crear([leer], [escribir])
+    ejecutado = []
+
+    def _falso_run(self, *a, **k):
+        ejecutado.append(True)
+
+    monkeypatch.setattr(servidor_mcp.MCPServer, "run", _falso_run)
+    logger = logging.getLogger("mcp")
+    nivel_antes = logger.level
+    try:
+        servidor_mcp.servir(carpetas)
+        assert ejecutado
+        assert logger.level == logging.CRITICAL
+    finally:
+        logger.setLevel(nivel_antes)

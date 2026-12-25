@@ -7,6 +7,7 @@ sobre las funciones puras de Task 1. El texto del documento viaja dentro de
 
 from __future__ import annotations
 
+import logging
 import threading
 from typing import Any
 
@@ -55,7 +56,7 @@ def crear_servidor(carpetas: Carpetas) -> MCPServer:
         name="docintake",
         version=__version__,
         instructions=_instrucciones(carpetas),
-        log_level="CRITICAL",
+        log_level=None,
     )
 
     @srv.tool(structured_output=True)
@@ -83,4 +84,6 @@ def crear_servidor(carpetas: Carpetas) -> MCPServer:
 
 def servir(carpetas: Carpetas) -> None:
     """Ejecuta el servidor MCP por stdio."""
+    # El SDK registra los errores con rutas completas y AGENTS.md lo prohibe.
+    logging.getLogger("mcp").setLevel(logging.CRITICAL)
     crear_servidor(carpetas).run("stdio")

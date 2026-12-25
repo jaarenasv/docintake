@@ -15,6 +15,23 @@ from docintake.tipos import Resultado
 MAX_RESPUESTA = 200_000
 MAX_PROBLEMAS = 100
 
+# Mensajes de error de carpeta.py (en espanol) -> ingles, para que el agente MCP los lea en ingles.
+# Se aplica solo a convertir_carpeta y convertir_comprimido (rutas de carpeta/comprimido).
+_EN_INGLES = {
+    "origen debe ser un directorio existente": "source must be an existing folder",
+    "origen y destino no pueden solaparse": "source and destination must not overlap",
+    "origen debe ser un archivo comprimido existente": "source must be an existing archive file",
+    "origen supera comprimido_entrada_bytes": "source exceeds the archive input size limit",
+    "origen no es un comprimido zip, rar, 7z, tar, gz o bz2": (
+        "source is not a zip, rar, 7z, tar, gz or bz2 archive"
+    ),
+}
+
+
+def _visible_ingles(mensaje: str) -> str:
+    """Traduce los mensajes conocidos de carpeta.py; todo pasa por visible."""
+    return visible(_EN_INGLES.get(mensaje, mensaje))
+
 
 class RutaNoPermitida(ValueError):
     """Una ruta no esta permitida por las carpetas de lectura/escritura configuradas."""
@@ -117,7 +134,10 @@ def convertir_carpeta_ruta(carpetas: Carpetas, origen: str, destino: str) -> dic
     """Convierte una carpeta y devuelve el resumen del manifiesto."""
     o = carpetas.para_leer(origen)
     d = carpetas.para_escribir(destino)
-    manifiesto = convertir_carpeta(o, d)
+    try:
+        manifiesto = convertir_carpeta(o, d)
+    except ValueError as e:
+        raise ValueError(_visible_ingles(str(e))) from e
     return _resumen(manifiesto, d)
 
 
@@ -125,7 +145,10 @@ def convertir_comprimido_ruta(carpetas: Carpetas, origen: str, destino: str) -> 
     """Convierte un comprimido y devuelve el resumen del manifiesto."""
     o = carpetas.para_leer(origen)
     d = carpetas.para_escribir(destino)
-    manifiesto = convertir_comprimido(o, d)
+    try:
+        manifiesto = convertir_comprimido(o, d)
+    except ValueError as e:
+        raise ValueError(_visible_ingles(str(e))) from e
     return _resumen(manifiesto, d)
 
 
