@@ -527,15 +527,19 @@ Herramientas:
   (ruta del manifiesto), `total`, `estados` (cuántos archivos hay por estado), `problemas` (hasta
   100 entradas con `ruta`, `estado` y `avisos`, ordenadas por ruta; entra todo estado distinto de
   `ok`, también `parcial`) y `problemas_omitidos` (cuántas quedaron fuera).
-- `doctor()`: el diagnóstico del OCR en JSON (como `python -m docintake doctor --json`).
+- `doctor()`: el diagnóstico del OCR, LibreOffice y 7-Zip en JSON (como
+  `python -m docintake doctor --json`).
 
 Las rutas que reciben las herramientas deben ser absolutas, y los enlaces simbólicos se resuelven
 antes de comprobarlas: `ruta` y `origen` deben quedar dentro de una carpeta `--leer`, y `destino`
 dentro de una `--escribir`. Sin `--escribir` solo sirven `convertir` y `doctor` (las otras dos
 responden con error).
 
-Se atiende una llamada a la vez. Los rechazos (ruta no permitida, entrada no válida) llegan como
-error de herramienta, con el mensaje en inglés.
+Las llamadas se ejecutan de a una, y una llamada que el cliente cancela o abandona por tiempo
+sigue corriendo hasta terminar y mientras tanto retiene el candado, así que las siguientes
+esperan. Los rechazos (ruta no permitida, entrada no válida) llegan como error de herramienta, con
+el mensaje en inglés. Los errores del sistema de archivos llegan como `file system error:` seguido
+de la descripción del sistema operativo, sin la ruta.
 
 Si el Markdown de `convertir` pasa de 200 000 caracteres, se corta a ese largo (antes de envolverlo)
 y se agrega el aviso `respuesta_truncada`. El `estado` no cambia, así que hay que mirar `avisos`.

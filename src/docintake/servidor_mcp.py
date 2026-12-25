@@ -42,12 +42,15 @@ def _instrucciones(carpetas: Carpetas) -> str:
 
 
 def _llamar(fn, *args) -> dict[str, Any]:
-    """Ejecuta fn bajo candado y convierte RutaNoPermitida/ValueError en ToolError."""
+    """Ejecuta fn bajo candado y convierte RutaNoPermitida/ValueError/OSError en ToolError."""
     with _lock:
         try:
             return fn(*args)
         except (RutaNoPermitida, ValueError) as e:
             raise ToolError(str(e)) from e
+        except OSError as e:
+            # Sin str(e) ni e.filename: llevan la ruta completa.
+            raise ToolError(f"file system error: {e.strerror or type(e).__name__}") from e
 
 
 def crear_servidor(carpetas: Carpetas) -> MCPServer:

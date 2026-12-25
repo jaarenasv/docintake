@@ -264,3 +264,39 @@ def test_servir_acota_el_logger_mcp(tmp_path, monkeypatch):
         assert logger.level == logging.CRITICAL
     finally:
         logger.setLevel(nivel_antes)
+
+
+def test_destino_que_es_un_archivo_dice_la_causa_sin_la_ruta(tmp_path):
+    leer = tmp_path / "leer"
+    escribir = tmp_path / "escribir"
+    leer.mkdir()
+    escribir.mkdir()
+    (leer / "a.txt").write_text("hola", encoding="utf-8")
+    destino = escribir / "ocupado"
+    destino.write_text("x", encoding="utf-8")
+    r = _llamar(
+        _servidor(leer, escribir),
+        "convertir_carpeta",
+        {"origen": str(leer), "destino": str(destino)},
+    )
+    assert r.is_error
+    assert "file system error: " in r.content[0].text
+    assert "ocupado" not in r.content[0].text
+
+
+@pytest.mark.parametrize(
+    ("error", "causa"),
+    [
+        (PermissionError(13, "Permission denied", "C:/secret/x"), "Permission denied"),
+        (OSError(), "OSError"),
+    ],
+)
+def test_error_del_sistema_de_archivos_llega_sin_ruta(tmp_path, monkeypatch, error, causa):
+    def _falla(*_args):
+        raise error
+
+    monkeypatch.setattr(servidor_mcp, "convertir_carpeta_ruta", _falla)
+    r = _llamar(_servidor(tmp_path), "convertir_carpeta", {"origen": "o", "destino": "d"})
+    assert r.is_error
+    assert f"file system error: {causa}" in r.content[0].text
+    assert "secret" not in r.content[0].text

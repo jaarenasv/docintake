@@ -517,14 +517,17 @@ Tools:
   `manifiesto` (path of the manifest), `total`, `estados` (how many files per status), `problemas`
   (up to 100 entries with `ruta`, `estado` and `avisos`, sorted by path; every status other than
   `ok` goes in, `parcial` too) and `problemas_omitidos` (how many were left out).
-- `doctor()`: the OCR diagnosis as JSON (like `python -m docintake doctor --json`).
+- `doctor()`: the diagnosis of OCR, LibreOffice and 7-Zip as JSON (like
+  `python -m docintake doctor --json`).
 
 The paths passed to the tools must be absolute, and symlinks are resolved before checking them:
 `ruta` and `origen` must be inside a `--leer` folder, `destino` inside an `--escribir` folder.
 Without `--escribir` only `convertir` and `doctor` work (the other two answer with an error).
 
-One call is served at a time. Rejections (path not allowed, invalid input) arrive as tool errors,
-with the message in English.
+Tool calls run one at a time, and a call that the client cancels or abandons on timeout keeps
+running to completion and holds the lock meanwhile, so later calls wait. Rejections (path not
+allowed, invalid input) arrive as tool errors, with the message in English. File system errors
+arrive as `file system error:` followed by the operating system's description, without the path.
 
 If the Markdown of `convertir` is longer than 200 000 characters, it is cut to that length (before
 wrapping) and the warning `respuesta_truncada` is added. The `estado` does not change, so check
