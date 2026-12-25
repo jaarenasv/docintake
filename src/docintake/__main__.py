@@ -22,6 +22,7 @@ import argparse
 import contextlib
 import json
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -319,10 +320,28 @@ def _mcp(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
+    # El hilo que lee stdin no se puede cancelar: asyncio solo cancela la tarea
+    # principal al llegar SIGINT y queda esperando ese hilo, por lo que nunca se
+    # alcanza el except KeyboardInterrupt. Se instala un manejador propio que
+    # termina el proceso con codigo 130.
+    anterior = None
+    if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+
+        def salir(numero, marco):
+            with contextlib.suppress(OSError, RuntimeError, ValueError):
+                sys.stdout.flush()
+            with contextlib.suppress(OSError, RuntimeError, ValueError):
+                sys.stderr.flush()
+            os._exit(130)
+
+        anterior = signal.signal(signal.SIGINT, salir)
     try:
         servidor_mcp.servir(carpetas)
     except KeyboardInterrupt:
         return 130
+    finally:
+        if anterior is not None:
+            signal.signal(signal.SIGINT, anterior)
     return 0
 
 

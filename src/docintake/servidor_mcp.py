@@ -7,10 +7,12 @@ sobre las funciones puras de Task 1. El texto del documento viaja dentro de
 
 from __future__ import annotations
 
-import anyio
 import logging
 import threading
 from typing import Any
+
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from docintake import __version__
 from docintake._saneado import visible
@@ -22,9 +24,6 @@ from docintake.herramientas_mcp import (
     convertir_ruta,
     doctor_json,
 )
-
-from mcp.server.mcpserver import MCPServer, Context
-from mcp.server.mcpserver.exceptions import ToolError
 
 _lock = threading.Lock()
 
@@ -56,6 +55,9 @@ def _llamar(fn, *args) -> dict[str, Any]:
 
 def crear_servidor(carpetas: Carpetas) -> MCPServer:
     """Crea el MCPServer con las cuatro herramientas de docintake."""
+    import anyio.from_thread
+    import anyio.to_thread
+
     srv = MCPServer(
         name="docintake",
         version=__version__,

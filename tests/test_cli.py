@@ -490,6 +490,7 @@ def test_mcp_sin_extra_sale_1(monkeypatch, capsys, tmp_path):
     import docintake
 
     monkeypatch.setitem(sys.modules, "mcp", None)
+    monkeypatch.setitem(sys.modules, "anyio", None)
     for key in list(sys.modules):
         if key.startswith("mcp."):
             monkeypatch.delitem(sys.modules, key, raising=False)
@@ -542,3 +543,70 @@ def test_mcp_ctrl_c_sale_130(monkeypatch, capsys, tmp_path):
     assert main(["mcp", "--leer", str(tmp_path)]) == 130
     err = capsys.readouterr().err
     assert "Traceback" not in err
+
+
+def test_mcp_ctrl_c_con_stdin_abierto(tmp_path):
+    pytest.importorskip("mcp")
+    import json
+
+    leer = tmp_path / "leer"
+    leer.mkdir()
+    bandera = tmp_path / "bandera"
+
+    lanzador = tmp_path / "lanzador.py"
+    lanzador.write_text(
+        r"""
+import sys
+import signal
+import threading
+import time
+from pathlib import Path
+from docintake import servidor_mcp
+from docintake.__main__ import main
+
+
+def _esperar_bandera():
+    while not Path(sys.argv[2]).exists():
+        time.sleep(0.05)
+    signal.raise_signal(signal.SIGINT)
+
+
+threading.Thread(target=_esperar_bandera, daemon=True).start()
+sys.exit(main(["mcp", "--leer", sys.argv[1]]))
+""",
+        encoding="utf-8",
+    )
+
+    initialize = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0.0.0"},
+        },
+    }
+
+    proc = subprocess.Popen(
+        [sys.executable, str(lanzador), str(leer), str(bandera)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env={**os.environ, "DOCINTAKE_SOFFICE": ""},
+    )
+    try:
+        assert proc.stdin is not None and proc.stdout is not None
+        proc.stdin.write((json.dumps(initialize) + "\n").encode("utf-8"))
+        proc.stdin.flush()
+        proc.stdout.readline()
+        bandera.write_text("x", encoding="utf-8")
+        proc.wait(timeout=10)
+        errores = proc.stderr.read()
+        assert proc.returncode == 130, errores
+        assert b"Traceback" not in errores, errores
+        assert len(errores.splitlines()) <= 1, errores
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
