@@ -57,7 +57,7 @@ def test_resultado_ida_y_vuelta_json():
 
 def test_tramo_y_version():
     assert Tramo("pagina:1", "x").ref == "pagina:1"
-    assert docintake.__version__ == "0.3.1"
+    assert docintake.__version__ == "0.4.0"
 
 
 def test_procedencia_metadatos_por_defecto():
