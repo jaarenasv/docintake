@@ -29,6 +29,7 @@ from docintake import (
     convertir_comprimido,
     trocear,
 )
+from docintake._saneado import visible as _visible
 from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
 from docintake.doctor import SCRIPT_WINDOWS, URL_SCRIPT_WINDOWS, Diagnostico, diagnosticar
 
@@ -102,12 +103,6 @@ def _parser() -> argparse.ArgumentParser:
                      help="overlap between chunks (default: 200)")
     tro.add_argument("--json", action="store_true", help="print the chunks as JSON")
     return p
-
-
-def _visible(texto: str) -> str:
-    """Escapa los caracteres no imprimibles (ESC, controles, nombres no UTF-8): un nombre de archivo
-    nunca manda secuencias a la terminal."""
-    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in texto)
 
 
 def _json(obj: object, *, ordenar: bool = False) -> str:
