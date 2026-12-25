@@ -504,6 +504,60 @@ UTF-8, y con 64 si el archivo no existe o los números no sirven.
 Toda salida `--json` va en ASCII: lo que no es ASCII sale como `\uXXXX`, así el JSON es válido en
 cualquier codificación de consola.
 
+## Servidor MCP
+
+```
+pip install "docintake[mcp]"
+```
+
+```
+python -m docintake mcp --leer <carpeta> [--leer <carpeta> ...] [--escribir <carpeta> ...]
+```
+
+Servidor MCP por stdio. `--leer` (carpetas que puede leer) es obligatorio y repetible; `--escribir`
+(carpetas donde puede escribir) es opcional y repetible. Las carpetas deben existir, y una carpeta
+`--escribir` no puede ser igual a una `--leer`, estar dentro de ella ni contenerla.
+
+Herramientas:
+
+- `convertir(ruta)`: un archivo. Devuelve `documento` (Markdown ya envuelto con `como_dato`),
+  `estado` y `avisos`.
+- `convertir_carpeta(origen, destino)` y `convertir_comprimido(origen, destino)`: escriben los `.md`
+  y `manifiesto.json` en `destino`; no devuelven el Markdown. Devuelven `destino`, `manifiesto`
+  (ruta del manifiesto), `total`, `estados` (cuántos archivos hay por estado), `problemas` (hasta
+  100 entradas con `ruta`, `estado` y `avisos`, ordenadas por ruta; entra todo estado distinto de
+  `ok`, también `parcial`) y `problemas_omitidos` (cuántas quedaron fuera).
+- `doctor()`: el diagnóstico del OCR en JSON (como `python -m docintake doctor --json`).
+
+Las rutas que reciben las herramientas deben ser absolutas, y los enlaces simbólicos se resuelven
+antes de comprobarlas: `ruta` y `origen` deben quedar dentro de una carpeta `--leer`, y `destino`
+dentro de una `--escribir`. Sin `--escribir` solo sirven `convertir` y `doctor` (las otras dos
+responden con error).
+
+Se atiende una llamada a la vez. Los rechazos (ruta no permitida, entrada no válida) llegan como
+error de herramienta, con el mensaje en inglés.
+
+Si el Markdown de `convertir` pasa de 200 000 caracteres, se corta a ese largo (antes de envolverlo)
+y se agrega el aviso `respuesta_truncada`. El `estado` no cambia, así que hay que mirar `avisos`.
+
+Códigos de salida al arrancar: 64 si el uso es incorrecto o las carpetas no son válidas; 1 si falta
+el extra (imprime
+`python -m docintake: error: the MCP server needs the extra: pip install "docintake[mcp]"`).
+
+Ejemplo de configuración de un cliente MCP (`python` debe ser el intérprete donde se instaló el
+extra):
+
+```json
+{
+  "mcpServers": {
+    "docintake": {
+      "command": "python",
+      "args": ["-m", "docintake", "mcp", "--leer", "/srv/docs", "--escribir", "/srv/markdown"]
+    }
+  }
+}
+```
+
 ## Estados
 
 | Estado | Qué garantiza |
@@ -591,6 +645,7 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `volumen_de_comprimido` | Parte 2..n de un comprimido en varios volúmenes, con el estado del juego completo. |
 | `volumen_faltante` | Falta una parte de un comprimido en varios volúmenes: parte 1 `no_soportado`. |
 | `demasiados_volumenes` | Más volúmenes que `comprimido_archivos`: parte 1 `no_soportado`. |
+| `respuesta_truncada` | MCP `convertir`: Markdown cortado a 200 000 caracteres. |
 
 ## Límites
 
@@ -689,9 +744,15 @@ dato = como_dato(replace(resultado, markdown=trozo.texto, bloques=()))
 ```
 
 Otras garantías: sin red; los logs y errores nunca llevan texto del documento ni nombres de archivo
-completos (solo sha-256, tipo, bytes, páginas, duración, estado y códigos de aviso); las
-contraseñas nunca van por argv, entorno ni logs; `markitdown` corre con los plugins desactivados,
-solo desde bytes y nunca desde una URL.
+completos (solo sha-256, tipo, bytes, páginas, duración, estado y códigos de aviso), salvo los
+errores de herramienta MCP descritos más abajo; las contraseñas nunca van por argv, entorno ni logs;
+`markitdown` corre con los plugins desactivados, solo desde bytes y nunca desde una URL.
+
+Por MCP, el texto que devuelve `convertir` ya llega envuelto con `como_dato`; los `.md` que
+escriben las herramientas de carpeta no van envueltos. La `ruta` de cada entrada de `problemas` es
+un nombre de archivo de terceros: se escapan sus caracteres de control, pero no va envuelta con
+`como_dato`, así que también se trata como dato. Los errores de herramienta pueden repetir la ruta
+que envió el agente; no van a los logs (el registro del SDK de MCP se silencia al servir).
 
 ## Desarrollo
 

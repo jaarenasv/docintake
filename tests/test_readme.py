@@ -78,3 +78,18 @@ def test_troceado_documentado():
         texto = (RAIZ / nombre).read_text("utf-8")
         for palabra in ("trocear", "max_caracteres", "progreso", "--silencioso"):
             assert palabra in texto, (nombre, palabra)
+
+
+def test_mcp_documentado():
+    for nombre in ("README.md", "README.es.md"):
+        texto = (RAIZ / nombre).read_text(encoding="utf-8")
+        for frase in (
+            'pip install "docintake[mcp]"',
+            "python -m docintake mcp",
+            "--leer",
+            "--escribir",
+            "respuesta_truncada",
+            "convertir_comprimido",
+            "doctor",
+        ):
+            assert frase in texto, (nombre, frase)
