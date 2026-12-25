@@ -10,7 +10,11 @@ una linea por archivo con estado, ruta y avisos. Sale con 0 si todo quedo `ok` o
 Markdown en trozos con procedencia. Con `--json` imprime una lista de objetos
 `{"indice", "texto", "refs", "inicio", "fin"}`; sin `--json`, una linea por trozo,
 `<indice>  <inicio>-<fin>  <refs separadas por coma>`, sin el texto del documento. Sale con 0 si
-todo salio bien, 1 si no se pudo leer el archivo o no es UTF-8, 64 de uso incorrecto."""
+todo salio bien, 1 si no se pudo leer el archivo o no es UTF-8, 64 de uso incorrecto.
+
+`python -m docintake mcp --leer <carpeta> [--leer ...] [--escribir <carpeta> ...]`: servidor MCP
+por stdio con las herramientas convertir, convertir_carpeta, convertir_comprimido y doctor.
+--leer es obligatorio. El SDK se importa solo al entrar en este subcomando (extra mcp)."""
 
 from __future__ import annotations
 
@@ -85,7 +89,7 @@ def _texto(d: Diagnostico) -> str:
 
 def _parser() -> argparse.ArgumentParser:
     p = _Parser(prog="python -m docintake")
-    sub = p.add_subparsers(dest="comando", required=True, metavar="{doctor,convertir,trocear}")
+    sub = p.add_subparsers(dest="comando", required=True, metavar="{doctor,convertir,trocear,mcp}")
     doc = sub.add_parser("doctor", help="check the OCR components, LibreOffice and 7-Zip, and show how to install what is missing")
     doc.add_argument("--json", action="store_true", help="print the diagnosis as JSON")
     conv = sub.add_parser("convertir", help="convert a file, archive or folder to Markdown")
@@ -102,6 +106,12 @@ def _parser() -> argparse.ArgumentParser:
     tro.add_argument("--solape", type=int, default=200,
                      help="overlap between chunks (default: 200)")
     tro.add_argument("--json", action="store_true", help="print the chunks as JSON")
+
+    mcp = sub.add_parser("mcp", help="run the MCP server over stdio")
+    mcp.add_argument("--leer", action="append", type=Path, required=True,
+                     help="folder allowed for reading (repeatable)")
+    mcp.add_argument("--escribir", action="append", type=Path,
+                     help="folder allowed for writing (repeatable)")
     return p
 
 
@@ -276,12 +286,39 @@ def main(argv: list[str] | None = None) -> int:
         return _convertir(args)
     if args.comando == "trocear":
         return _trocear(args)
+    if args.comando == "mcp":
+        return _mcp(args)
     d = diagnosticar()
     if args.json:
         print(_json(d.to_json()))
     else:
         print(_texto(d))
     return d.codigo
+
+
+def _mcp(args: argparse.Namespace) -> int:
+    """Ejecuta el servidor MCP por stdio.
+
+    Primero valida las carpetas con `Carpetas.crear` (ValueError -> error 64) y solo despues
+    importa el SDK de MCP (dentro del try/except ImportError -> error 1, sin traceback).
+    """
+    from docintake.herramientas_mcp import Carpetas
+
+    try:
+        carpetas = Carpetas.crear(args.leer, args.escribir or [])
+    except ValueError as e:
+        return _error(str(e))
+    try:
+        from docintake import servidor_mcp
+    except ImportError:
+        print(
+            'python -m docintake: error: the MCP server needs the extra: '
+            'pip install "docintake[mcp]"',
+            file=sys.stderr,
+        )
+        return 1
+    servidor_mcp.servir(carpetas)
+    return 0
 
 
 if __name__ == "__main__":

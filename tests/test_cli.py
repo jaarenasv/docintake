@@ -458,3 +458,42 @@ def test_trocear_crlf_sin_traducir(tmp_path):
     r = _correr("trocear", str(entrada), "--json")
     obtenido = [(t["inicio"], t["fin"]) for t in json.loads(r.stdout)]
     assert obtenido == [(t.inicio, t.fin) for t in trocear(texto)]
+
+
+# --- mcp -----------------------------------------------------------------------------------------
+
+
+def test_mcp_sin_leer_sale_64():
+    r = _correr("mcp")
+    assert r.returncode == 64
+    assert "usage" in r.stderr.lower()
+
+
+def test_mcp_carpeta_inexistente_sale_64(tmp_path):
+    r = _correr("mcp", "--leer", str(tmp_path / "noexiste"))
+    assert r.returncode == 64
+    assert "does not exist" in r.stderr
+
+
+def test_mcp_solape_sale_64(tmp_path):
+    leer = tmp_path / "leer"
+    escribir = tmp_path / "escribir"
+    leer.mkdir()
+    escribir.mkdir()
+    (leer / "sub").mkdir()
+    r = _correr("mcp", "--leer", str(leer), "--escribir", str(leer / "sub"))
+    assert r.returncode == 64
+    assert "overlap" in r.stderr
+
+
+def test_mcp_sin_extra_sale_1(monkeypatch, capsys, tmp_path):
+    import docintake
+
+    monkeypatch.setitem(sys.modules, "mcp", None)
+    for key in list(sys.modules):
+        if key.startswith("mcp."):
+            monkeypatch.delitem(sys.modules, key, raising=False)
+    monkeypatch.delitem(sys.modules, "docintake.servidor_mcp", raising=False)
+    monkeypatch.delattr(docintake, "servidor_mcp", raising=False)
+    assert main(["mcp", "--leer", str(tmp_path)]) == 1
+    assert 'pip install "docintake[mcp]"' in capsys.readouterr().err
