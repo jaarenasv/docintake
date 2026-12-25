@@ -18,7 +18,7 @@ Manifiesto (`destino/manifiesto.json`, UTF-8, claves ordenadas, escritura atomic
   manifiesto previo y su `.md` existe. Un sha-256 vacio (rechazado por tamano sin leerlo)
   se reevalua siempre, porque solo cuesta un `stat`.
 - `origen` solo se lee; nada se escribe, mueve ni renombra alli.
-- Los comprimidos (zip, rar, 7z) se expanden y sus archivos salen como `<ruta del comprimido>/<ruta interna>`;
+- Los comprimidos (zip, rar, 7z, tar, gz, bz2) se expanden y sus archivos salen como `<ruta del comprimido>/<ruta interna>`;
   la entrada del comprimido queda `ok` + `comprimido_expandido` sin md, o con el estado de la falla.
 """
 
@@ -29,13 +29,15 @@ import hashlib
 import json
 import logging
 import multiprocessing
+import re
 import os
 import shutil
 import stat
 import tempfile
 import time
 from dataclasses import asdict, replace
-from concurrent.futures import ProcessPoolExecutor
+from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import Any
@@ -44,6 +46,7 @@ from docintake import comprimidos
 from docintake import registro
 from docintake.aislamiento import MEMORIA_POR_DEFECTO, Falla, ejecutar_aislado
 from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
+from docintake.metadatos import Modo, validar_modo
 from docintake.nucleo import _FALLAS, convertir
 from docintake.tipos import Limites
 
@@ -160,7 +163,29 @@ def _listar(origen: Path, excluir: frozenset[Path] = frozenset()) -> tuple[list[
     return sorted(archivos), sorted(enlaces), sorted(ilegibles)
 
 
-def _leer_archivo(ruta: str, limites: Limites) -> tuple[bytes | None, str | None]:
+_VOLUMEN = re.compile(r"(.+)\.(?:7z\.([0-9]{3,})|part([0-9]+)\.rar)", re.I | re.ASCII | re.S)
+
+
+def _grupos_de_volumenes(archivos: list[str]) -> dict[str, list[str]]:
+    """Conserva la carpeta exacta y compara solo la base sin distinguir mayusculas."""
+    grupos: dict[tuple[str, str, str], list[tuple[int, str]]] = {}
+    for rel in archivos:
+        carpeta, _, nombre = rel.rpartition("/")
+        m = _VOLUMEN.fullmatch(nombre)
+        if m:
+            tipo = "7z" if m[2] else "rar"
+            numero = int(m[2] or m[3])
+            if numero:
+                grupos.setdefault((carpeta, m[1].casefold(), tipo), []).append((numero, rel))
+    resultado = {}
+    for grupo in grupos.values():
+        grupo.sort()
+        if grupo[0][0] == 1:
+            resultado[grupo[0][1]] = [rel for _, rel in grupo]
+    return resultado
+
+
+def _leer_archivo(ruta: str, limites: Limites, tope: int | None = None) -> tuple[bytes | None, str | None]:
     """(bytes, None) o (None, codigo_de_aviso). `lstat` primero (rechaza enlaces y lo no regular),
     abre sin seguir enlaces donde se puede (O_NOFOLLOW) y exige que el fd sea el mismo archivo que
     vio el `lstat`: en Windows, donde `open` sigue enlaces, asi se detecta un cambio entre ambos."""
@@ -188,15 +213,18 @@ def _leer_archivo(ruta: str, limites: Limites) -> tuple[bytes | None, str | None
             return None, "no_regular"
         with os.fdopen(fd, "rb", closefd=False) as f:
             # Un comprimido tiene su propio tope de entrada: basta la firma para elegirlo.
-            cabecera = f.read(8)
-            tope = (limites.comprimido_entrada_bytes if es_comprimido_por_firma(cabecera)
-                    else limites.archivo_bytes)  # fmt: skip
+            volumen = tope is not None
+            if tope is None:
+                cabecera = f.read(512)
+                tope = limites.comprimido_entrada_bytes if es_comprimido_por_firma(cabecera) else limites.archivo_bytes
             if st.st_size > tope:
                 return None, "archivo_grande"  # sin leer el resto
             f.seek(0)
             datos = f.read(tope + 1)
         # Un .docx tambien empieza con PK: el tope mayor solo vale si de verdad es zip, rar o 7z.
-        if len(datos) > limites.archivo_bytes and detectar_tipo(datos, os.path.splitext(ruta)[1].lower()) not in COMPRIMIDOS:
+        if len(datos) > tope:
+            return None, "archivo_grande"
+        if not volumen and len(datos) > limites.archivo_bytes and detectar_tipo(datos, os.path.splitext(ruta)[1].lower()) not in COMPRIMIDOS:
             return None, "archivo_grande"
         return datos, None
     except OSError:
@@ -206,7 +234,8 @@ def _leer_archivo(ruta: str, limites: Limites) -> tuple[bytes | None, str | None
 
 
 def _trabajar(
-    ruta: str, nombre: str, limites: Limites, sha_previo: str | None, temporal: str | None = None
+    ruta: str, nombre: str, limites: Limites, sha_previo: str | None, temporal: str | None = None,
+    volumen: bool = False, metadatos: Modo = "basicos",
 ) -> tuple[dict[str, Any], str | None, bool]:
     """Trabajo del worker: un solo open/read; hash y conversion salen de los mismos bytes.
     Devuelve (entrada sin md, markdown, sin_cambio). `convertir` abre su hijo aislado con topes.
@@ -214,16 +243,20 @@ def _trabajar(
     propio: fijar `tempfile.tempdir` no toca al que llama)."""
     if temporal is not None:
         tempfile.tempdir = temporal
-    datos, aviso = _leer_archivo(ruta, limites)
+    datos, aviso = _leer_archivo(ruta, limites, limites.comprimido_entrada_bytes if volumen else None)
     if datos is None:
         estado = "rechazado" if aviso == "archivo_grande" else "no_soportado"
-        return {"sha256": "", "estado": estado, "avisos": [aviso]}, None, False
+        return {"sha256": "", "estado": estado, "avisos": [aviso], "metadatos": None}, None, False
     sha = hashlib.sha256(datos).hexdigest()
+    if volumen:
+        # La primera parte sola no se convierte ni permite reutilizar el grupo.
+        return {"sha256": sha, "estado": "no_soportado", "avisos": [], "metadatos": None}, None, False
     if sha == sha_previo:
         return {"sha256": sha}, None, True
-    r = convertir(datos, nombre, limites=limites)
+    r = convertir(datos, nombre, limites=limites, metadatos=metadatos)
     md = r.markdown if r.estado in ("ok", "parcial") else None
-    return {"sha256": sha, "estado": r.estado, "avisos": list(r.avisos)}, md, False
+    return {"sha256": sha, "estado": r.estado, "avisos": list(r.avisos),
+            "metadatos": r.procedencia.metadatos}, md, False
 
 
 def _cargar_previo(destino: Path) -> dict[str, Any]:
@@ -269,13 +302,19 @@ def _resultado_final(
         return False
     if _es_expandido(e):
         return True  # sus internas se revisan aparte (_Corrida._internas)
+    if not all(isinstance(a, str) for a in e["avisos"]):
+        return False
+    codigos = {a.rsplit(":", 1)[-1] for a in e["avisos"]}
+    if "ocr_imagenes_incompleto" in codigos:
+        return False
     if e["estado"] in ("ok", "parcial"):
         return e["md"] == md and (_dentro(destino, origen, md) or Path("/-")).is_file()
-    return e["md"] is None and not _REINTENTAR.intersection(e["avisos"])
+    return e["md"] is None and not _REINTENTAR.intersection(codigos)
 
 
 _REINTENTAR = frozenset(
-    {"escritura_fallida", "requiere_libreoffice", "ocr_no_disponible", "arranque_fallido", "sin_espacio_temporal", "requiere_7zip"}
+    {"escritura_fallida", "requiere_libreoffice", "ocr_no_disponible", "ocr_imagenes_incompleto",
+     "arranque_fallido", "sin_espacio_temporal", "requiere_7zip"}
 )
 
 
@@ -305,7 +344,7 @@ def _escribir_md(destino: Path, origen: Path, md: str, contenido: str) -> bool:
     return True
 
 
-_NO_SOPORTADO = frozenset({"requiere_7zip", "comprimido_por_volumenes", "conversion_fallida"})
+_NO_SOPORTADO = frozenset({"demasiados_volumenes", "volumen_faltante", "requiere_7zip", "comprimido_por_volumenes", "conversion_fallida"})
 
 
 def _estado_de(aviso: str) -> str:
@@ -313,19 +352,71 @@ def _estado_de(aviso: str) -> str:
     return "no_soportado" if aviso in _NO_SOPORTADO else "rechazado"
 
 
-def _extraer(datos: bytes, tipo: str, temporal: Path, limites: Limites) -> comprimidos.Extraccion:
+def _copiar_volumenes(partes: list[Path], trabajo: Path, limites: Limites, fin: float) -> list[Path]:
+    """Comprueba el total antes de copiar y de nuevo al leer, por si cambia el origen."""
+    if len(partes) > limites.comprimido_archivos:
+        raise comprimidos._Falla("demasiados_volumenes")
+    copias = []
+    total = 0
+    for i, parte in enumerate(partes, 1):
+        comprimidos._plazo(fin)
+        m = _VOLUMEN.fullmatch(parte.name)
+        if not m or int(m[2] or m[3]) != i:
+            raise comprimidos._Falla("volumen_faltante")
+        sufijo = parte.name[m.end(1):].lower()
+        copias.append(trabajo / ("entrada" + sufijo))
+        try:
+            total += parte.lstat().st_size
+        except OSError:
+            raise comprimidos._Falla("volumen_faltante") from None
+    restante = limites.comprimido_entrada_bytes
+    if total > restante:
+        raise comprimidos._Falla("comprimido_demasiado_grande")
+    for parte, copia in zip(partes, copias):
+        comprimidos._plazo(fin)
+        datos, aviso = _leer_archivo(str(parte), limites, tope=restante)
+        if datos is None:
+            if aviso == "archivo_grande":
+                raise comprimidos._Falla("comprimido_demasiado_grande")
+            raise comprimidos._Falla(aviso or "no_legible")
+        if parte == partes[0]:
+            esperado = "rar" if parte.suffix.lower() == ".rar" else "7z"
+            if detectar_tipo(datos[:512], "") != esperado:
+                raise comprimidos._Falla("comprimido_corrupto")
+        restante -= len(datos)
+        comprimidos._plazo(fin)
+        copia.write_bytes(datos)
+    return copias
+
+
+def _extraer(datos: bytes | list[Path], tipo: str, temporal: Path, limites: Limites,
+             nombre: str = "contenido") -> comprimidos.Extraccion:
     """Extrae en `temporal/arbol` dentro de un hijo aislado; una falla del hijo sale como aviso."""
     arbol, trabajo = temporal / "arbol", temporal / "trabajo"
     try:
+        fin = time.monotonic() + limites.segundos
         arbol.mkdir()
         trabajo.mkdir()
+        if isinstance(datos, list):
+            copias = _copiar_volumenes(datos, trabajo, limites, fin)
+            restante = fin - time.monotonic()
+            if restante <= 0:
+                raise comprimidos._Falla("tiempo")
+    except comprimidos._Falla as falla:
+        return comprimidos.Extraccion([], {}, str(falla))
     except OSError:
         return comprimidos.Extraccion([], {}, "sin_espacio_temporal")
     try:
-        salida = ejecutar_aislado(
-            comprimidos.extraer, datos, tipo, arbol, trabajo, limites, time.monotonic() + limites.segundos,
-            segundos=limites.segundos, memoria_bytes=MEMORIA_POR_DEFECTO,
-        )  # fmt: skip
+        if isinstance(datos, list):
+            salida = ejecutar_aislado(
+                comprimidos.extraer_volumenes, copias, tipo, arbol, limites, fin,
+                segundos=restante, memoria_bytes=MEMORIA_POR_DEFECTO,
+            )
+        else:
+            salida = ejecutar_aislado(
+                comprimidos.extraer, datos, tipo, arbol, trabajo, limites, fin, nombre,
+                segundos=limites.segundos, memoria_bytes=MEMORIA_POR_DEFECTO,
+            )
     except OSError:  # sin procesos o sin memoria para lanzar el hijo: falla del entorno, no del documento
         return comprimidos.Extraccion([], {}, "arranque_fallido")
     if isinstance(salida, Falla):
@@ -346,7 +437,10 @@ class _Corrida:
         previos: dict[str, Any],
         mismo_version: bool,
         mismos_limites: bool,
+        mismo_metadatos: bool,
+        metadatos: Modo = "basicos",
         temporal_base: Path | None = None,
+        progreso: Callable[[int, int], None] | None = None,
     ) -> None:
         self.destino_r = destino_r
         self.origen_r = origen_r
@@ -356,6 +450,8 @@ class _Corrida:
         self.previos = previos
         self.mismo_version = mismo_version
         self.mismos_limites = mismos_limites
+        self.mismo_metadatos = mismo_metadatos
+        self.metadatos = metadatos
         self.temporal_base = temporal_base
         self.temporales: set[Path] = set()  # carpetas de extraccion de esta corrida (no se recorren)
         self.reservados: set[str] = {"manifiesto.json"}
@@ -364,6 +460,9 @@ class _Corrida:
         self.reconvertidos = 0
         self.enlaces = 0
         self._resto = [self.limites.comprimido_bytes, self.limites.comprimido_archivos]
+        self.progreso = progreso
+        self.hechos = 0
+        self.total = 0
 
     def _internas(self, clave: str) -> dict[str, dict] | None:
         """Devuelve las entradas internas de un comprimido expandido previo si todas son reutilizables; si no, None."""
@@ -374,7 +473,7 @@ class _Corrida:
                 continue
             if not (
                 isinstance(e, dict)
-                and set(e.keys()) == {"sha256", "estado", "avisos", "md"}
+                and set(e.keys()) == {"sha256", "estado", "avisos", "md", "metadatos"}
             ):
                 return None
             if not _resultado_final(e, e["md"], self.destino_r, self.origen_r,
@@ -388,17 +487,26 @@ class _Corrida:
         archivos, enlaces, ilegibles = _listar(base, frozenset(self.temporales))
         self.enlaces += len(enlaces)
 
+        self._procesar(base, prefijo, profundidad, archivos, enlaces, ilegibles)
+
+    def _procesar(self, base: Path, prefijo: str, profundidad: int, archivos: list[str],
+                  enlaces: list[str], ilegibles: list[str]) -> None:
+        grupos = _grupos_de_volumenes(archivos)
+        usados: dict[str, int | None] = {}
+        secundarios = {rel for grupo in grupos.values() for rel in grupo[1:]}
         trabajos: list[tuple[str, str, str]] = []  # (rel, clave, md)
         sha_previos: dict[str, str | None] = {}
 
         for rel in archivos:
             clave = _clave(prefijo + rel)
+            if rel in secundarios:
+                continue
             md = _ruta_md(prefijo + rel, self.reservados, self.dirs)
             e = self.previos.get(clave)
             sha_previo = None
             if (
-                self.mismo_version and isinstance(e, dict)
-                and set(e) == {"sha256", "estado", "avisos", "md"}
+                rel not in grupos and self.mismo_version and self.mismo_metadatos and isinstance(e, dict)
+                and set(e) == {"sha256", "estado", "avisos", "md", "metadatos"}
                 and isinstance(e["sha256"], str) and e["sha256"]
                 and _resultado_final(e, md, self.destino_r, self.origen_r,
                                      reintentar_rechazos=not self.mismos_limites)
@@ -414,46 +522,62 @@ class _Corrida:
         for rel in enlaces:
             self.nuevo[_clave(prefijo + rel)] = {
                 "sha256": "", "estado": "no_soportado", "avisos": ["enlace_simbolico"], "md": None,
+                "metadatos": None,
             }  # fmt: skip
 
         for rel in ilegibles:
             self.nuevo[_clave(prefijo + rel)] = {
                 "sha256": "", "estado": "no_soportado", "avisos": ["no_legible"], "md": None,
+                "metadatos": None,
             }  # fmt: skip
 
         salidas: dict[str, tuple[dict[str, Any], str | None, bool] | None] = {}
         sin_arranque = False
         if trabajos:
+            self.total += len(trabajos)
+            if self.progreso is not None:
+                self.progreso(self.hechos, self.total)
             ctx = multiprocessing.get_context("spawn")
             with ProcessPoolExecutor(
                 max_workers=self.procesos, mp_context=ctx, max_tasks_per_child=self.reciclar_cada,
                 initializer=registro.restaurar, initargs=(registro.estado(),)
             ) as pool:
                 futuros = {
-                    rel: pool.submit(
+                    pool.submit(
                         _trabajar, str(base / rel), rel.rsplit("/", 1)[-1], self.limites, sha_previos[rel],
-                        None if self.temporal_base is None else str(self.temporal_base),
-                    )
+                        None if self.temporal_base is None else str(self.temporal_base), rel in grupos,
+                        self.metadatos,
+                    ): rel
                     for rel, _, _ in trabajos
                 }
                 rotos = 0
-                for rel, fut in futuros.items():
-                    try:
-                        salidas[rel] = fut.result()
-                    except BrokenProcessPool:
-                        salidas[rel] = None
-                        rotos += 1
-                    except Exception:  # un worker caido no tumba la corrida
-                        salidas[rel] = None
+                try:
+                    for fut in as_completed(futuros):
+                        rel = futuros[fut]
+                        try:
+                            salidas[rel] = fut.result()
+                        except BrokenProcessPool:
+                            salidas[rel] = None
+                            rotos += 1
+                        except Exception:  # un worker caido no tumba la corrida
+                            salidas[rel] = None
+                        self.hechos += 1
+                        if self.progreso is not None:
+                            self.progreso(self.hechos, self.total)
+                except BaseException:
+                    pool.shutdown(wait=True, cancel_futures=True)
+                    raise
                 sin_arranque = rotos == len(trabajos)
 
         for rel, clave, md in trabajos:
             out = salidas.get(rel)
             if out is None:
                 if sin_arranque:
-                    self.nuevo[clave] = {"sha256": "", "estado": "rechazado", "avisos": ["arranque_fallido"], "md": None}
+                    self.nuevo[clave] = {"sha256": "", "estado": "rechazado", "avisos": ["arranque_fallido"], "md": None,
+                                         "metadatos": None}
                 else:
-                    self.nuevo[clave] = {"sha256": "", "estado": "no_soportado", "avisos": ["conversion_fallida"], "md": None}
+                    self.nuevo[clave] = {"sha256": "", "estado": "no_soportado", "avisos": ["conversion_fallida"], "md": None,
+                                         "metadatos": None}
                 continue
             entrada, markdown, igual = out
             if igual:
@@ -480,63 +604,96 @@ class _Corrida:
             self.nuevo[clave] = entrada
 
             # Expandir comprimidos marcados por el worker
-            if "es_comprimido" in entrada.get("avisos", []):
+            if rel in grupos and entrada["avisos"] == ["archivo_grande"]:
+                entrada["avisos"] = ["comprimido_demasiado_grande"]
+            elif rel in grupos and entrada["sha256"]:
+                partes = [base / parte for parte in grupos[rel]]
+                usados[rel] = self._expandir(base / rel, prefijo + rel, clave, profundidad, partes)
+            elif "es_comprimido" in entrada.get("avisos", []):
                 self._expandir(base / rel, prefijo + rel, clave, profundidad)
 
-    def _expandir(self, ruta: Path, rel: str, clave: str, profundidad: int) -> None:
+        sobrantes = []
+        for primera, grupo in grupos.items():
+            entrada = self.nuevo[_clave(prefijo + primera)]
+            cantidad = usados.get(primera)
+            avisos = ["volumen_de_comprimido"]
+            if _es_expandido(entrada) and cantidad:
+                sobrantes.extend(grupo[cantidad:])
+                grupo = grupo[:cantidad]
+            else:
+                avisos.extend(entrada["avisos"])
+            for parte in grupo[1:]:
+                self.nuevo[_clave(prefijo + parte)] = {
+                    "sha256": "", "estado": entrada["estado"], "avisos": avisos.copy(), "md": None,
+                    "metadatos": None}
+        if sobrantes:
+            self._procesar(base, prefijo, profundidad, sobrantes, [], [])
+
+    def _expandir(self, ruta: Path, rel: str, clave: str, profundidad: int, partes: list[Path] | None = None) -> int | None:
         """Expande el comprimido `ruta` (clave `clave`) y convierte su contenido bajo `rel/`."""
         avisos = [a for a in self.nuevo[clave]["avisos"] if a != "es_comprimido"]
         sha = self.nuevo[clave]["sha256"]
         if profundidad + 1 > self.limites.anidacion:
-            self.nuevo[clave] = {"sha256": sha, "estado": "rechazado", "avisos": [*avisos, "anidacion"], "md": None}
+            self.nuevo[clave] = {"sha256": sha, "estado": "rechazado", "avisos": [*avisos, "anidacion"],
+                                 "md": None, "metadatos": None}
             return
+        if partes:
+            tipo = "rar" if ruta.suffix.lower() == ".rar" else "7z"
+            return self.desplegar(partes, tipo, clave, [], rel + "/", profundidad + 1)
         datos, aviso = _leer_archivo(str(ruta), self.limites)  # se relee: el worker no devuelve los bytes
         if datos is None:
             estado = "rechazado" if aviso == "archivo_grande" else "no_soportado"
-            self.nuevo[clave] = {"sha256": "", "estado": estado, "avisos": [*avisos, aviso], "md": None}
+            self.nuevo[clave] = {"sha256": "", "estado": estado, "avisos": [*avisos, aviso],
+                                 "md": None, "metadatos": None}
             return
         tipo = detectar_tipo(datos, os.path.splitext(ruta.name)[1].lower())
         if tipo not in COMPRIMIDOS:
             return  # cambio entre la conversion y la relectura: queda como lo dejo el worker
-        self.desplegar(datos, tipo, clave, avisos, rel + "/", profundidad + 1)
+        self.desplegar(datos, tipo, clave, avisos, rel + "/", profundidad + 1, nombre=ruta.name)
 
-    def desplegar(self, datos: bytes, tipo: str, clave: str, avisos: list[str], prefijo: str,
-                  profundidad: int, *, con_entrada: bool = True) -> None:
+    def desplegar(self, datos: bytes | list[Path], tipo: str, clave: str, avisos: list[str], prefijo: str,
+                  profundidad: int, *, con_entrada: bool = True, nombre: str = "contenido") -> int | None:
         """Extrae `datos` en una carpeta temporal privada y convierte su arbol con `prefijo`.
         La entrada del comprimido (`clave`) queda `ok` + `comprimido_expandido` o con la falla;
         con `con_entrada=False` solo aparece si falla."""
-        sha = hashlib.sha256(datos).hexdigest()
+        sha = self.nuevo[clave]["sha256"] if isinstance(datos, list) else hashlib.sha256(datos).hexdigest()
         if profundidad == 1:  # comprimido de primer nivel: los anidados comparten su presupuesto
             self._resto = [self.limites.comprimido_bytes, self.limites.comprimido_archivos]
         if self._resto[0] <= 0 or self._resto[1] <= 0:
             self.nuevo[clave] = {"sha256": sha, "estado": "rechazado",
-                                 "avisos": [*avisos, "comprimido_demasiado_grande"], "md": None}  # fmt: skip
+                                 "avisos": [*avisos, "comprimido_demasiado_grande"], "md": None,
+                                 "metadatos": None}  # fmt: skip
             return
         try:
             temporal = Path(tempfile.mkdtemp(prefix="docintake-comprimido-", dir=self.temporal_base))
             self.temporales.add(temporal.resolve())
         except OSError:
             self.nuevo[clave] = {"sha256": sha, "estado": "rechazado",
-                                 "avisos": [*avisos, "sin_espacio_temporal"], "md": None}  # fmt: skip
+                                 "avisos": [*avisos, "sin_espacio_temporal"], "md": None,
+                                 "metadatos": None}  # fmt: skip
             return
         try:
             limites = replace(self.limites, comprimido_bytes=self._resto[0], comprimido_archivos=self._resto[1])
-            salida = _extraer(datos, tipo, temporal, limites)
+            salida = _extraer(datos, tipo, temporal, limites, nombre)
             if salida.aviso is None:  # lo extraido se descuenta del presupuesto del comprimido de arriba
                 self._resto[0] -= sum(f.stat().st_size for f in (temporal / "arbol").rglob("*") if f.is_file())
                 self._resto[1] -= len(salida.archivos)
             if salida.aviso is not None:
                 self.nuevo[clave] = {"sha256": sha, "estado": _estado_de(salida.aviso),
-                                     "avisos": [*avisos, salida.aviso], "md": None}  # fmt: skip
+                                     "avisos": [*avisos, salida.aviso], "md": None,
+                                     "metadatos": None}  # fmt: skip
                 return
             if con_entrada:
                 self.nuevo[clave] = {"sha256": sha, "estado": "ok",
-                                     "avisos": [*avisos, "comprimido_expandido"], "md": None}  # fmt: skip
+                                     "avisos": [*avisos, "comprimido_expandido"], "md": None,
+                                     "metadatos": None}  # fmt: skip
             for interna, aviso in salida.omitidos.items():
                 self.nuevo[_clave(prefijo + interna)] = {
                     "sha256": "", "estado": "no_soportado", "avisos": [aviso], "md": None,
+                    "metadatos": None,
                 }  # fmt: skip
             self.arbol(temporal / "arbol", prefijo, profundidad)
+            return salida.volumenes
         finally:
             shutil.rmtree(temporal, ignore_errors=True)
 
@@ -552,7 +709,8 @@ class _Corrida:
                 if p is not None and p.suffix == ".md" and p.is_file():
                     p.unlink()
 
-        manifiesto: Manifiesto = {"version": __version__, "limites": asdict(self.limites), "archivos": self.nuevo}
+        manifiesto: Manifiesto = {"version": __version__, "metadatos": self.metadatos,
+                                  "limites": asdict(self.limites), "archivos": self.nuevo}
         _escribir_atomico(
             self.destino_r / "manifiesto.json",
             json.dumps(manifiesto, sort_keys=True, ensure_ascii=False, indent=2) + "\n",
@@ -566,8 +724,8 @@ class _Corrida:
 
 
 
-def _preparar(procesos: int, reciclar_cada: int, destino: Path) -> tuple[Path, dict[str, Any], bool, Any]:
-    """Validaciones comunes; devuelve (destino resuelto, manifiesto previo, misma version, limites previos)."""
+def _preparar(procesos: int, reciclar_cada: int, destino: Path) -> tuple[Path, dict[str, Any], bool, Any, str | None]:
+    """Validaciones comunes; devuelve (destino resuelto, manifiesto previo, misma version, limites previos, modo previo)."""
     from docintake import __version__
     from docintake.aislamiento import verificar_guarda
 
@@ -576,7 +734,7 @@ def _preparar(procesos: int, reciclar_cada: int, destino: Path) -> tuple[Path, d
         raise ValueError("procesos y reciclar_cada deben ser >= 1")
     destino_r = Path(destino).resolve()
     previo = _cargar_previo(destino_r)
-    return destino_r, previo.get("archivos", {}), previo.get("version") == __version__, previo.get("limites")
+    return destino_r, previo.get("archivos", {}), previo.get("version") == __version__, previo.get("limites"), previo.get("metadatos")
 
 
 def _base_temporal(origen_r: Path, destino_r: Path) -> Path | None:
@@ -601,14 +759,25 @@ def convertir_carpeta(
     limites: Limites | None = None,
     procesos: int = 2,
     reciclar_cada: int = 50,
+    metadatos: Modo = "basicos",
+    progreso: Callable[[int, int], None] | None = None,
 ) -> Manifiesto:
     """Convierte cada archivo de `origen` a `destino/<ruta>.md` y devuelve el manifiesto. Los
     comprimidos que encuentra se expanden (ver el docstring del modulo).
 
+    `progreso` (si no es None) es invocable con `(hechos, total)`: una vez al conocer los
+    trabajos nuevos (total sube) y una por trabajo terminado (hechos sube en 1), siempre desde el
+    hilo que llamo. Sin trabajos no hay llamadas. Algo que no sea None ni invocable lanza
+    TypeError antes de tocar destino. Si una llamada lanza, la excepcion cancela la corrida y no
+    se escribe el manifiesto.
+
     Usa procesos `spawn`, que vuelven a importar el script principal: el script que llama necesita la
     guarda `if __name__ == "__main__":`. Sin ella, el hijo lanza RuntimeError con ese mensaje (sale por stderr)
     al reimportar el script y cada archivo sale `rechazado` + `arranque_fallido` en el acto."""
-    destino_r, previos, mismo_version, previos_lim = _preparar(procesos, reciclar_cada, destino)
+    validar_modo(metadatos)
+    if progreso is not None and not callable(progreso):
+        raise TypeError("progreso debe ser invocable o None")
+    destino_r, previos, mismo_version, previos_lim, previo_metadatos = _preparar(procesos, reciclar_cada, destino)
     limites = limites or Limites()
     origen_r = Path(origen).resolve()
     if not origen_r.is_dir():
@@ -622,7 +791,8 @@ def convertir_carpeta(
         # ese nombre). Si destino no admite escribir, falla aqui como fallaria el manifiesto.
         base = Path(tempfile.mkdtemp(prefix=".docintake-tmp-", dir=base))
     corrida = _Corrida(destino_r, origen_r, limites, procesos, reciclar_cada, previos, mismo_version,
-                       _mismos(previos_lim, limites), base)
+                       _mismos(previos_lim, limites), previo_metadatos == metadatos, metadatos,
+                       base, progreso=progreso)
     try:
         corrida.arbol(origen_r, "", 0)
         return corrida.cerrar()
@@ -638,12 +808,23 @@ def convertir_comprimido(
     limites: Limites | None = None,
     procesos: int = 2,
     reciclar_cada: int = 50,
+    metadatos: Modo = "basicos",
+    progreso: Callable[[int, int], None] | None = None,
 ) -> Manifiesto:
-    """Expande un `.zip`, `.rar` o `.7z` en una carpeta temporal privada y convierte su contenido como
+    """Expande un `.zip`, `.rar`, `.7z`, `.tar`, `.gz` o `.bz2` en una carpeta temporal privada y convierte su contenido como
     `convertir_carpeta`: mismo manifiesto, con las rutas internas del comprimido como claves. Si el
     comprimido no se puede abrir, el manifiesto trae una sola entrada (su nombre) con el estado y el
-    aviso. Lanza ValueError si `origen` no es un comprimido. Necesita la misma guarda `__main__`."""
-    destino_r, previos, mismo_version, previos_lim = _preparar(procesos, reciclar_cada, destino)
+    aviso. Lanza ValueError si `origen` no es un comprimido. Necesita la misma guarda `__main__`.
+
+    `progreso` (si no es None) es invocable con `(hechos, total)`: una vez al conocer los
+    trabajos nuevos (total sube) y una por trabajo terminado (hechos sube en 1), siempre desde el
+    hilo que llamo. Sin trabajos no hay llamadas. Algo que no sea None ni invocable lanza
+    TypeError antes de tocar destino. Si una llamada lanza, la excepcion cancela la corrida y no
+    se escribe el manifiesto."""
+    validar_modo(metadatos)
+    if progreso is not None and not callable(progreso):
+        raise TypeError("progreso debe ser invocable o None")
+    destino_r, previos, mismo_version, previos_lim, previo_metadatos = _preparar(procesos, reciclar_cada, destino)
     limites = limites or Limites()
     origen_r = Path(origen).resolve()
     if not origen_r.is_file():
@@ -655,10 +836,11 @@ def convertir_comprimido(
         raise ValueError("origen supera comprimido_entrada_bytes")
     tipo = detectar_tipo(datos, origen_r.suffix.lower()) if datos is not None else ""
     if datos is None or tipo not in COMPRIMIDOS:
-        raise ValueError("origen no es un comprimido zip, rar o 7z")
+        raise ValueError("origen no es un comprimido zip, rar, 7z, tar, gz o bz2")
     destino_r.mkdir(parents=True, exist_ok=True)
     # origen_r es el propio archivo: _dentro nunca deja escribir ni borrar sobre el.
     corrida = _Corrida(destino_r, origen_r, limites, procesos, reciclar_cada, previos, mismo_version,
-                       _mismos(previos_lim, limites))
-    corrida.desplegar(datos, tipo, _clave(origen_r.name), [], "", 1, con_entrada=False)
+                       _mismos(previos_lim, limites), previo_metadatos == metadatos, metadatos,
+                       progreso=progreso)
+    corrida.desplegar(datos, tipo, _clave(origen_r.name), [], "", 1, con_entrada=False, nombre=origen_r.name)
     return corrida.cerrar()

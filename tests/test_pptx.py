@@ -1,4 +1,7 @@
 import io
+import zipfile
+
+from ocr_falso import textos
 
 from pptx import Presentation
 from pptx.util import Inches
@@ -142,3 +145,87 @@ def test_pptx_imagen_pequena_con_titulo_sigue_ok():
     s.shapes.add_picture(io.BytesIO(_png()), Inches(1), Inches(3), Inches(1), Inches(1))
     r = convertir(_guardar(prs), "a.pptx")
     assert r.estado == "ok", r.avisos
+
+
+def _pptx_con_imagen(titulo="Avance") -> bytes:
+    prs = Presentation()
+    s = _con_titulo(prs, titulo)
+    s.shapes.add_picture(io.BytesIO(_png()), 0, 0)
+    return _guardar(prs)
+
+
+def test_pptx_imagen_leida(falsos, monkeypatch):
+    textos(monkeypatch, p1="Cronograma de obra semana 12 hito 4")
+    r = convertir(_pptx_con_imagen(titulo="Avance"), "a.pptx")
+    assert "> [imagen 1] Cronograma de obra semana 12 hito 4" in r.markdown
+    assert "ocr_imagenes:[1]" in r.avisos
+
+
+def test_pptx_imagenes_lentas_parcial_no_rechazado(falsos, monkeypatch):
+    monkeypatch.setenv("FALSO_DEMORA", "3")
+    textos(monkeypatch, p1="Plano de planta escala 1:100 nivel 2")
+    prs = Presentation()
+    for _ in range(200):
+        s = prs.slides.add_slide(prs.slide_layouts[6])
+        s.shapes.add_picture(io.BytesIO(_png()), 0, 0)
+    r = convertir(_guardar(prs), "a.pptx", limites=Limites(segundos=8))
+    assert r.estado == "parcial", r.avisos
+    assert "ocr_imagenes_incompleto" in r.avisos
+    assert "tiempo" not in r.avisos
+
+
+def test_pptx_imagen_hostil_queda_marcador(falsos, monkeypatch):
+    textos(monkeypatch, p1="Plano de planta escala 1:100 nivel 2")
+    prs = Presentation()
+    s = _con_titulo(prs, "Reporte")
+    s.shapes.add_picture(io.BytesIO(_png()), 0, 0)
+    s.shapes.add_picture(io.BytesIO(_png() + b"segunda"), 0, 0)
+    datos = _guardar(prs)
+    # Corromper la primera imagen embebida
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(datos)) as z, zipfile.ZipFile(buf, "w") as nuevo:
+        for nombre in z.namelist():
+            if nombre == "ppt/media/image1.png":
+                nuevo.writestr(nombre, b"basura_no_es_imagen")
+            else:
+                nuevo.writestr(nombre, z.read(nombre))
+    r = convertir(buf.getvalue(), "a.pptx")
+    assert r.estado in ("ok", "parcial"), r.avisos
+    assert "[imagen]" in r.markdown
+    assert "> [imagen 2] Plano de planta escala 1:100 nivel 2" in r.markdown
+    assert "Reporte" in r.markdown
+
+
+def test_pptx_ocr_global_y_cobertura(falsos, monkeypatch):
+    textos(monkeypatch, p2="Cronograma de obra semana 12 hito 4")
+    prs = Presentation()
+    for _ in range(2):
+        s = _con_titulo(prs, "Avance")
+        s.shapes.add_picture(io.BytesIO(_png()), 0, 0, prs.slide_width, prs.slide_height)
+    r = convertir(_guardar(prs), "a.pptx")
+    assert "contenido_no_extraido:[1]" in r.avisos
+    assert "> [imagen 2] Cronograma" in r.markdown
+
+
+def test_pptx_tope_de_blobs(monkeypatch):
+    from pptx.shapes.picture import Picture
+
+    from docintake.formatos import pptx
+    from docintake.registro import Contexto
+
+    prs = Presentation()
+    for _ in range(2):
+        prs.slides.add_slide(prs.slide_layouts[6]).shapes.add_picture(io.BytesIO(_png()), 0, 0)
+    datos = _guardar(prs)
+    original = Picture.image
+    accesos = []
+
+    def imagen(f):
+        accesos.append(f)
+        return original.__get__(f)
+
+    monkeypatch.setattr(Picture, "image", property(imagen))
+    for tope in (0, 1):
+        accesos.clear()
+        pptx.convertir_pptx(datos, Contexto(Limites(imagenes_ocr=tope)))
+        assert len(accesos) == tope

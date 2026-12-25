@@ -4,7 +4,8 @@
 
 # docintake
 
-Convert documents (PDF, DOCX, XLSX, PPTX, email, HTML, CSV and images) to Markdown with provenance:
+Convert documents (PDF, DOCX, XLSX, PPTX, OpenDocument, RTF, email including Outlook `.msg`, HTML,
+CSV, plain text, JSON, XML and images) to Markdown with provenance:
 `sha256`, the type detected from the content, pages or sheets, and blocks that locate each span in
 the original. It is the input direction (document to Markdown). Old `.doc`, `.xls` and `.ppt` files
 are converted too when LibreOffice is installed (see [Legacy Office files](#legacy-office-files)).
@@ -65,7 +66,7 @@ read it, then run it. Do not pipe a download straight into a shell.
 Linux and macOS:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.1/scripts/instalar-ocr.sh
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.sh
 bash instalar-ocr.sh
 ```
 
@@ -73,7 +74,7 @@ Windows (PowerShell):
 
 ```
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.1/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
@@ -166,7 +167,29 @@ r.to_json()                                                    # and Resultado.f
 fin)`.
 
 `detectar_tipo(datos) -> str` returns the type detected from the content signature (`pdf`, `docx`,
-`xlsx`, `pptx`, `eml`, `html`, `csv`, `imagen`, `ole` or `desconocido`), without converting.
+`xlsx`, `pptx`, `eml`, `html`, `csv`, `imagen`, `ole`, `texto`, `json`, `xml`, `rtf`, `odt`, `ods`,
+`odp`, `msg`, `tar`, `gz`, `bz2` or `desconocido`), without converting.
+
+### Metadata
+
+`convertir`, `convertir_carpeta` and `convertir_comprimido` accept `metadatos="basicos"`.
+On the command line use `--metadatos {ninguno,basicos,completos}`.
+
+| Mode | Available keys in `r.procedencia.metadatos` |
+|---|---|
+| `ninguno` | None (`None`). |
+| `basicos` (default) | `titulo`, `creado`, `modificado`, `idioma`. |
+| `completos` | The above plus `autor`, `ultimo_autor`, `empresa`, `remitente`. |
+
+Dates use ISO 8601. Control characters are removed, whitespace is normalized and each value is
+truncated to 300 characters. Empty values and invalid dates are omitted. If no keys remain,
+the result is `None` (`null` in JSON).
+
+**Personal data**. Only `completos` includes the four additional fields and the author of each
+DOCX comment when available.
+
+The manifest stores the mode in the top-level `metadatos` key and the values in each entry's
+`metadatos` key. Changing modes forces reconversion even for unchanged files.
 
 ### Folders
 
@@ -177,15 +200,25 @@ m = convertir_carpeta(Path("origen"), Path("destino"), procesos=2)
 ```
 
 Writes `destino/<path>.md` for the files that came out `ok` or `parcial`, and
-`destino/manifiesto.json` (version, the `limites` of the run and, per file: `sha256`, `estado`, `avisos`, `md`). It is
-idempotent: it does not reconvert what keeps the same SHA-256 and version, except what depended on
-something missing or failed because of the environment (`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`,
-`arranque_fallido`, `sin_espacio_temporal`, `escritura_fallida`), which is retried. A `rechazado` entry is
+`destino/manifiesto.json` with the version, `limites` and metadata mode. Each entry contains
+`sha256`, `estado`, `avisos`, `md` and `metadatos`. When the SHA-256, version and mode match,
+existing Markdown is reused unless the entry carries `ocr_imagenes_incompleto`, including on an attachment. Without Markdown,
+environment failures are retried (`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`,
+`arranque_fallido`, `sin_espacio_temporal`, `escritura_fallida`). A `rechazado` entry is
 also retried when the `limites` differ from the previous run (or the manifest has none). If the system
 temporary folder is `origen` or inside it, archives are extracted in a new `destino/.docintake-tmp-*` folder, removed at the end. Symbolic links and, on
 Windows, junctions and other name-surrogate reparse points are never followed (`enlace_simbolico`).
 It never touches `origen`, and odd names (`../`, 200 characters, accents) always stay inside
 `destino`. The return value is a `Manifiesto` (type alias of that `dict`).
+
+`convertir_carpeta` and `convertir_comprimido` accept `progreso=`, a callable with `(hechos,
+total)`. It is called once when new jobs are known (`total` goes up, also when the files of an
+archive appear) and once per finished job (`hechos` goes up by 1), always from the calling thread.
+Without jobs there are no calls.
+
+They count the files that go through conversion, including reused ones; a reused archive counts as
+one, not for the files it brings. If `progreso` raises, the run is cancelled and no manifest is
+written. Anything that is not `None` or callable: `TypeError` before touching `destino`.
 
 ### Archives
 
@@ -196,7 +229,8 @@ m = convertir_comprimido(Path("bases.zip"), Path("out"), procesos=2)
 ```
 
 Expands the archive into a private temporary folder and converts its contents like `convertir_carpeta`:
-writes `out/manifiesto.json` (version and, per internal path: `sha256`, `estado`, `avisos`, `md`).
+writes `out/manifiesto.json` with one entry per internal path
+(`sha256`, `estado`, `avisos`, `md`, `metadatos`).
 Keys are the internal paths of the archive. If the archive cannot be opened, the manifest has a single
 entry (the archive name) with its status and warning. Raises `ValueError` if the input is not zip, rar
 or 7z, or if it exceeds `comprimido_entrada_bytes`. Needs the `if __name__ == "__main__":` guard like
@@ -223,6 +257,13 @@ docintake looks for `DOCINTAKE_7Z` (an absolute path; empty turns it off, a rela
 current folder). Install: Windows `winget install 7zip.7zip`; macOS `brew install sevenzip`; Debian/Ubuntu
 `sudo apt-get install 7zip 7zip-rar` (on Debian `7zip-rar` is in non-free; without it .rar do not open).
 
+`.tar`, `.tar.gz`/`.tgz` and `.tar.bz2`/`.tbz2` are expanded like zip (no 7-Zip needed). A `.gz` or
+`.bz2` holding a single file is expanded to that one file (named after the archive without its last
+suffix). Same
+safety rules as zip: links, special files, absolute paths or `..` reject the whole archive
+(`rechazado` + `enlace_en_comprimido` or `ruta_insegura`); decompression over `comprimido_bytes` →
+`rechazado` + `comprimido_demasiado_grande`.
+
 Everything runs in the isolated child process, with the time cap. No password is ever asked: an
 encrypted archive comes out `rechazado` + `cifrado`.
 
@@ -237,8 +278,17 @@ Residual risk: a .rar or .7z whose listing lies about sizes can write more than 
 post-check; bounded by the time cap, the private temporary folder and that check. Disk cost: up to
 `comprimido_bytes` (2 GiB) of temporary space per archive and per parallel process.
 
-Multi-volume archives (`.part1.rar`, `.7z.001`, split zip) come out `no_soportado` +
-`comprimido_por_volumenes`. `.tar`, `.gz`, `.bz2` are not supported.
+Multi-volume archives in `convertir_carpeta`: volume sets `name.7z.001`, `name.7z.002`, ... and
+`name.part1.rar`, `name.part2.rar`, ... in the same folder are extracted together with 7-Zip. Part 1
+carries the archive's result (`comprimido_expandido` on success); parts 2..n appear
+in the manifest with `volumen_de_comprimido` and the group's status (ok only when the set extracted
+completely; otherwise part 1's status and its failure warning). A missing part → part 1
+`no_soportado` + `volumen_faltante`. More parts than `comprimido_archivos` → `no_soportado` +
+`demasiados_volumenes`. Split ZIP (`.zip.001`, `.z01`) is not supported.
+Given only the first part, `convertir()` returns `no_soportado` with
+`comprimido_por_volumenes` for 7z data named `*.7z.001` or `es_comprimido` for RAR data
+named `*.part1.rar`. With 7-Zip, `convertir_comprimido()` can return `rechazado` with
+`comprimido_corrupto` when opening only the first part of a split 7z archive.
 
 | Case | Result |
 |---|---|
@@ -248,7 +298,8 @@ Multi-volume archives (`.part1.rar`, `.7z.001`, split zip) come out `no_soportad
 | encrypted | `rechazado` + `cifrado`. |
 | unsafe path or link | `rechazado` + `ruta_insegura` or `enlace_en_comprimido`. |
 | too large or too many files | `rechazado` + `comprimido_demasiado_grande` or `demasiados_archivos`. |
-| multi-volume | `no_soportado` + `comprimido_por_volumenes`. |
+| multi-volume (`.7z.001` / `.part1.rar`) | Part 1 `ok` + `comprimido_expandido` (or failure); parts 2..n `volumen_de_comprimido` with group status. |
+| split zip | `no_soportado` + `comprimido_por_volumenes`. |
 | clashing names (case only) | First wins; the other `no_soportado` + `nombre_duplicado`. |
 
 ### Page rendering
@@ -265,6 +316,57 @@ except RenderFallido as e:
 For pages that the text does not cover (drawings, scans). Misuse (`dpi` outside 1..300, empty or
 non-existent pages) raises `ValueError`.
 
+### PDF headings and DOCX blocks
+
+PDF headings come from bookmarks that match the text. If there are no bookmarks or none match,
+font size determines headings. Short lines can get `##` at 1.25 times the document's median font
+size and `#` at 1.6 times or more. Blocks keep their `pagina:<n>` references.
+
+In DOCX, after the optional `encabezado` block, each level 1 or 2 heading starts a `seccion:<n>`
+block. Text before the first heading gets its own block. `Notas:` (`notas`), `Comentarios:`
+(`comentarios`) and `pie` follow when present. Tracked changes appear as accepted (insertions
+kept and deletions omitted) with the warning `cambios_sin_aceptar`.
+
+DOCX footnotes use [1], [2], ... and endnotes use [i], [ii], ... in separate sequences.
+ODT comments appear under `Comentarios:` at the end of the text. Only `completos` includes
+the author. Comment dates are omitted.
+
+### Embedded image OCR
+
+In DOCX, HTML, PPTX, ODT and ODP, recognized text appears as `> [imagen <n>] <texto>`. In a table
+it stays in the same cell as `[imagen <n>] <texto>`. With fewer than 20 alphanumeric characters,
+the image is marked `[imagen]` in retained blocks. OCR skips EMF, WMF and SVG.
+
+`Limites(imagenes_ocr=50)` limits OCR to the first 50 images per document by default. Set it to
+`0` to disable it. If OCR runs out of time and there is text, the result is `parcial` with
+`ocr_imagenes_incompleto`. `convertir_carpeta` retries the conversion on the next run.
+
+PPTX and ODP include `[imagen]` in Markdown for unread images. PPTX also reports
+`imagenes_no_extraidas:<n>` with the unread count.
+In PPTX, `contenido_no_extraido:[...]` flags missing charts or SmartArt, or unread images
+covering at least half a slide with text.
+
+### Other formats
+
+Plain text (`.txt`, `.md`, `.log` and extensionless text) is type `texto` and goes into the
+Markdown as is. `.json` and `.xml` (types `json`, `xml`) go into a fenced code block. Other
+text-like files keep their own type (`csv`, `eml`, `html`).
+
+RTF (type `rtf`) is converted to plain text; embedded pictures are not extracted. An RTF with no
+text comes out `no_soportado` + `sin_texto`.
+
+OpenDocument (types `odt`, `ods`, `odp`): `.odt` paragraphs, headings, lists and tables; `.ods`
+sheets as tables, with the same `filas_hoja` cap and `filas_truncadas:<sheet>` /
+`columnas_truncadas:<sheet>` warnings as XLSX; `.odp` slides with their speaker notes. Their XML is
+parsed with `defusedxml`. They are not expanded as zip archives.
+
+Outlook `.msg` (type `msg`) is converted like `.eml`: the same header block (`De`, `Para`, `Fecha`,
+`Asunto`), the body (plain text, HTML or compressed RTF), attachments converted like `.eml`
+attachments, and embedded messages counted toward `anidacion`; the same `adjuntos` and `anidacion`
+limits apply. An S/MIME message gives only the headers: `parcial` + `cifrado`. An unreadable `.msg`
+comes out `no_soportado` + `msg_ilegible`. A `.msg` attached to an `.eml` is converted as a message
+too.
+
 ### Legacy Office files
 
 `.doc`, `.xls` and `.ppt` (the binary format before 2007, detected as `ole`), and their templates
@@ -280,7 +382,7 @@ working folder and within the same time cap. That profile turns off what a hosti
 |---|---|
 | LibreOffice installed | The status of the converted file, plus `convertido_con_libreoffice`. |
 | LibreOffice not found | `no_soportado` + `requiere_libreoffice`. |
-| Another extension (e.g. `.msg`) | `no_soportado` + `ole_no_reconocido`. |
+| Another extension (e.g. `.pub`) | `no_soportado` + `ole_no_reconocido`. |
 | LibreOffice produced nothing | `no_soportado` + `conversion_fallida`. |
 
 ### Custom converters
@@ -307,8 +409,9 @@ if __name__ == "__main__":
 nested function): it runs in the isolated child with the same caps as internal converters.
 `extensiones` (each starts with "." and has at least 2 characters) and `firma` (2 to 64 bytes from
 the start of the file) are for new types. Detection order: registered signatures, then internal
-detection, then registered extensions (these also win over a plain zip, so `.odt` or `.epub` can
-have their own converter). Registering an existing type raises `ValueError` unless
+detection, then registered extensions. These take precedence over a plain zip such as `.epub`
+and the final text, JSON or XML fallback. To replace a converter selected by content, use
+for example `registrar("odt", fn, reemplazar=True)`. Registering an existing type raises `ValueError` unless
 `reemplazar=True`; replacing an internal type does not accept extensions or signature. Usage errors:
 `ValueError` or `TypeError`.
 
@@ -321,6 +424,38 @@ processes.
 
 Stability: changing the signature of `registrar` or the fields of `Conversion`/`Contexto` will be a
 breaking change (major version).
+
+### Chunking for RAG
+
+`trocear(fuente, *, max_caracteres=2000, solape=200)` returns a tuple of `Trozo(indice, texto, refs,
+inicio, fin)`; both are imported from `docintake`. `fuente` is a `Resultado` or the text of a `.md`
+written by `convertir_carpeta`: from that text it reads the `<!-- docintake: ... -->` markers and
+returns the refs in their original form (`pagina=1` -> `pagina:1`).
+
+```python
+from docintake import convertir, trocear
+
+resultado = convertir("informe.pdf")
+for trozo in trocear(resultado, max_caracteres=1500, solape=150):
+    print(trozo.indice, trozo.refs, len(trozo.texto))
+```
+
+It cuts, in order of preference, at a block limit, a heading, a paragraph, a sentence, a space, and,
+if nothing else, by force. `inicio` and `fin` are the span of the source Markdown, with markers.
+`texto` is that span without the markers (they must not reach the embeddings) and, in a split table,
+with the header in front: that is why `texto` is not always `markdown[inicio:fin]`. `refs`: the
+blocks the chunk touches, in order and without repeats.
+
+A table that fits is not split. If it does not fit, it is split by rows and each chunk repeats the
+header and the separator row (they count toward the maximum), unless they exceed
+`max_caracteres // 2` or the row does not fit with them. A row that fits in a chunk is not cut.
+
+`solape` is counted on the source Markdown and starts at a word; there is no overlap around a table.
+It must be at most `max_caracteres // 2`; otherwise, or if a value is not an integer, `ValueError`.
+Anything other than `Resultado` or `str`: `TypeError`.
+
+It counts characters, not tokens: the size is chosen by the caller according to their model. It is
+deterministic and does not compute embeddings.
 
 ## Command line
 
@@ -347,6 +482,74 @@ manifest (folder).
 `python -m docintake doctor` also reports LibreOffice and 7-Zip (`[optional]` if missing, with the
 install command); they do not change the exit code, which still depends only on OCR.
 
+`python -m docintake convertir` with a folder or an archive shows progress as `[hechos/total]` on
+stderr when stderr is a terminal; `--silencioso` hides it.
+
+`python -m docintake trocear <archivo.md> [--max-caracteres N] [--solape N] [--json]`: without
+`--json`, one line per chunk, `<indice>  <inicio>-<fin>  <refs>`, without the document text; with
+`--json`, a list of objects `indice`, `texto`, `refs`, `inicio`, `fin`. It reads UTF-8 with or
+without BOM; positions are those of the text without BOM. It exits 0, 1 if it cannot read the file
+or it is not UTF-8, and 64 if the file does not exist or the numbers are not valid.
+
+All `--json` output is ASCII: what is not ASCII comes out as `\uXXXX`, so the JSON is valid in any
+console encoding.
+
+## MCP server
+
+```
+pip install "docintake[mcp]"
+```
+
+```
+python -m docintake mcp --leer <folder> [--leer <folder> ...] [--escribir <folder> ...]
+```
+
+MCP server over stdio. `--leer` (folders it may read) is required and repeatable; `--escribir`
+(folders it may write to) is optional and repeatable. The folders must exist, and an `--escribir`
+folder cannot be equal to, inside or contain a `--leer` folder.
+
+Tools:
+
+- `convertir(ruta)`: one file. Returns `documento` (Markdown already wrapped with `como_dato`),
+  `estado` and `avisos`.
+- `convertir_carpeta(origen, destino)` and `convertir_comprimido(origen, destino)`: write the `.md`
+  files and `manifiesto.json` in `destino`; they do not return the Markdown. They return `destino`,
+  `manifiesto` (path of the manifest), `total`, `estados` (how many files per status), `problemas`
+  (up to 100 entries with `ruta`, `estado` and `avisos`, sorted by path; every status other than
+  `ok` goes in, `parcial` too) and `problemas_omitidos` (how many were left out).
+- `doctor()`: the diagnosis of OCR, LibreOffice and 7-Zip as JSON (like
+  `python -m docintake doctor --json`).
+
+The paths passed to the tools must be absolute, and symlinks are resolved before checking them:
+`ruta` and `origen` must be inside a `--leer` folder, `destino` inside an `--escribir` folder.
+Without `--escribir` only `convertir` and `doctor` work (the other two answer with an error).
+
+Tool calls run one at a time, and a call that the client cancels or abandons on timeout keeps
+running to completion and holds the lock meanwhile, so later calls wait. Rejections (path not
+allowed, invalid input) arrive as tool errors, with the message in English. File system errors
+arrive as `file system error:` followed by the operating system's description, without the path.
+
+If the Markdown of `convertir` is longer than 200 000 characters, it is cut to that length (before
+wrapping) and the warning `respuesta_truncada` is added. The `estado` does not change, so check
+`avisos`.
+
+Exit codes at startup: 64 for wrong usage or invalid folders; 1 if the extra is missing (it prints
+`python -m docintake: error: the MCP server needs the extra: pip install "docintake[mcp]"`).
+
+Example of an MCP client configuration (`python` must be the interpreter where the extra was
+installed):
+
+```json
+{
+  "mcpServers": {
+    "docintake": {
+      "command": "python",
+      "args": ["-m", "docintake", "mcp", "--leer", "/srv/docs", "--escribir", "/srv/markdown"]
+    }
+  }
+}
+```
+
 ## Statuses
 
 | Status | What it guarantees |
@@ -360,7 +563,7 @@ install command); they do not change the exit code, which still depends only on 
 Only `ok` and `parcial` carry Markdown: there are never half deliveries in the other statuses.
 
 How to read `parcial`: the Markdown is usable, but something was left out, and the warnings say
-what. `imagenes_no_extraidas:2` means two images became `[imagen]`; `paginas_sin_texto:[3,4]` means
+what. `imagenes_no_extraidas:2` means two images went unread; `paginas_sin_texto:[3,4]` means
 those pages need OCR or `renderizar_paginas`; `filas_truncadas:<sheet>` means the sheet was cut.
 Check `r.avisos` (or the line the command line prints) before trusting a `parcial` file as complete.
 
@@ -387,9 +590,15 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 | `columnas_truncadas:<sheet>` | The sheet was cut by columns. |
 | `formulas_sin_valor:<sheet>` | Formulas with no calculated value stored in the file. |
 | `diapositivas_sin_texto:[...]` | Slides without text. |
-| `contenido_no_extraido:[...]` | Slides with content that is not extracted (charts, SmartArt, or an image covering at least half the slide next to text). |
+| `contenido_no_extraido:[...]` | PPTX slides with missing content. |
 | `contenido_no_extraido:<sheet>` | XLSX: a sheet with no cells (e.g. a chart sheet); it is skipped and the workbook comes out `parcial`. |
-| `imagenes_no_extraidas:<n>` | DOCX/HTML with `n` embedded images: the Markdown carries `[imagen]` in their place (never base64). Images only: `requiere_ocr`; with text: `parcial`. |
+| `imagenes_no_extraidas:<n>` | Unread images. A presentation can still be `ok`. |
+| `ocr_imagenes:[...]` | Images with text recovered by OCR, numbered from 1. |
+| `ocr_imagenes_incompleto` | Time ran out before embedded image OCR could finish. |
+| `cambios_sin_aceptar` | DOCX with pending changes, treated as accepted. |
+| `parte_ilegible` | An unreadable or oversized auxiliary DOCX part was skipped. |
+| `docx_ilegible` | The DOCX could not be read (`no_soportado`). |
+| `titulos_no_disponibles` | PDF font measurement failed. The text is preserved. |
 | `sin_espacio_temporal` | The working directory could not be created (disk full or no permission): `rechazado`. |
 | `cuerpo_html_fallido` | The HTML body of an email could not be converted. |
 | `adjunto_<estado>:<n>` | Attachment `n` of an email came out with that status. |
@@ -411,7 +620,7 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 | `es_comprimido` | `convertir` on an archive: `no_soportado`. |
 | `comprimido_expandido` | Archive expanded successfully: `ok`. |
 | `requiere_7zip` | .rar or .7z and 7-Zip not found: `no_soportado`. |
-| `cifrado` | Encrypted archive: `rechazado`. |
+| `cifrado` | Encrypted archive: `rechazado`. S/MIME `.msg`: headers only, `parcial`. |
 | `ruta_insegura` | Unsafe path in archive listing: `rechazado`. |
 | `enlace_en_comprimido` | Symbolic/hard link or device in archive: `rechazado`. |
 | `comprimido_demasiado_grande` | Declared or real total exceeds `comprimido_bytes`, or archive exceeds `comprimido_entrada_bytes`: `rechazado`. |
@@ -420,6 +629,14 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 | `comprimido_por_volumenes` | Multi-volume archive: `no_soportado`. |
 | `nombre_duplicado` | Internal entry name differs only in case: `no_soportado`. |
 | `no_extraido` | Listed internal entry that 7-Zip did not write: `no_soportado`. |
+| `msg_ilegible` | A `.msg` whose structure cannot be read: `no_soportado`. |
+| `cuerpo_no_extraido` | The body of a `.msg` (e.g. a corrupt compressed RTF body) could not be extracted: `parcial`. |
+| `xml_invalido` | An OpenDocument file whose XML is invalid or unsafe: `no_soportado`. |
+| `sin_content_xml` | OpenDocument package without `content.xml` (`no_soportado`). |
+| `volumen_de_comprimido` | Part 2..n of a multi-volume set, with the status of the whole set. |
+| `volumen_faltante` | A volume of a multi-volume set is missing: part 1 `no_soportado`. |
+| `demasiados_volumenes` | More volumes than `comprimido_archivos`: part 1 `no_soportado`. |
+| `respuesta_truncada` | MCP `convertir`: the Markdown was cut at 200 000 characters. |
 
 ## Limits
 
@@ -438,6 +655,7 @@ raise `ValueError`.
 | `comprimido_entrada_bytes` | 500 MiB |
 | `comprimido_bytes` | 2 GiB |
 | `comprimido_archivos` | 5 000 |
+| `imagenes_ocr` | 50 (0 turns embedded-image OCR off) |
 
 If `convertir` receives a `Path` and the file exceeds `archivo_bytes`, it is rejected with a `stat`,
 without reading it: `procedencia.sha256` stays `""`.
@@ -505,9 +723,26 @@ document ends only at the closing tag with that boundary, which the content cann
 attribute values are escaped. It does not replace the other defenses: do not give the agent that reads
 documents tools with side effects.
 
-Other guarantees: no network access; logs and errors never contain document text or full file names
-(only SHA-256, type, bytes, pages, duration, status and warning codes); passwords never go through
-argv, environment or logs; `markitdown` runs with plugins disabled, only from bytes, never from a URL.
+A chunk is also untrusted data. To pass it to a model, wrap it like a result:
+
+```python
+from dataclasses import replace
+from docintake import como_dato
+
+dato = como_dato(replace(resultado, markdown=trozo.texto, bloques=()))
+```
+
+Other guarantees: no network access; the library's logs never contain document text or full file
+names (only SHA-256, type, bytes, pages, duration, status and warning codes). Exceptions such as
+`OSError`, the CLI's output and error messages, and the MCP tool errors described below do name the
+paths you passed in, never document text. Passwords never go through argv, environment or logs;
+`markitdown` runs with plugins disabled, only from bytes, never from a URL.
+
+Through MCP, the text returned by `convertir` already arrives wrapped with `como_dato`; the `.md`
+files written by the folder tools are not wrapped. The `ruta` of each entry in `problemas` is a
+third-party file name: control characters are escaped, but it is not wrapped with `como_dato`, so
+treat it as data too. Tool errors may repeat the path the agent sent; they are not logged (the MCP
+SDK logging is silenced while serving).
 
 ## Development
 

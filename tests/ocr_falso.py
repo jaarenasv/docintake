@@ -30,6 +30,7 @@ if os.environ.get("FALSO_REGISTRO"):
     with open(os.environ["FALSO_REGISTRO"], "w") as f:
         json.dump({{"argv": sys.argv, "modo": os.stat(entrada).st_mode & 0o777,
                    "modo_dir": os.stat(os.path.dirname(entrada)).st_mode & 0o777}}, f)
+time.sleep(float(os.environ.get("FALSO_DEMORA", "0")))
 if os.environ.get("FALSO_DORMIR"):
     nieto = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     with open(os.environ["FALSO_PIDS"], "w") as f:

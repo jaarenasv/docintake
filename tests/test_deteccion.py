@@ -32,16 +32,20 @@ def test_detecta_por_firma(datos, esperado):
     assert detectar_tipo(datos) == esperado
 
 
-@pytest.mark.parametrize(
-    "datos", [b"", b"   \n", b"\n\n\t\r\n", b"\xef\xbb\xbf", b"hola mundo", b"\x00\x01\x02\xff"]
-)
-def test_vacio_o_sin_estructura_es_desconocido(datos):
-    assert detectar_tipo(datos) == "desconocido"
+def test_binario_sin_estructura_es_desconocido():
+    assert detectar_tipo(b"\x00\x01\x02\xff") == "desconocido"
+
+
+@pytest.mark.parametrize("datos", [b"", b"   \n", b"\n\n\t\r\n", b"\xef\xbb\xbf", b"hola mundo"])
+def test_vacio_o_texto_sin_estructura_es_texto(datos):
+    # Sin extension, lo que decodifica como texto es `texto` (el vacio da `sin_texto` al convertir).
+    assert detectar_tipo(datos) == "texto"
+    assert detectar_tipo(datos, ".bin") == "desconocido"
 
 
 def test_texto_con_cabecera_suelta_no_es_correo_ni_csv():
-    assert detectar_tipo(b"Subject: solo una\n") == "desconocido"
-    assert detectar_tipo(b"Nota: algo\nrazon, cosa\n") == "desconocido"
+    assert detectar_tipo(b"Subject: solo una\n") == "texto"
+    assert detectar_tipo(b"Nota: algo\nrazon, cosa\n") == "texto"
 
 
 def test_extension_no_importa():
@@ -71,7 +75,7 @@ def test_correo_con_cuerpo_html_es_eml():
 def test_html_solo_si_empieza_como_html():
     assert detectar_tipo(b"\xef\xbb\xbf\n <HTML><p>x</p></HTML>") == "html"
     assert detectar_tipo(b"a,b\n<html>,1\n") == "csv"
-    assert detectar_tipo(b"hola <html> mundo\notra linea\n") == "desconocido"
+    assert detectar_tipo(b"hola <html> mundo\notra linea\n") == "texto"
 
 
 def test_csv_con_campos_entrecomillados():
@@ -82,7 +86,7 @@ def test_csv_con_campos_entrecomillados():
 def test_prosa_de_dos_lineas_con_una_coma_no_es_csv():
     # Decision: una coma o punto y coma seguidos de espacio en TODAS las filas es prosa, no
     # separador; un CSV real casi nunca lleva espacio tras el separador.
-    assert detectar_tipo(b"Hola, mundo\nChao, amigo\n") == "desconocido"
+    assert detectar_tipo(b"Hola, mundo\nChao, amigo\n") == "texto"
     assert detectar_tipo(b"codigo,precio\n1,10\n") == "csv"
 
 
@@ -93,3 +97,88 @@ def test_ultima_linea_cortada_por_la_muestra_no_cuenta():
     assert len(datos) > 64 * 1024
     assert b"," not in datos[2 * len(fila) : 64 * 1024]
     assert detectar_tipo(datos) == "csv"
+
+
+def test_rtf_por_firma():
+    assert detectar_tipo(rb"{\rtf1\ansi Hola}") == "rtf"
+
+
+@pytest.mark.parametrize(
+    ("mimetype", "esperado"),
+    [
+        ("application/vnd.oasis.opendocument.text", "odt"),
+        ("application/vnd.oasis.opendocument.spreadsheet", "ods"),
+        ("application/vnd.oasis.opendocument.presentation", "odp"),
+        ("application/vnd.oasis.opendocument.graphics", "zip"),
+        ("application/epub+zip", "zip"),
+    ],
+)
+def test_detecta_opendocument_por_mimetype(mimetype, esperado):
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), mimetype, compress_type=zipfile.ZIP_STORED)
+        z.writestr("content.xml", "<a/>")
+    assert detectar_tipo(buf.getvalue()) == esperado
+
+
+def _tar_bytes(modo: str) -> bytes:
+    import tarfile
+    from io import BytesIO
+    buf = BytesIO()
+    with tarfile.open(fileobj=buf, mode=modo) as t:
+        info = tarfile.TarInfo("a.csv")
+        info.size = 1
+        t.addfile(info, BytesIO(b"x"))
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("datos", "esperado"),
+    [
+        (_tar_bytes("w"), "tar"),
+        (_tar_bytes("w:gz"), "gz"),
+        (_tar_bytes("w:bz2"), "bz2"),
+        (b"BZh9" + b"\x00" * 20, "bz2"),
+        (b"BZh0" + b"\x00" * 20, "desconocido"),
+        (b"BZhola mundo, esto es texto\n", "texto"),
+    ],
+)
+def test_tar_gz_bz2_por_firma(datos, esperado):
+    assert detectar_tipo(datos) == esperado
+
+
+def test_tar_v7_sin_ustar_es_desconocido():
+    datos = bytearray(_tar_bytes("w"))
+    datos[257:263] = b"\x00" * 6
+    assert detectar_tipo(bytes(datos)) == "desconocido"
+
+
+def test_tar_gana_al_texto_de_respaldo():
+    # La cabecera de un tar empieza por un nombre imprimible: no debe tomarse por texto.
+    assert detectar_tipo(_tar_bytes("w"), ".txt") == "tar"
+
+
+def test_es_comprimido_por_firma_512():
+    from docintake.deteccion import es_comprimido_por_firma
+    assert es_comprimido_por_firma(_tar_bytes("w")[:512])
+    assert es_comprimido_por_firma(b"\x1f\x8b\x08")
+    assert es_comprimido_por_firma(b"BZh9")
+    assert not es_comprimido_por_firma(b"BZhola")
+    assert not es_comprimido_por_firma(b"hola" * 200)
+
+
+@pytest.mark.parametrize("extension", [".txt", ""])
+def test_texto_con_ustar_en_257_no_es_tar(extension):
+    datos = b"x" * 257 + b"ustar y mas texto de un documento normal\n"
+    assert detectar_tipo(datos, extension) == "texto"
+
+
+def test_tar_real_sigue_siendo_tar_y_checksum_roto_no():
+    datos = _tar_bytes("w")
+    assert detectar_tipo(datos, ".txt") == "tar"
+    roto = bytearray(datos)
+    roto[148:156] = b"0000000\x00"
+    assert detectar_tipo(bytes(roto)) != "tar"

@@ -1,5 +1,78 @@
 # Changelog
 
+## 0.4.0 - 2026-12-25
+
+### Added
+
+- MCP server (`python -m docintake mcp`, over stdio) with its four tools (`convertir`,
+  `convertir_carpeta`, `convertir_comprimido`, `doctor`) and the optional `mcp` extra:
+  `pip install "docintake[mcp]"`. Markdown longer than 200 000 characters is cut and gets the new
+  warning `respuesta_truncada`.
+- Plain text (`.txt`, `.md`, `.log` and extensionless text, type `texto`), JSON and XML (types
+  `json` and `xml`, in a fenced code block).
+- RTF (type `rtf`) to plain text, with `striprtf`.
+- OpenDocument: `.odt`, `.ods` and `.odp` (types `odt`, `ods`, `odp`), with `defusedxml`. New
+  warnings `xml_invalido` and `sin_content_xml`.
+- Outlook `.msg` (type `msg`), converted like `.eml` (headers, body, attachments, embedded
+  messages), with `olefile`. New warnings `msg_ilegible` and `cuerpo_no_extraido`; an S/MIME
+  message gives only the headers (`parcial` + `cifrado`). A `.msg` attached to an `.eml` is
+  converted as a message.
+- `.tar`, `.tar.gz`/`.tgz` and `.tar.bz2`/`.tbz2` archives, and a `.gz` or `.bz2` holding a single
+  file, expanded like zip with the same safety rules and limits.
+- `convertir_carpeta` groups `.7z.NNN` and `.partN.rar` volumes in the same folder and extracts
+  them with 7-Zip. Parts 2 and up carry `volumen_de_comprimido` with the status of the whole set;
+  a missing part gives `volumen_faltante`, and more parts than `comprimido_archivos` give
+  `demasiados_volumenes`. Split ZIP (`.zip.001`, `.z01`) is not supported yet.
+- New dependencies: `olefile` (BSD), `striprtf` (BSD-3-Clause) and `defusedxml` (PSF).
+- Document metadata in three modes (`ninguno`, `basicos` by default and `completos`) via
+  `metadatos=` or `--metadatos`. Only `completos` includes author, last author, company, sender
+  and DOCX comment authors.
+- Embedded image OCR with `Limites(imagenes_ocr=50)` (0 disables it), `ocr_imagenes:[...]` and
+  automatic folder retries after `ocr_imagenes_incompleto`.
+- PDF heading detection from bookmarks or font sizes, with `titulos_no_disponibles` if font
+  measurement fails.
+- DOCX headers, footers, notes and comments. Tracked changes appear as accepted with
+  `cambios_sin_aceptar`. Skipped auxiliary parts give `parte_ilegible`.
+- `trocear(fuente, *, max_caracteres=2000, solape=200)` and `Trozo`: chunking for RAG with
+  provenance, also as `python -m docintake trocear`. `progreso=` in `convertir_carpeta` and
+  `convertir_comprimido`, and CLI progress that `--silencioso` hides.
+
+### Changed (output)
+
+- PPTX and ODP emit `[imagen]` in Markdown for unread images. PPTX also reports
+  `imagenes_no_extraidas:<n>`.
+- All `--json` output is ASCII (`\uXXXX`), valid in any console encoding.
+- DOCX numbers footnotes [1], [2], ... and endnotes [i], [ii], ... independently.
+  Unreadable DOCX files return `no_soportado` with `docx_ilegible`.
+- ODT places comments under `Comentarios:` without dates. Only `completos` includes authors.
+- DOCX now splits the body at level 1 and 2 headings into `seccion:<n>` blocks instead of a
+  single `seccion:1`, with separate `encabezado` and `pie` blocks when present.
+- PDF headings gain Markdown `#` prefixes within the existing `pagina:<n>` blocks.
+- DOCX, PPTX, ODT, ODP and HTML now include text read from embedded images.
+- `procedencia` and each manifest entry gain `metadatos`. The manifest also stores the mode
+  under `metadatos` at the top level. Changing modes forces reconversion.
+- Regenerate stored references and chunks after upgrading.
+
+### Changed
+
+- Content detection now takes precedence over converters registered by extension for
+  `.odt`, `.ods`, `.odp`, `.rtf`, `.tar`, `.gz`, `.bz2`, `.tgz`, `.tbz2` and `.msg`.
+  To replace a built-in document converter, use `registrar("<built-in type>", fn, reemplazar=True)`
+  (for example, `"rtf"`). Archives bypass the converter registry.
+- A `.doc` or `.xls` containing an Outlook item marker now reports `msg` instead of `ole` in
+  `procedencia.tipo` and `detectar_tipo`. These documents still go through LibreOffice by default.
+- New attachment types in `.eml` files, including `.txt`, `.odt`, `.msg`, `.rtf` and `.json`,
+  are now converted instead of returning `adjunto_no_soportado`.
+- A `.json` file whose contents resemble CSV is now detected as `json` instead of `csv`.
+
+- `.txt` and extensionless text are no longer `no_soportado` (or `desconocido` in `detectar_tipo`):
+  they are type `texto`.
+- `.odt`, `.ods` and `.odp` are no longer expanded as zip archives; they are converted.
+- `convertir()` now reports `comprimido_por_volumenes` for 7z data named `.7z.001`.
+- The new built-in types (`texto`, `json`, `xml`, `rtf`, `odt`, `ods`, `odp`, `msg`, `tar`, `gz`,
+  `bz2`) are taken: `registrar` with one of those names now raises `ValueError` unless
+  `reemplazar=True`, and then without custom extensions or signature.
+
 ## 0.3.1 - 2026-12-16
 
 ### Fixed

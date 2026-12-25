@@ -4,7 +4,8 @@
 
 # docintake
 
-Convierte documentos (PDF, DOCX, XLSX, PPTX, correo, HTML, CSV e imágenes) a Markdown con
+Convierte documentos (PDF, DOCX, XLSX, PPTX, OpenDocument, RTF, correo incluido `.msg` de Outlook,
+HTML, CSV, texto plano, JSON, XML e imágenes) a Markdown con
 procedencia: `sha256`, tipo detectado por contenido, páginas u hojas, y bloques que ubican cada
 tramo en el original. Es la dirección de entrada (documento a Markdown). Los `.doc`, `.xls` y
 `.ppt` antiguos también se convierten si LibreOffice está instalado (ver
@@ -68,7 +69,7 @@ ejecútelo. No encadene una descarga directamente a un intérprete de comandos.
 Linux y macOS:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.1/scripts/instalar-ocr.sh
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.sh
 bash instalar-ocr.sh
 ```
 
@@ -76,7 +77,7 @@ Windows (PowerShell):
 
 ```
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.1/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
@@ -169,7 +170,29 @@ r.to_json()                                                    # y Resultado.fro
 fin)`.
 
 `detectar_tipo(datos) -> str` devuelve el tipo detectado por la firma del contenido (`pdf`, `docx`,
-`xlsx`, `pptx`, `eml`, `html`, `csv`, `imagen`, `ole` o `desconocido`), sin convertir.
+`xlsx`, `pptx`, `eml`, `html`, `csv`, `imagen`, `ole`, `texto`, `json`, `xml`, `rtf`, `odt`, `ods`,
+`odp`, `msg`, `tar`, `gz`, `bz2` o `desconocido`), sin convertir.
+
+### Metadatos
+
+`convertir`, `convertir_carpeta` y `convertir_comprimido` aceptan `metadatos="basicos"`.
+En la línea de comandos use `--metadatos {ninguno,basicos,completos}`.
+
+| Modo | Claves disponibles en `r.procedencia.metadatos` |
+|---|---|
+| `ninguno` | Ninguna (`None`). |
+| `basicos` (por defecto) | `titulo`, `creado`, `modificado`, `idioma`. |
+| `completos` | Las anteriores más `autor`, `ultimo_autor`, `empresa`, `remitente`. |
+
+Las fechas salen en formato ISO 8601. Se eliminan los caracteres de control, se normalizan los
+espacios y se corta cada valor a 300 caracteres. Se omiten los valores vacíos y las fechas
+inválidas. Si no queda ninguna clave, el resultado es `None` (`null` en JSON).
+
+**Datos personales**. Solo `completos` incluye los cuatro campos adicionales y el autor de cada
+comentario DOCX cuando está disponible.
+
+El manifiesto guarda el modo en la clave raíz `metadatos` y los valores en la clave `metadatos`
+de cada entrada. Cambiar de modo obliga a reconvertir incluso los archivos sin cambios.
 
 ### Carpetas
 
@@ -180,15 +203,26 @@ m = convertir_carpeta(Path("origen"), Path("destino"), procesos=2)
 ```
 
 Escribe `destino/<ruta>.md` para los archivos `ok` y `parcial`, y `destino/manifiesto.json`
-(versión, los `limites` de la corrida y, por archivo: `sha256`, `estado`, `avisos`, `md`). Es idempotente: no reconvierte lo que
-mantiene sha-256 y versión, salvo lo que dependía de algo que faltaba o falló por el entorno
-(`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`, `arranque_fallido`, `sin_espacio_temporal`,
-`escritura_fallida`), que se reintenta. Una entrada `rechazado` también se reintenta si los `limites`
+con la versión, los `limites` y el modo de metadatos. Cada entrada lleva `sha256`, `estado`,
+`avisos`, `md` y `metadatos`. Si coinciden el SHA-256, la versión y el modo, se reutiliza el
+Markdown existente salvo con `ocr_imagenes_incompleto`, incluso en un adjunto. Sin Markdown se reintentan los fallos
+del entorno (`requiere_libreoffice`, `requiere_7zip`, `ocr_no_disponible`, `arranque_fallido`,
+`sin_espacio_temporal`, `escritura_fallida`). Se reintenta un `rechazado` si los `limites`
 difieren de la corrida anterior (o el manifiesto no los trae). Si la carpeta temporal del sistema es
 `origen` o está dentro, los comprimidos se extraen en una carpeta nueva `destino/.docintake-tmp-*`, que se borra al final. Nunca sigue enlaces simbólicos ni, en Windows, junctions ni otros
 reparse points que redirigen a otro nombre (`enlace_simbolico`). No toca `origen` y los nombres
 raros (`../`, 200 caracteres, tildes) siempre quedan dentro de `destino`. Devuelve un `Manifiesto`
 (alias de tipo de ese `dict`).
+
+`convertir_carpeta` y `convertir_comprimido` aceptan `progreso=`, un invocable con `(hechos,
+total)`. Se llama una vez al conocer los trabajos nuevos (`total` sube, también cuando aparecen los
+archivos de un comprimido) y una por trabajo terminado (`hechos` sube en 1), siempre desde el hilo
+que llama. Sin trabajos no hay llamadas.
+
+Cuentan los archivos que pasan por la conversión, también los reutilizados; un comprimido
+reutilizado cuenta como uno, no por los archivos que trae. Si `progreso` lanza una excepción, la
+corrida se cancela y no se escribe el manifiesto. Algo que no sea `None` ni invocable: `TypeError`
+antes de tocar `destino`.
 
 ### Comprimidos
 
@@ -199,7 +233,8 @@ m = convertir_comprimido(Path("bases.zip"), Path("out"), procesos=2)
 ```
 
 Expande el comprimido en una carpeta temporal privada y convierte su contenido como `convertir_carpeta`:
-escribe `out/manifiesto.json` (versión y, por ruta interna: `sha256`, `estado`, `avisos`, `md`).
+escribe `out/manifiesto.json` con una entrada por ruta interna
+(`sha256`, `estado`, `avisos`, `md`, `metadatos`).
 Las claves son las rutas internas del comprimido. Si el comprimido no se puede abrir, el manifiesto
 trae una sola entrada (el nombre del archivo) con su estado y aviso. Lanza `ValueError` si el origen
 no es zip, rar ni 7z, o si supera `comprimido_entrada_bytes`. Necesita la guarda
@@ -227,6 +262,13 @@ la carpeta actual). Instalación: Windows `winget install 7zip.7zip`; macOS `bre
 Debian/Ubuntu `sudo apt-get install 7zip 7zip-rar` (en Debian `7zip-rar` está en la sección non-free;
 sin él, los .rar no abren).
 
+`.tar`, `.tar.gz`/`.tgz` y `.tar.bz2`/`.tbz2` se expanden como zip (sin 7-Zip). Un `.gz` o `.bz2`
+con un solo archivo se expande a ese archivo (con el nombre del comprimido sin su último sufijo).
+Mismas reglas
+de seguridad que zip: enlaces, archivos especiales, rutas absolutas o `..` rechazan el comprimido
+entero (`rechazado` + `enlace_en_comprimido` o `ruta_insegura`); descompresión sobre
+`comprimido_bytes` → `rechazado` + `comprimido_demasiado_grande`.
+
 Todo corre en el proceso hijo aislado, con el tope de tiempo. Nunca se pide contraseña: un comprimido
 cifrado sale `rechazado` + `cifrado`.
 
@@ -242,8 +284,17 @@ antes de la revisión posterior; lo acotan el plazo de tiempo, la carpeta tempor
 revisión. Costo de disco: hasta `comprimido_bytes` (2 GiB) de temporal por comprimido y por proceso
 en paralelo.
 
-Comprimidos en varios volúmenes (`.part1.rar`, `.7z.001`, zip partido) salen `no_soportado` +
-`comprimido_por_volumenes`. `.tar`, `.gz`, `.bz2` no se soportan.
+Comprimidos en varios volúmenes en `convertir_carpeta`: los juegos `nombre.7z.001`, `nombre.7z.002`,
+... y `nombre.part1.rar`, `nombre.part2.rar`, ... de una misma carpeta se extraen juntos con 7-Zip.
+La parte 1 lleva el resultado del comprimido (`comprimido_expandido` si va bien); las partes
+2..n aparecen en el manifiesto con `volumen_de_comprimido` y el estado del grupo (ok solo si el
+conjunto se extrajo completo; si no, el estado de la parte 1 y su aviso de fallo). Una parte que
+falta → parte 1 `no_soportado` + `volumen_faltante`. Más partes que `comprimido_archivos` →
+`no_soportado` + `demasiados_volumenes`. ZIP partido (`.zip.001`, `.z01`) no se soporta.
+Al pasar solo la primera parte a `convertir()`, el resultado es `no_soportado` con
+`comprimido_por_volumenes` para un 7z con nombre terminado en `.7z.001` o `es_comprimido` para
+un RAR con nombre terminado en `.part1.rar`. Con 7-Zip, `convertir_comprimido()` puede devolver
+`rechazado` con `comprimido_corrupto` al abrir solo la primera parte de un 7z dividido.
 
 | Caso | Resultado |
 |---|---|
@@ -253,7 +304,8 @@ Comprimidos en varios volúmenes (`.part1.rar`, `.7z.001`, zip partido) salen `n
 | cifrado | `rechazado` + `cifrado`. |
 | ruta insegura o enlace | `rechazado` + `ruta_insegura` o `enlace_en_comprimido`. |
 | demasiado grande o demasiados archivos | `rechazado` + `comprimido_demasiado_grande` o `demasiados_archivos`. |
-| por volúmenes | `no_soportado` + `comprimido_por_volumenes`. |
+| varios volúmenes (`.7z.001` / `.part1.rar`) | Parte 1 `ok` + `comprimido_expandido` (o fallo); partes 2..n `volumen_de_comprimido` con estado del grupo. |
+| zip partido | `no_soportado` + `comprimido_por_volumenes`. |
 | nombres que chocan (solo mayúsculas) | La primera gana; la otra `no_soportado` + `nombre_duplicado`. |
 
 ### Render de páginas
@@ -270,6 +322,59 @@ except RenderFallido as e:
 Para las páginas que el texto no cubre (planos, escaneos). El mal uso (`dpi` fuera de 1..300,
 páginas vacías o inexistentes) lanza `ValueError`.
 
+### Títulos en PDF y bloques de DOCX
+
+En PDF se buscan primero los títulos de los marcadores en el texto. Si ninguno coincide o no hay
+marcadores, se usa el tamaño de letra. Una línea corta puede recibir `##` a partir de 1,25 veces
+la mediana del documento y `#` a partir de 1,6 veces. Los bloques siguen siendo `pagina:<n>`.
+
+En DOCX, tras el bloque opcional `encabezado`, cada título de nivel 1 o 2 abre una sección
+(`seccion:<n>`).
+El texto anterior al primer título forma su propio bloque. Siguen `Notas:` (`notas`),
+`Comentarios:` (`comentarios`) y `pie`, si los hay. El control de cambios se presenta como
+aceptado (se conservan las inserciones y se omiten las eliminaciones) con el aviso
+`cambios_sin_aceptar`.
+
+En DOCX las notas al pie usan [1], [2], ... y las notas al final usan [i], [ii], ... en series independientes.
+En ODT los comentarios aparecen bajo `Comentarios:` al final del texto. Solo `completos` incluye
+el autor. Se omiten las fechas de los comentarios.
+
+### OCR de imágenes incrustadas
+
+En DOCX, HTML, PPTX, ODT y ODP el texto leído aparece como `> [imagen <n>] <texto>`. En una tabla
+queda en la misma celda como `[imagen <n>] <texto>`. Con menos de 20 caracteres alfanuméricos
+queda `[imagen]` en los bloques conservados. No se leen EMF, WMF ni SVG.
+
+`Limites(imagenes_ocr=50)` limita el OCR a las primeras 50 imágenes por documento por defecto.
+Con `0` se desactiva. Si se agota el plazo del OCR y hay texto, el resultado es `parcial` con
+`ocr_imagenes_incompleto`. `convertir_carpeta` reintenta la conversión en la siguiente corrida.
+
+PPTX y ODP incluyen `[imagen]` en Markdown para las imágenes sin leer. PPTX también indica
+la cantidad sin leer con `imagenes_no_extraidas:<n>`.
+En PPTX, `contenido_no_extraido:[...]` indica gráficos o SmartArt sin extraer, o imágenes sin
+leer que cubren al menos la mitad de una diapositiva con texto.
+
+### Otros formatos
+
+El texto plano (`.txt`, `.md`, `.log` y texto sin extensión) es tipo `texto` y pasa al Markdown tal
+cual. `.json` y `.xml` (tipos `json`, `xml`) van en un bloque de código cercado. Otros archivos de
+texto conservan su propio tipo (`csv`, `eml`, `html`).
+
+RTF (tipo `rtf`) se convierte a texto plano; las imágenes incrustadas no se extraen. Un RTF sin
+texto sale `no_soportado` + `sin_texto`.
+
+OpenDocument (tipos `odt`, `ods`, `odp`): en `.odt`, párrafos, títulos, listas y tablas; en `.ods`,
+las hojas como tablas, con el mismo tope `filas_hoja` y los avisos `filas_truncadas:<hoja>` /
+`columnas_truncadas:<hoja>` que XLSX; en `.odp`, las diapositivas con sus notas del orador. Su XML
+se lee con `defusedxml`. No se expanden como comprimidos zip.
+
+El `.msg` de Outlook (tipo `msg`) se convierte como un `.eml`: el mismo bloque de encabezados
+(`De`, `Para`, `Fecha`, `Asunto`), el cuerpo (texto plano, HTML o RTF comprimido), los adjuntos
+convertidos como los de un `.eml` y los mensajes incrustados contados en `anidacion`; rigen los
+mismos límites `adjuntos` y `anidacion`. Un mensaje S/MIME entrega solo los encabezados: `parcial`
++ `cifrado`. Un `.msg` ilegible sale `no_soportado` + `msg_ilegible`. Un `.msg` adjunto a un `.eml`
+también se convierte como mensaje.
+
 ### Archivos Office antiguos
 
 `.doc`, `.xls` y `.ppt` (el formato binario anterior a 2007, detectado como `ole`), y sus plantillas
@@ -285,7 +390,7 @@ carpeta privada de trabajo y dentro del mismo tope de tiempo. Ese perfil apaga l
 |---|---|
 | LibreOffice instalado | El estado del archivo convertido, más `convertido_con_libreoffice`. |
 | No se encuentra LibreOffice | `no_soportado` + `requiere_libreoffice`. |
-| Otra extensión (p. ej. `.msg`) | `no_soportado` + `ole_no_reconocido`. |
+| Otra extensión (p. ej. `.pub`) | `no_soportado` + `ole_no_reconocido`. |
 | LibreOffice no produjo nada | `no_soportado` + `conversion_fallida`. |
 
 ### Conversores propios
@@ -312,8 +417,10 @@ if __name__ == "__main__":
 (no lambda ni función anidada): corre en el hijo aislado con los mismos topes que los conversores
 internos. `extensiones` (cada una empieza con "." y tiene al menos 2 caracteres) y `firma` (2 a 64
 bytes del inicio del archivo) sirven para tipos nuevos. Orden de detección: firmas registradas, luego
-la detección interna, luego extensiones registradas (estas también ganan sobre un zip genérico: así
-`.odt` o `.epub` pueden tener su propio conversor). Registrar un tipo que ya existe lanza `ValueError`
+la detección interna y luego las extensiones registradas. Estas tienen prioridad sobre un zip
+genérico como `.epub` y sobre la detección final de texto, JSON o XML. Para sustituir un conversor
+identificado por contenido, usa por ejemplo `registrar("odt", fn, reemplazar=True)`.
+Registrar un tipo que ya existe lanza `ValueError`
 salvo `reemplazar=True`; reemplazar un tipo interno no acepta extensiones ni firma. Errores de uso:
 `ValueError` o `TypeError`.
 
@@ -326,6 +433,38 @@ El registro hecho dentro de la guarda `__main__` llega a los procesos de `conver
 
 Estabilidad: cambiar la firma de `registrar` o los campos de `Conversion`/`Contexto` será un cambio
 incompatible (versión mayor).
+
+### Troceado para RAG
+
+`trocear(fuente, *, max_caracteres=2000, solape=200)` devuelve una tupla de `Trozo(indice, texto,
+refs, inicio, fin)`; ambos se importan de `docintake`. `fuente` es un `Resultado` o el texto de un
+`.md` escrito por `convertir_carpeta`: de ese texto lee los marcadores `<!-- docintake: ... -->` y
+devuelve las refs con su forma original (`pagina=1` -> `pagina:1`).
+
+```python
+from docintake import convertir, trocear
+
+resultado = convertir("informe.pdf")
+for trozo in trocear(resultado, max_caracteres=1500, solape=150):
+    print(trozo.indice, trozo.refs, len(trozo.texto))
+```
+
+Corta, en orden de preferencia, en un límite de bloque, un título, un párrafo, una oración, un
+espacio y, si no hay nada, a la fuerza. `inicio` y `fin` son el tramo del Markdown de origen, con
+marcadores. `texto` es ese tramo sin los marcadores (no deben llegar a los embeddings) y, en una
+tabla partida, con el encabezado delante: por eso `texto` no siempre es `markdown[inicio:fin]`.
+`refs`: los bloques que toca el trozo, en orden y sin repetir.
+
+Una tabla que cabe no se parte. Si no cabe, se parte por filas y cada trozo repite el encabezado y la
+fila separadora (cuentan en el máximo), salvo que pasen de `max_caracteres // 2` o que con ellos no
+quepa la fila. Una fila que cabe en un trozo no se corta.
+
+`solape` se cuenta sobre el Markdown de origen y empieza en una palabra; no hay solape alrededor de
+una tabla. Debe ser como mucho `max_caracteres // 2`; si no, o si un valor no es entero,
+`ValueError`. Otra cosa que no sea `Resultado` o `str`: `TypeError`.
+
+Cuenta caracteres, no tokens: el tamaño lo elige quien llama según su modelo. Es determinista y no
+calcula embeddings.
 
 ## Línea de comandos
 
@@ -353,6 +492,76 @@ estado, ruta y avisos. `--json` imprime el `Resultado` sin el Markdown (archivo)
 `python -m docintake doctor` informa además LibreOffice y 7-Zip (`[optional]` si faltan, con el
 comando para instalarlos); no cambian el código de salida, que sigue dependiendo solo del OCR.
 
+`python -m docintake convertir` con una carpeta o un comprimido muestra el avance como
+`[hechos/total]` en stderr cuando stderr es una terminal; `--silencioso` lo oculta.
+
+`python -m docintake trocear <archivo.md> [--max-caracteres N] [--solape N] [--json]`: sin
+`--json`, una línea por trozo, `<indice>  <inicio>-<fin>  <refs>`, sin el texto del documento; con
+`--json`, una lista de objetos `indice`, `texto`, `refs`, `inicio`, `fin`. Lee UTF-8 con o sin BOM;
+las posiciones son las del texto sin BOM. Sale con 0, con 1 si no puede leer el archivo o no es
+UTF-8, y con 64 si el archivo no existe o los números no sirven.
+
+Toda salida `--json` va en ASCII: lo que no es ASCII sale como `\uXXXX`, así el JSON es válido en
+cualquier codificación de consola.
+
+## Servidor MCP
+
+```
+pip install "docintake[mcp]"
+```
+
+```
+python -m docintake mcp --leer <carpeta> [--leer <carpeta> ...] [--escribir <carpeta> ...]
+```
+
+Servidor MCP por stdio. `--leer` (carpetas que puede leer) es obligatorio y repetible; `--escribir`
+(carpetas donde puede escribir) es opcional y repetible. Las carpetas deben existir, y una carpeta
+`--escribir` no puede ser igual a una `--leer`, estar dentro de ella ni contenerla.
+
+Herramientas:
+
+- `convertir(ruta)`: un archivo. Devuelve `documento` (Markdown ya envuelto con `como_dato`),
+  `estado` y `avisos`.
+- `convertir_carpeta(origen, destino)` y `convertir_comprimido(origen, destino)`: escriben los `.md`
+  y `manifiesto.json` en `destino`; no devuelven el Markdown. Devuelven `destino`, `manifiesto`
+  (ruta del manifiesto), `total`, `estados` (cuántos archivos hay por estado), `problemas` (hasta
+  100 entradas con `ruta`, `estado` y `avisos`, ordenadas por ruta; entra todo estado distinto de
+  `ok`, también `parcial`) y `problemas_omitidos` (cuántas quedaron fuera).
+- `doctor()`: el diagnóstico del OCR, LibreOffice y 7-Zip en JSON (como
+  `python -m docintake doctor --json`).
+
+Las rutas que reciben las herramientas deben ser absolutas, y los enlaces simbólicos se resuelven
+antes de comprobarlas: `ruta` y `origen` deben quedar dentro de una carpeta `--leer`, y `destino`
+dentro de una `--escribir`. Sin `--escribir` solo sirven `convertir` y `doctor` (las otras dos
+responden con error).
+
+Las llamadas se ejecutan de a una, y una llamada que el cliente cancela o abandona por tiempo
+sigue corriendo hasta terminar y mientras tanto retiene el candado, así que las siguientes
+esperan. Los rechazos (ruta no permitida, entrada no válida) llegan como error de herramienta, con
+el mensaje en inglés. Los errores del sistema de archivos llegan como `file system error:` seguido
+de la descripción del sistema operativo, sin la ruta.
+
+Si el Markdown de `convertir` pasa de 200 000 caracteres, se corta a ese largo (antes de envolverlo)
+y se agrega el aviso `respuesta_truncada`. El `estado` no cambia, así que hay que mirar `avisos`.
+
+Códigos de salida al arrancar: 64 si el uso es incorrecto o las carpetas no son válidas; 1 si falta
+el extra (imprime
+`python -m docintake: error: the MCP server needs the extra: pip install "docintake[mcp]"`).
+
+Ejemplo de configuración de un cliente MCP (`python` debe ser el intérprete donde se instaló el
+extra):
+
+```json
+{
+  "mcpServers": {
+    "docintake": {
+      "command": "python",
+      "args": ["-m", "docintake", "mcp", "--leer", "/srv/docs", "--escribir", "/srv/markdown"]
+    }
+  }
+}
+```
+
 ## Estados
 
 | Estado | Qué garantiza |
@@ -366,7 +575,7 @@ comando para instalarlos); no cambian el código de salida, que sigue dependiend
 Solo `ok` y `parcial` traen Markdown: nunca hay entregas a medias en los demás estados.
 
 Cómo leer `parcial`: el Markdown sirve, pero algo quedó fuera, y los avisos dicen qué.
-`imagenes_no_extraidas:2` quiere decir que dos imágenes quedaron como `[imagen]`;
+`imagenes_no_extraidas:2` quiere decir que dos imágenes quedaron sin leer;
 `paginas_sin_texto:[3,4]`, que esas páginas necesitan OCR o `renderizar_paginas`;
 `filas_truncadas:<hoja>`, que la hoja se cortó. Revise `r.avisos` (o la línea que imprime la línea
 de comandos) antes de dar por completo un archivo `parcial`.
@@ -394,9 +603,15 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `columnas_truncadas:<hoja>` | La hoja se recortó por columnas. |
 | `formulas_sin_valor:<hoja>` | Fórmulas sin valor calculado guardado en el archivo. |
 | `diapositivas_sin_texto:[...]` | Diapositivas sin texto. |
-| `contenido_no_extraido:[...]` | Diapositivas con contenido que no se extrae (gráficos, SmartArt, o una imagen que cubre al menos la mitad de la lámina junto a texto). |
+| `contenido_no_extraido:[...]` | Diapositivas PPTX con contenido sin extraer. |
 | `contenido_no_extraido:<hoja>` | XLSX: hoja que no tiene celdas (p. ej. una hoja de gráfico); se omite y el libro sale `parcial`. |
-| `imagenes_no_extraidas:<n>` | DOCX/HTML con `n` imágenes incrustadas: el Markdown lleva `[imagen]` en su lugar (nunca base64). Solo imágenes: `requiere_ocr`; con texto: `parcial`. |
+| `imagenes_no_extraidas:<n>` | Imágenes sin leer. Una presentación puede seguir en `ok`. |
+| `ocr_imagenes:[...]` | Imágenes con texto recuperado por OCR, numeradas desde 1. |
+| `ocr_imagenes_incompleto` | Se agotó el tiempo para completar el OCR de imágenes. |
+| `cambios_sin_aceptar` | DOCX con cambios pendientes, tratados como aceptados. |
+| `parte_ilegible` | Se omitió una parte auxiliar del DOCX ilegible o demasiado grande. |
+| `docx_ilegible` | No se pudo leer el DOCX (`no_soportado`). |
+| `titulos_no_disponibles` | Falló la medición de fuentes del PDF. Se conserva el texto. |
 | `sin_espacio_temporal` | No se pudo crear el directorio de trabajo (disco lleno o sin permisos): `rechazado`. |
 | `cuerpo_html_fallido` | No se pudo convertir el cuerpo HTML de un correo. |
 | `adjunto_<estado>:<n>` | El adjunto `n` de un correo salió con ese estado. |
@@ -418,7 +633,7 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `es_comprimido` | `convertir` sobre un comprimido: `no_soportado`. |
 | `comprimido_expandido` | Comprimido expandido correctamente: `ok`. |
 | `requiere_7zip` | .rar o .7z y no se encuentra 7-Zip: `no_soportado`. |
-| `cifrado` | Comprimido cifrado: `rechazado`. |
+| `cifrado` | Comprimido cifrado: `rechazado`. `.msg` S/MIME: solo encabezados, `parcial`. |
 | `ruta_insegura` | Ruta insegura en el listado del comprimido: `rechazado`. |
 | `enlace_en_comprimido` | Enlace simbólico/duro o dispositivo en el comprimido: `rechazado`. |
 | `comprimido_demasiado_grande` | Total declarado o real supera `comprimido_bytes`, o el comprimido supera `comprimido_entrada_bytes`: `rechazado`. |
@@ -427,6 +642,14 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `comprimido_por_volumenes` | Comprimido por volúmenes: `no_soportado`. |
 | `nombre_duplicado` | Entrada interna cuyo nombre solo difiere en mayúsculas: `no_soportado`. |
 | `no_extraido` | Entrada interna listada que 7-Zip no escribió: `no_soportado`. |
+| `msg_ilegible` | Un `.msg` cuya estructura no se puede leer: `no_soportado`. |
+| `cuerpo_no_extraido` | No se pudo extraer el cuerpo de un `.msg` (p. ej. un cuerpo RTF comprimido corrupto): `parcial`. |
+| `xml_invalido` | Un archivo OpenDocument con XML inválido o inseguro: `no_soportado`. |
+| `sin_content_xml` | Paquete OpenDocument sin `content.xml` (`no_soportado`). |
+| `volumen_de_comprimido` | Parte 2..n de un comprimido en varios volúmenes, con el estado del juego completo. |
+| `volumen_faltante` | Falta una parte de un comprimido en varios volúmenes: parte 1 `no_soportado`. |
+| `demasiados_volumenes` | Más volúmenes que `comprimido_archivos`: parte 1 `no_soportado`. |
+| `respuesta_truncada` | MCP `convertir`: Markdown cortado a 200 000 caracteres. |
 
 ## Límites
 
@@ -445,6 +668,7 @@ mayores lanzan `ValueError`.
 | `comprimido_entrada_bytes` | 500 MiB |
 | `comprimido_bytes` | 2 GiB |
 | `comprimido_archivos` | 5 000 |
+| `imagenes_ocr` | 50 (0 desactiva el OCR de imágenes incrustadas) |
 
 Si `convertir` recibe un `Path` y el archivo supera `archivo_bytes`, se rechaza con un `stat`, sin
 leerlo: `procedencia.sha256` queda en `""`.
@@ -514,10 +738,27 @@ el contenido se neutralizan (su `<` pasa a `&lt;`), también si traen caracteres
 de ancho completo o mayúsculas, y los valores de los atributos se escapan. No sustituye las demás
 defensas: no dé herramientas con efectos laterales al agente que lee documentos.
 
-Otras garantías: sin red; los logs y errores nunca llevan texto del documento ni nombres de archivo
-completos (solo sha-256, tipo, bytes, páginas, duración, estado y códigos de aviso); las
+Un trozo también es dato no confiable. Para dárselo a un modelo, envuélvalo igual que un resultado:
+
+```python
+from dataclasses import replace
+from docintake import como_dato
+
+dato = como_dato(replace(resultado, markdown=trozo.texto, bloques=()))
+```
+
+Otras garantías: sin red; los logs de la biblioteca nunca llevan texto del documento ni nombres de
+archivo completos (solo sha-256, tipo, bytes, páginas, duración, estado y códigos de aviso). Las
+excepciones como `OSError`, la salida y los mensajes de error de la CLI y los errores de herramienta
+MCP descritos más abajo sí nombran las rutas recibidas, nunca texto del documento. Las
 contraseñas nunca van por argv, entorno ni logs; `markitdown` corre con los plugins desactivados,
 solo desde bytes y nunca desde una URL.
+
+Por MCP, el texto que devuelve `convertir` ya llega envuelto con `como_dato`; los `.md` que
+escriben las herramientas de carpeta no van envueltos. La `ruta` de cada entrada de `problemas` es
+un nombre de archivo de terceros: se escapan sus caracteres de control, pero no va envuelta con
+`como_dato`, así que también se trata como dato. Los errores de herramienta pueden repetir la ruta
+que envió el agente; no van a los logs (el registro del SDK de MCP se silencia al servir).
 
 ## Desarrollo
 

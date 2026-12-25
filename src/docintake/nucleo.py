@@ -14,6 +14,7 @@ from pathlib import Path
 from docintake import registro
 from docintake.aislamiento import MEMORIA_POR_DEFECTO, Falla, ejecutar_aislado, verificar_guarda
 from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
+from docintake.metadatos import aplicar, Modo, validar_modo
 from docintake.zipguard import revisar_zip
 from docintake.tipos import Bloque, Estado, Limites, Procedencia, Resultado, Tramo
 
@@ -21,10 +22,13 @@ _log = logging.getLogger("docintake")
 
 _EXTENSIONES = {
     ".pdf": "pdf", ".docx": "docx", ".xlsx": "xlsx", ".pptx": "pptx", ".eml": "eml",
-    ".html": "html", ".htm": "html", ".csv": "csv",
+    ".html": "html", ".htm": "html", ".csv": "csv", ".rtf": "rtf",
+    ".odt": "odt", ".ods": "ods", ".odp": "odp",
+    ".txt": "texto", ".md": "texto", ".log": "texto", ".json": "json", ".xml": "xml",
     ".png": "imagen", ".jpg": "imagen", ".jpeg": "imagen", ".tif": "imagen", ".tiff": "imagen",
-    ".doc": "ole", ".xls": "ole", ".ppt": "ole",
-    ".zip": "zip", ".rar": "rar", ".7z": "7z",
+    ".doc": "ole", ".xls": "ole", ".ppt": "ole", ".msg": "msg",
+    ".zip": "zip", ".rar": "rar", ".7z": "7z", ".tar": "tar",
+    ".gz": "gz", ".tgz": "gz", ".bz2": "bz2", ".tbz2": "bz2",
 }  # fmt: skip
 
 _FALLAS = {
@@ -77,6 +81,7 @@ def convertir(
     *,
     limites: Limites | None = None,
     contrasena: str | None = None,
+    metadatos: Modo = "basicos",
 ) -> Resultado:
     """Convierte un documento a Markdown con procedencia. Los problemas del documento salen
     como `estado`; solo el mal uso de los argumentos lanza excepcion.
@@ -92,42 +97,47 @@ def convertir(
         raise TypeError("datos debe ser bytes o Path")
     if contrasena is not None and not isinstance(contrasena, str):
         raise TypeError("contrasena debe ser str")
+    validar_modo(metadatos)
     limites = limites or Limites()
     inicio = time.monotonic()
 
     if isinstance(datos, Path):
         tamano = datos.stat().st_size
         with datos.open("rb") as f:
-            cabecera = f.read(8)  # solo la firma: decide el tope sin leer el archivo
+            cabecera = f.read(512)  # solo la firma: decide el tope sin leer el archivo
         if tamano > _tope_entrada(cabecera, limites):
             # Sin leerlo: ni hash ni contenido; el sha-256 queda vacio.
             return _final(nombre, "", "desconocido", tamano, inicio,
-                          "rechazado", ["archivo_grande"])  # fmt: skip
+                          "rechazado", ["archivo_grande"], metadatos=metadatos)  # fmt: skip
         contenido = datos.read_bytes()
     else:
         contenido = datos
     sha = hashlib.sha256(contenido).hexdigest()
-    if len(contenido) > _tope_entrada(contenido[:8], limites):
+    if len(contenido) > _tope_entrada(contenido[:512], limites):
         return _final(nombre, sha, "desconocido", len(contenido), inicio,
-                      "rechazado", ["archivo_grande"])  # fmt: skip
+                      "rechazado", ["archivo_grande"], metadatos=metadatos)  # fmt: skip
 
     ext = os.path.splitext(nombre)[1].lower()
     tipo = detectar_tipo(contenido, ext)
     if tipo not in COMPRIMIDOS and len(contenido) > limites.archivo_bytes:
         # El tope mayor de la firma PK solo vale para un zip de verdad, no para un .docx.
         return _final(nombre, sha, tipo, len(contenido), inicio,
-                      "rechazado", ["archivo_grande"])  # fmt: skip
+                      "rechazado", ["archivo_grande"], metadatos=metadatos)  # fmt: skip
     avisos: list[str] = []
     esperado = _EXTENSIONES.get(ext) or registro._EXTENSIONES_REGISTRADAS.get(ext)
-    if esperado is not None and esperado != tipo:
+    compatibles = {esperado, tipo} in ({"msg", "ole"}, {"texto", "csv"})
+    if esperado is not None and esperado != tipo and not compatibles:
         avisos.append("extension_no_coincide")
 
+    if tipo == "7z" and nombre.lower().endswith(".7z.001"):
+        return _final(nombre, sha, tipo, len(contenido), inicio,
+                      "no_soportado", [*avisos, "comprimido_por_volumenes"], metadatos=metadatos)
     if tipo in COMPRIMIDOS:
         return _final(nombre, sha, tipo, len(contenido), inicio,
-                      "no_soportado", [*avisos, "es_comprimido"])  # fmt: skip
+                      "no_soportado", [*avisos, "es_comprimido"], metadatos=metadatos)  # fmt: skip
     if tipo == "zip_volumenes":
         return _final(nombre, sha, tipo, len(contenido), inicio,
-                      "no_soportado", [*avisos, "comprimido_por_volumenes"])  # fmt: skip
+                      "no_soportado", [*avisos, "comprimido_por_volumenes"], metadatos=metadatos)
 
     if (
         tipo == "desconocido"
@@ -136,11 +146,12 @@ def convertir(
     ):
         # Zip que de verdad no se puede abrir (truncado o corrupto).
         return _final(nombre, sha, tipo, len(contenido), inicio,
-                      "no_soportado", [*avisos, "zip_corrupto"])  # fmt: skip
+                      "no_soportado", [*avisos, "zip_corrupto"], metadatos=metadatos)  # fmt: skip
     fn = registro.obtener(tipo)
     if fn is None:  # ole, desconocido o sin conversor todavia
         sin_conversor = "requiere_ocr" if tipo == "imagen" else "no_soportado"
-        return _final(nombre, sha, tipo, len(contenido), inicio, sin_conversor, avisos)
+        return _final(nombre, sha, tipo, len(contenido), inicio, sin_conversor, avisos,
+                      metadatos=metadatos)
 
     # directorio de trabajo privado (0700) del padre; el hijo escribe ahi sus copias y el
     # padre lo borra aunque el hijo muera a SIGKILL. La contrasena viaja solo por los argumentos.
@@ -148,7 +159,7 @@ def convertir(
         trabajo = tempfile.mkdtemp(prefix="docintake-")
     except OSError:  # disco lleno o sin permisos
         return _final(nombre, sha, tipo, len(contenido), inicio,
-                      "rechazado", [*avisos, "sin_espacio_temporal"])  # fmt: skip
+                      "rechazado", [*avisos, "sin_espacio_temporal"], metadatos=metadatos)  # fmt: skip
     try:
         contexto = registro.Contexto(
             limites=limites,
@@ -159,8 +170,11 @@ def convertir(
             _registro=dict(registro._CONVERSORES),
             # Los adjuntos (eml) se detectan en el hijo, donde no estan las firmas ni extensiones
             # registradas en el padre: viajan con el contexto.
-            _extra={"deteccion": {"firmas": dict(registro._FIRMAS),
-                                  "extensiones": dict(registro._EXTENSIONES_REGISTRADAS)}},
+            _extra={
+                "deteccion": {"firmas": dict(registro._FIRMAS),
+                              "extensiones": dict(registro._EXTENSIONES_REGISTRADAS)},
+                "metadatos": metadatos,
+            },
         )
         salida = ejecutar_aislado(
             fn, contenido, contexto,
@@ -170,20 +184,24 @@ def convertir(
         shutil.rmtree(trabajo, ignore_errors=True)
     if isinstance(salida, Falla):
         estado, codigo = _FALLAS.get(salida.codigo, ("no_soportado", "conversion_fallida"))
-        return _final(nombre, sha, tipo, len(contenido), inicio, estado, [*avisos, codigo])
+        return _final(nombre, sha, tipo, len(contenido), inicio, estado, [*avisos, codigo],
+                      metadatos=metadatos)
     avisos.extend(salida.avisos)
     markdown, bloques = armar_markdown(salida.tramos)
     if salida.estado in ("ok", "parcial") and not any(t.texto.strip() for t in salida.tramos):
         return _final(nombre, sha, tipo, len(contenido), inicio, "no_soportado",
-                      [*avisos, "sin_texto"], salida.paginas, salida.hojas)  # fmt: skip
+                      [*avisos, "sin_texto"], salida.paginas, salida.hojas,
+                      metadatos=metadatos, metadatos_crudos=salida.metadatos)  # fmt: skip
     return _final(nombre, sha, tipo, len(contenido), inicio, salida.estado, avisos,
-                  salida.paginas, salida.hojas, markdown, bloques)  # fmt: skip
+                  salida.paginas, salida.hojas, markdown, bloques,
+                  metadatos=metadatos, metadatos_crudos=salida.metadatos)  # fmt: skip
 
 
 def _final(
     nombre: str, sha: str, tipo: str, tamano: int, inicio: float, estado: Estado,
     avisos: list[str], paginas: int | None = None, hojas: tuple[str, ...] | None = None,
-    markdown: str = "", bloques: tuple[Bloque, ...] = (),
+    markdown: str = "", bloques: tuple[Bloque, ...] = (), metadatos: Modo = "basicos",
+    metadatos_crudos: dict | None = None,
 ) -> Resultado:  # fmt: skip
     from docintake import __version__
 
@@ -196,7 +214,8 @@ def _final(
     return Resultado(
         estado=estado,
         markdown=markdown,
-        procedencia=Procedencia(nombre, sha, tipo, tamano, paginas, hojas, __version__),
+        procedencia=Procedencia(nombre, sha, tipo, tamano, paginas, hojas, __version__,
+                                aplicar(metadatos_crudos, metadatos)),
         bloques=bloques,
         avisos=tuple(avisos),
     )

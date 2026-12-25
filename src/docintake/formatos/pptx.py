@@ -3,14 +3,19 @@
 Titulo primero, luego el resto de las formas en el orden de la diapositiva (grupos de forma
 recorridos de forma recursiva), tablas en Markdown y las notas bajo `Notas:`. No sigue enlaces
 ni relaciones externas: python-pptx solo lee el paquete local y nunca las descarga.
-Corre en el hijo aislado; nunca registra texto del documento.
+Las imagenes incrustadas se marcan con un marcador unico y se leen por OCR mediante
+`docintake.formatos.incrustadas`; `reemplazar` sustituye cada marcador por su cita o por
+`[imagen]` cuando no se pudo leer. Corre en el hijo aislado; nunca registra texto del documento.
 """
 
 from __future__ import annotations
 
 import io
+import uuid
 
+from docintake.formatos import incrustadas
 from docintake.formatos.tablas import tabla_markdown
+from docintake.metadatos import de_ooxml
 from docintake.registro import Contexto, Conversion, registrar
 from docintake.tipos import Tramo
 from docintake.zipguard import revisar_zip
@@ -63,9 +68,8 @@ def _grafico(chart) -> str:
     return f"{titulo}\n\n{tabla}" if titulo else tabla
 
 
-def _diapositiva(slide, area: float = 0.0) -> tuple[str, bool, bool]:
-    """(Markdown de la diapositiva, tiene_imagen, tiene_contenido_no_extraido). Imagenes que
-    cubren >= 50 % de la lamina junto a texto cuentan como contenido no extraido."""
+def _diapositiva(slide, marcador: str, imagenes: list[bytes], tope: int) -> tuple[str, bool, dict[int, int]]:
+    """Markdown, graficos perdidos y superficie por indice global de imagen."""
     from pptx.shapes.graphfrm import GraphicFrame
 
     titulo = slide.shapes.title
@@ -73,13 +77,17 @@ def _diapositiva(slide, area: float = 0.0) -> tuple[str, bool, bool]:
     if titulo is not None:
         formas.sort(key=lambda f: f.shape_id != titulo.shape_id)  # estable: titulo primero
     partes: list[str] = []
-    imagen = False
     no_extraido = False
-    cubierto = 0.0
+    superficies = {}
     for f in formas:
         if _es_imagen(f):
-            imagen = True
-            cubierto += max(f.width or 0, 0) * max(f.height or 0, 0)
+            try:
+                blob = f.image.blob if len(imagenes) < tope else b""
+            except Exception:  # noqa: BLE001 - imagen rota o externa
+                blob = b""
+            imagenes.append(blob)
+            superficies[len(imagenes)] = max(f.width or 0, 0) * max(f.height or 0, 0)
+            partes.append(marcador)
         if f.has_table:
             filas = [[c.text for c in fila.cells] for fila in f.table.rows]
             if any(any(c.strip() for c in fila) for fila in filas):
@@ -98,9 +106,7 @@ def _diapositiva(slide, area: float = 0.0) -> tuple[str, bool, bool]:
         notas = (marco.text or "").strip() if marco is not None else ""
         if notas:
             partes.append("Notas:\n" + notas)
-    if partes and area > 0 and cubierto / area >= 0.5:
-        no_extraido = True
-    return "\n\n".join(partes), imagen, no_extraido
+    return "\n\n".join(partes), no_extraido, superficies
 
 
 def convertir_pptx(datos: bytes, contexto: Contexto) -> Conversion:
@@ -109,29 +115,50 @@ def convertir_pptx(datos: bytes, contexto: Contexto) -> Conversion:
         estado = "rechazado" if aviso == "zip_grande" else "no_soportado"
         return Conversion(estado=estado, tramos=[], avisos=[aviso], paginas=None, hojas=None)
     from pptx import Presentation
+    import zipfile
 
     prs = Presentation(io.BytesIO(datos))
-    tramos: list[Tramo] = []
-    sin_texto: list[int] = []
-    no_extraido: list[int] = []
-    total = len(prs.slides)
+    with zipfile.ZipFile(io.BytesIO(datos)) as z:
+        crudos = de_ooxml(z)
+
+    marcador = f"\0imagen:{uuid.uuid4().hex}\0"
+    imagenes: list[bytes] = []
+    slides = [
+        _diapositiva(slide, marcador, imagenes, contexto.limites.imagenes_ocr)
+        for slide in prs.slides
+    ]
+    total = len(slides)
     area = float(prs.slide_width or 0) * float(prs.slide_height or 0)
-    for n, slide in enumerate(prs.slides, start=1):
-        md, imagen, perdido = _diapositiva(slide, area)
-        if perdido:
+    lectura = incrustadas.leer(imagenes, contexto)
+    # Una sola sustitucion conserva la numeracion entre diapositivas.
+    separador = f"\n{uuid.uuid4().hex}\n"
+    md = incrustadas.reemplazar(separador.join(d[0] for d in slides), marcador, lectura.textos)
+    _, avisos_ocr = incrustadas.avisos_y_estado(lectura, len(imagenes), md)
+    tramos = []
+    sin_texto = []
+    no_extraido = []
+    for n, ((original, perdido, superficies), texto) in enumerate(zip(slides, md.split(separador)), 1):
+        tiene_texto = bool(original.replace(marcador, "").strip())
+        cubierta = sum(a for i, a in superficies.items() if i not in lectura.textos)
+        if perdido or (tiene_texto and area > 0 and cubierta >= area / 2):
             no_extraido.append(n)
-        if md:
-            tramos.append(Tramo(f"seccion:{n}", md))
-        elif imagen:
+        if tiene_texto or any(i in lectura.textos for i in superficies):
+            tramos.append(Tramo(f"seccion:{n}", texto))
+        elif superficies:
             sin_texto.append(n)
     avisos = []
     if sin_texto:
         avisos.append("diapositivas_sin_texto:[" + ",".join(map(str, sin_texto)) + "]")
     if no_extraido:
         avisos.append("contenido_no_extraido:[" + ",".join(map(str, no_extraido)) + "]")
-    if not tramos and not no_extraido:
-        return Conversion(estado="requiere_ocr", tramos=[], avisos=avisos, paginas=total, hojas=None)
-    return Conversion(estado="parcial" if avisos else "ok", tramos=tramos, avisos=avisos, paginas=total, hojas=None)
+    # Las imagenes decorativas sin leer no degradan la presentacion.
+    estado = "parcial" if avisos or lectura.incompleto else "ok"
+    if not tramos and not no_extraido and not lectura.incompleto:
+        estado = "requiere_ocr"
+    avisos.extend(avisos_ocr)
+    return Conversion(
+        estado=estado, tramos=tramos, avisos=avisos, paginas=total, hojas=None, metadatos=crudos
+    )
 
 
 registrar("pptx", convertir_pptx)

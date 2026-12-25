@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: ["**"] # Las etiquetas las prueba release.yml (via workflow_call), no dos veces.
+    branches: ["main"] # Las ramas de trabajo se prueban por su PR; las etiquetas, por release.yml.
   pull_request:
+  workflow_dispatch: # Para probar a mano una rama sin PR.
   workflow_call: # Lo reutiliza release.yml como puerta de pruebas antes de publicar.
 
 permissions:
@@ -93,7 +94,10 @@ jobs:
       - name: Auditoria de dependencias (pip-audit)
         run: |
           uv export --extra dev --no-emit-project -o "$RUNNER_TEMP/requisitos.txt" --quiet
-          uvx pip-audit -r "$RUNNER_TEMP/requisitos.txt" --no-deps --disable-pip
+          # GHSA-rr9w-vmjp-9cg9 (Pillow ImageMath, sin version corregida al 2026-12-24): docintake no
+          # usa ImageMath. Quitar la excepcion cuando Pillow publique la correccion.
+          uvx pip-audit -r "$RUNNER_TEMP/requisitos.txt" --no-deps --disable-pip \
+            --ignore-vuln GHSA-rr9w-vmjp-9cg9 --ignore-vuln CVE-2026-137940
         shell: bash
 
       - name: Referencias al origen privado
