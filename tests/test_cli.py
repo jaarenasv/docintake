@@ -548,6 +548,8 @@ def test_mcp_ctrl_c_sale_130(monkeypatch, capsys, tmp_path):
 def test_mcp_ctrl_c_con_stdin_abierto(tmp_path):
     pytest.importorskip("mcp")
     import json
+    import signal
+    import threading
 
     leer = tmp_path / "leer"
     leer.mkdir()
@@ -571,7 +573,11 @@ def _esperar_bandera():
     signal.raise_signal(signal.SIGINT)
 
 
-threading.Thread(target=_esperar_bandera, daemon=True).start()
+# En POSIX la senal debe enviarla el padre al proceso; en Windows se lanza
+# el hilo que la levanta desde el propio hijo.
+signal.signal(signal.SIGINT, signal.default_int_handler)
+if sys.platform == "win32":
+    threading.Thread(target=_esperar_bandera, daemon=True).start()
 sys.exit(main(["mcp", "--leer", sys.argv[1]]))
 """,
         encoding="utf-8",
@@ -599,8 +605,22 @@ sys.exit(main(["mcp", "--leer", sys.argv[1]]))
         assert proc.stdin is not None and proc.stdout is not None
         proc.stdin.write((json.dumps(initialize) + "\n").encode("utf-8"))
         proc.stdin.flush()
-        proc.stdout.readline()
-        bandera.write_text("x", encoding="utf-8")
+
+        respuesta = []
+
+        def _leer_respuesta():
+            respuesta.append(proc.stdout.readline())
+
+        hilo = threading.Thread(target=_leer_respuesta, daemon=True)
+        hilo.start()
+        hilo.join(timeout=30)
+        assert respuesta and respuesta[0], "no se recibio respuesta a initialize"
+
+        if sys.platform == "win32":
+            bandera.write_text("x", encoding="utf-8")
+        else:
+            proc.send_signal(signal.SIGINT)
+
         proc.wait(timeout=10)
         errores = proc.stderr.read()
         assert proc.returncode == 130, errores
