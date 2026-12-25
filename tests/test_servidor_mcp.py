@@ -104,6 +104,13 @@ async def _listar(servidor):
         return (await c.list_tools()).tools
 
 
+def test_descripcion_de_doctor_nombra_lo_que_diagnostica(tmp_path):
+    srv = _servidor(tmp_path)
+    doctor = next(t for t in anyio.run(lambda: _listar(srv)) if t.name == "doctor")
+    for nombre in ("OCR", "LibreOffice", "7-Zip"):
+        assert nombre in doctor.description
+
+
 def test_convertir_por_mcp(tmp_path):
     leer = tmp_path / "leer"
     leer.mkdir()

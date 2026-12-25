@@ -153,5 +153,5 @@ def convertir_comprimido_ruta(carpetas: Carpetas, origen: str, destino: str) -> 
 
 
 def doctor_json() -> dict:
-    """Diagnostico del OCR como JSON."""
+    """Diagnostico del OCR, LibreOffice y 7-Zip como JSON."""
     return diagnosticar().to_json()

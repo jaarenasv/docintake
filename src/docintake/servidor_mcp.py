@@ -79,7 +79,7 @@ def crear_servidor(carpetas: Carpetas) -> MCPServer:
 
     @srv.tool(structured_output=True)
     def doctor() -> dict[str, Any]:
-        """Diagnostico del OCR como JSON."""
+        """Check OCR (Tesseract, ocrmypdf, Ghostscript), LibreOffice and 7-Zip; returns JSON."""
         return _llamar(doctor_json)
 
     return srv

@@ -732,10 +732,11 @@ from docintake import como_dato
 dato = como_dato(replace(resultado, markdown=trozo.texto, bloques=()))
 ```
 
-Other guarantees: no network access; logs and errors never contain document text or full file names
-(only SHA-256, type, bytes, pages, duration, status and warning codes), except for the MCP tool
-errors described below; passwords never go through argv, environment or logs; `markitdown` runs with
-plugins disabled, only from bytes, never from a URL.
+Other guarantees: no network access; the library's logs never contain document text or full file
+names (only SHA-256, type, bytes, pages, duration, status and warning codes). Exceptions such as
+`OSError`, the CLI's output and error messages, and the MCP tool errors described below do name the
+paths you passed in, never document text. Passwords never go through argv, environment or logs;
+`markitdown` runs with plugins disabled, only from bytes, never from a URL.
 
 Through MCP, the text returned by `convertir` already arrives wrapped with `como_dato`; the `.md`
 files written by the folder tools are not wrapped. The `ruta` of each entry in `problemas` is a

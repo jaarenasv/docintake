@@ -747,10 +747,12 @@ from docintake import como_dato
 dato = como_dato(replace(resultado, markdown=trozo.texto, bloques=()))
 ```
 
-Otras garantías: sin red; los logs y errores nunca llevan texto del documento ni nombres de archivo
-completos (solo sha-256, tipo, bytes, páginas, duración, estado y códigos de aviso), salvo los
-errores de herramienta MCP descritos más abajo; las contraseñas nunca van por argv, entorno ni logs;
-`markitdown` corre con los plugins desactivados, solo desde bytes y nunca desde una URL.
+Otras garantías: sin red; los logs de la biblioteca nunca llevan texto del documento ni nombres de
+archivo completos (solo sha-256, tipo, bytes, páginas, duración, estado y códigos de aviso). Las
+excepciones como `OSError`, la salida y los mensajes de error de la CLI y los errores de herramienta
+MCP descritos más abajo sí nombran las rutas recibidas, nunca texto del documento. Las
+contraseñas nunca van por argv, entorno ni logs; `markitdown` corre con los plugins desactivados,
+solo desde bytes y nunca desde una URL.
 
 Por MCP, el texto que devuelve `convertir` ya llega envuelto con `como_dato`; los `.md` que
 escriben las herramientas de carpeta no van envueltos. La `ruta` de cada entrada de `problemas` es
