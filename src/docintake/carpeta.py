@@ -36,7 +36,8 @@ import stat
 import tempfile
 import time
 from dataclasses import asdict, replace
-from concurrent.futures import ProcessPoolExecutor
+from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import Any
@@ -439,6 +440,7 @@ class _Corrida:
         mismo_metadatos: bool,
         metadatos: Modo = "basicos",
         temporal_base: Path | None = None,
+        progreso: Callable[[int, int], None] | None = None,
     ) -> None:
         self.destino_r = destino_r
         self.origen_r = origen_r
@@ -458,6 +460,9 @@ class _Corrida:
         self.reconvertidos = 0
         self.enlaces = 0
         self._resto = [self.limites.comprimido_bytes, self.limites.comprimido_archivos]
+        self.progreso = progreso
+        self.hechos = 0
+        self.total = 0
 
     def _internas(self, clave: str) -> dict[str, dict] | None:
         """Devuelve las entradas internas de un comprimido expandido previo si todas son reutilizables; si no, None."""
@@ -529,28 +534,39 @@ class _Corrida:
         salidas: dict[str, tuple[dict[str, Any], str | None, bool] | None] = {}
         sin_arranque = False
         if trabajos:
+            self.total += len(trabajos)
+            if self.progreso is not None:
+                self.progreso(self.hechos, self.total)
             ctx = multiprocessing.get_context("spawn")
             with ProcessPoolExecutor(
                 max_workers=self.procesos, mp_context=ctx, max_tasks_per_child=self.reciclar_cada,
                 initializer=registro.restaurar, initargs=(registro.estado(),)
             ) as pool:
                 futuros = {
-                    rel: pool.submit(
+                    pool.submit(
                         _trabajar, str(base / rel), rel.rsplit("/", 1)[-1], self.limites, sha_previos[rel],
                         None if self.temporal_base is None else str(self.temporal_base), rel in grupos,
                         self.metadatos,
-                    )
+                    ): rel
                     for rel, _, _ in trabajos
                 }
                 rotos = 0
-                for rel, fut in futuros.items():
-                    try:
-                        salidas[rel] = fut.result()
-                    except BrokenProcessPool:
-                        salidas[rel] = None
-                        rotos += 1
-                    except Exception:  # un worker caido no tumba la corrida
-                        salidas[rel] = None
+                try:
+                    for fut in as_completed(futuros):
+                        rel = futuros[fut]
+                        try:
+                            salidas[rel] = fut.result()
+                        except BrokenProcessPool:
+                            salidas[rel] = None
+                            rotos += 1
+                        except Exception:  # un worker caido no tumba la corrida
+                            salidas[rel] = None
+                        self.hechos += 1
+                        if self.progreso is not None:
+                            self.progreso(self.hechos, self.total)
+                except BaseException:
+                    pool.shutdown(wait=True, cancel_futures=True)
+                    raise
                 sin_arranque = rotos == len(trabajos)
 
         for rel, clave, md in trabajos:
@@ -744,14 +760,23 @@ def convertir_carpeta(
     procesos: int = 2,
     reciclar_cada: int = 50,
     metadatos: Modo = "basicos",
+    progreso: Callable[[int, int], None] | None = None,
 ) -> Manifiesto:
     """Convierte cada archivo de `origen` a `destino/<ruta>.md` y devuelve el manifiesto. Los
     comprimidos que encuentra se expanden (ver el docstring del modulo).
+
+    `progreso` (si no es None) es invocable con `(hechos, total)`: una vez al conocer los
+    trabajos nuevos (total sube) y una por trabajo terminado (hechos sube en 1), siempre desde el
+    hilo que llamo. Sin trabajos no hay llamadas. Algo que no sea None ni invocable lanza
+    TypeError antes de tocar destino. Si una llamada lanza, la excepcion cancela la corrida y no
+    se escribe el manifiesto.
 
     Usa procesos `spawn`, que vuelven a importar el script principal: el script que llama necesita la
     guarda `if __name__ == "__main__":`. Sin ella, el hijo lanza RuntimeError con ese mensaje (sale por stderr)
     al reimportar el script y cada archivo sale `rechazado` + `arranque_fallido` en el acto."""
     validar_modo(metadatos)
+    if progreso is not None and not callable(progreso):
+        raise TypeError("progreso debe ser invocable o None")
     destino_r, previos, mismo_version, previos_lim, previo_metadatos = _preparar(procesos, reciclar_cada, destino)
     limites = limites or Limites()
     origen_r = Path(origen).resolve()
@@ -766,7 +791,8 @@ def convertir_carpeta(
         # ese nombre). Si destino no admite escribir, falla aqui como fallaria el manifiesto.
         base = Path(tempfile.mkdtemp(prefix=".docintake-tmp-", dir=base))
     corrida = _Corrida(destino_r, origen_r, limites, procesos, reciclar_cada, previos, mismo_version,
-                       _mismos(previos_lim, limites), previo_metadatos == metadatos, metadatos, base)
+                       _mismos(previos_lim, limites), previo_metadatos == metadatos, metadatos,
+                       base, progreso=progreso)
     try:
         corrida.arbol(origen_r, "", 0)
         return corrida.cerrar()
@@ -783,12 +809,21 @@ def convertir_comprimido(
     procesos: int = 2,
     reciclar_cada: int = 50,
     metadatos: Modo = "basicos",
+    progreso: Callable[[int, int], None] | None = None,
 ) -> Manifiesto:
     """Expande un `.zip`, `.rar`, `.7z`, `.tar`, `.gz` o `.bz2` en una carpeta temporal privada y convierte su contenido como
     `convertir_carpeta`: mismo manifiesto, con las rutas internas del comprimido como claves. Si el
     comprimido no se puede abrir, el manifiesto trae una sola entrada (su nombre) con el estado y el
-    aviso. Lanza ValueError si `origen` no es un comprimido. Necesita la misma guarda `__main__`."""
+    aviso. Lanza ValueError si `origen` no es un comprimido. Necesita la misma guarda `__main__`.
+
+    `progreso` (si no es None) es invocable con `(hechos, total)`: una vez al conocer los
+    trabajos nuevos (total sube) y una por trabajo terminado (hechos sube en 1), siempre desde el
+    hilo que llamo. Sin trabajos no hay llamadas. Algo que no sea None ni invocable lanza
+    TypeError antes de tocar destino. Si una llamada lanza, la excepcion cancela la corrida y no
+    se escribe el manifiesto."""
     validar_modo(metadatos)
+    if progreso is not None and not callable(progreso):
+        raise TypeError("progreso debe ser invocable o None")
     destino_r, previos, mismo_version, previos_lim, previo_metadatos = _preparar(procesos, reciclar_cada, destino)
     limites = limites or Limites()
     origen_r = Path(origen).resolve()
@@ -805,6 +840,7 @@ def convertir_comprimido(
     destino_r.mkdir(parents=True, exist_ok=True)
     # origen_r es el propio archivo: _dentro nunca deja escribir ni borrar sobre el.
     corrida = _Corrida(destino_r, origen_r, limites, procesos, reciclar_cada, previos, mismo_version,
-                       _mismos(previos_lim, limites), previo_metadatos == metadatos, metadatos)
+                       _mismos(previos_lim, limites), previo_metadatos == metadatos, metadatos,
+                       progreso=progreso)
     corrida.desplegar(datos, tipo, _clave(origen_r.name), [], "", 1, con_entrada=False, nombre=origen_r.name)
     return corrida.cerrar()

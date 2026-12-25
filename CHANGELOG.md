@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 - 2026-12-25
 
 ### Added
 
+- MCP server (`python -m docintake mcp`, over stdio) with its four tools (`convertir`,
+  `convertir_carpeta`, `convertir_comprimido`, `doctor`) and the optional `mcp` extra:
+  `pip install "docintake[mcp]"`. Markdown longer than 200 000 characters is cut and gets the new
+  warning `respuesta_truncada`.
 - Plain text (`.txt`, `.md`, `.log` and extensionless text, type `texto`), JSON and XML (types
   `json` and `xml`, in a fenced code block).
 - RTF (type `rtf`) to plain text, with `striprtf`.
@@ -29,11 +33,15 @@
   measurement fails.
 - DOCX headers, footers, notes and comments. Tracked changes appear as accepted with
   `cambios_sin_aceptar`. Skipped auxiliary parts give `parte_ilegible`.
+- `trocear(fuente, *, max_caracteres=2000, solape=200)` and `Trozo`: chunking for RAG with
+  provenance, also as `python -m docintake trocear`. `progreso=` in `convertir_carpeta` and
+  `convertir_comprimido`, and CLI progress that `--silencioso` hides.
 
 ### Changed (output)
 
 - PPTX and ODP emit `[imagen]` in Markdown for unread images. PPTX also reports
   `imagenes_no_extraidas:<n>`.
+- All `--json` output is ASCII (`\uXXXX`), valid in any console encoding.
 - DOCX numbers footnotes [1], [2], ... and endnotes [i], [ii], ... independently.
   Unreadable DOCX files return `no_soportado` with `docx_ilegible`.
 - ODT places comments under `Comentarios:` without dates. Only `completos` includes authors.

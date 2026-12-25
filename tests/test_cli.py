@@ -1,6 +1,7 @@
 """CLI `python -m docintake doctor`, ejecutada como subproceso con los binarios falsos como unico PATH
 (los reales de la maquina no se ven)."""
 
+import io
 import json
 import os
 import subprocess
@@ -10,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import conversores_prueba as cp
-from docintake import __version__, diagnosticar_ocr, registro
+from docintake import __version__, diagnosticar_ocr, registro, trocear
 from docintake.__main__ import _descarga_windows, _texto, main
 from ocr_falso import GS_REAL_EN_PROGRAM_FILES, aislar, instalar_falsos, quitar, quitar_ghostscript
 
@@ -274,3 +275,225 @@ def test_cli_metadatos_raro_sale_64(tmp_path):
 
 def test_ayuda_metadatos():
     assert "document metadata" in _correr("convertir", "--help").stdout
+
+
+class _Stderr(io.StringIO):
+    def __init__(self, terminal):
+        super().__init__()
+        self._terminal = terminal
+
+    def isatty(self):
+        return self._terminal
+
+
+def test_progreso_en_terminal(tmp_path, monkeypatch):
+    origen = tmp_path / "o"
+    origen.mkdir()
+    (origen / "a.html").write_text(HTML, encoding="utf-8")
+    (origen / "b.html").write_text(HTML, encoding="utf-8")
+
+    err = _Stderr(True)
+    monkeypatch.setattr(sys, "stderr", err)
+    codigo = main(["convertir", str(origen), "--salida", str(tmp_path / "out")])
+    assert codigo == 0
+    assert "\r[2/2]" in err.getvalue()
+    assert err.getvalue().endswith("\n")
+    for linea in err.getvalue().splitlines():
+        assert "a.html" not in linea and "b.html" not in linea
+
+
+def test_sin_progreso_si_no_es_terminal(tmp_path, monkeypatch):
+    origen = tmp_path / "o"
+    origen.mkdir()
+    (origen / "a.html").write_text(HTML, encoding="utf-8")
+
+    err = _Stderr(False)
+    monkeypatch.setattr(sys, "stderr", err)
+    codigo = main(["convertir", str(origen), "--salida", str(tmp_path / "out")])
+    assert codigo == 0
+    assert err.getvalue() == ""
+
+
+def test_silencioso(tmp_path, monkeypatch, capsys):
+    origen = tmp_path / "o"
+    origen.mkdir()
+    (origen / "a.html").write_text(HTML, encoding="utf-8")
+
+    err = _Stderr(True)
+    monkeypatch.setattr(sys, "stderr", err)
+    codigo = main(["convertir", str(origen), "--salida", str(tmp_path / "out")])
+    assert codigo == 0
+    out1 = capsys.readouterr().out
+
+    err2 = _Stderr(True)
+    monkeypatch.setattr(sys, "stderr", err2)
+    codigo = main(["convertir", str(origen), "--salida", str(tmp_path / "out"), "--silencioso"])
+    assert codigo == 0
+    out2 = capsys.readouterr().out
+    assert out1 == out2
+    assert err2.getvalue() == ""
+
+
+def test_progreso_termina_antes_de_los_resultados(tmp_path, monkeypatch):
+    origen = tmp_path / "o"
+    origen.mkdir()
+    (origen / "a.html").write_text(HTML, encoding="utf-8")
+
+    flujo = _Stderr(True)
+    monkeypatch.setattr(sys, "stderr", flujo)
+    monkeypatch.setattr(sys, "stdout", flujo)
+    assert main(["convertir", str(origen), "--salida", str(tmp_path / "out")]) == 0
+    progreso, resultado = flujo.getvalue().split("\r[1/1]\n")
+    assert "a.html" not in progreso and "a.html" in resultado
+
+
+MD_TROCEAR = """<!-- docintake: pagina=1 -->
+# Titulo
+
+Un par de lineas de texto para trocear.
+
+<!-- docintake: pagina=2 -->
+Otro bloque de texto.
+"""
+
+
+def test_trocear_json(tmp_path):
+    entrada = tmp_path / "a.md"
+    entrada.write_text(MD_TROCEAR, encoding="utf-8", newline="")
+    r = _correr("trocear", str(entrada), "--json")
+    assert r.returncode == 0, r.stderr
+    j = json.loads(r.stdout)
+    esperados = trocear(MD_TROCEAR)
+    assert len(j) == len(esperados)
+    for got, esp in zip(j, esperados):
+        assert got["indice"] == esp.indice
+        assert got["texto"] == esp.texto
+        assert got["refs"] == list(esp.refs)
+        assert got["inicio"] == esp.inicio
+        assert got["fin"] == esp.fin
+
+
+def test_trocear_lineas_sin_texto(tmp_path):
+    entrada = tmp_path / "a.md"
+    entrada.write_text(MD_TROCEAR, encoding="utf-8", newline="")
+    r = _correr("trocear", str(entrada))
+    assert r.returncode == 0, r.stderr
+    assert "Un par de lineas" not in r.stdout
+    esperado = [f"{t.indice}  {t.inicio}-{t.fin}  {', '.join(t.refs)}" for t in trocear(MD_TROCEAR)]
+    assert r.stdout.splitlines() == esperado
+
+
+def test_trocear_bom(tmp_path):
+    entrada = tmp_path / "a.md"
+    entrada.write_text("\ufeff" + MD_TROCEAR, encoding="utf-8", newline="")
+    r = _correr("trocear", str(entrada), "--json", "--max-caracteres", "60", "--solape", "0")
+    assert r.returncode == 0, r.stderr
+    j = json.loads(r.stdout)
+    assert j[0]["refs"] == ["pagina:1"]
+    assert j[0]["inicio"] == MD_TROCEAR.index("# Titulo")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["no-existe.md"],
+        ["{md}", "--solape", "1500"],
+        ["{md}", "--max-caracteres", "x"],
+    ],
+)
+def test_trocear_uso_incorrecto(args, tmp_path):
+    if "{md}" in args:
+        entrada = tmp_path / "a.md"
+        entrada.write_text(MD_TROCEAR, encoding="utf-8")
+        args = [str(entrada) if a == "{md}" else a for a in args]
+    r = _correr("trocear", *args)
+    assert r.returncode == 64, r.stderr
+    assert r.stdout == ""
+
+
+def test_trocear_no_utf8(tmp_path):
+    entrada = tmp_path / "a.md"
+    entrada.write_bytes(b"\xff\xfe\x00")
+    r = _correr("trocear", str(entrada))
+    assert r.returncode == 1, r.stderr
+    assert r.stderr.startswith("python -m docintake: error: not UTF-8 text")
+
+
+def _correr_cp1252(*args):
+    env = {**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252"}
+    return subprocess.run(
+        [sys.executable, "-m", "docintake", *args],
+        capture_output=True,
+        text=True,
+        encoding="cp1252",
+        env=env,
+        stdin=subprocess.DEVNULL,
+        timeout=120,
+    )
+
+
+def test_json_valido_en_cp1252(tmp_path):
+    md = tmp_path / "a.md"
+    md.write_text("Titulo \U0001f4a1 \x81", encoding="utf-8")
+    r = _correr_cp1252("trocear", str(md), "--json")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.isascii() and json.loads(r.stdout)[0]["texto"] == "Titulo \U0001f4a1 \x81"
+
+    html = tmp_path / "b\U0001f4a1.html"
+    html.write_text("<html><body>x</body></html>", encoding="utf-8")
+    r = _correr_cp1252("convertir", str(html), "--salida", str(tmp_path / "out"), "--json")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.isascii() and json.loads(r.stdout)["procedencia"]["nombre"] == html.name
+
+
+def test_trocear_nombre_con_control(tmp_path):
+    r = _correr("trocear", str(tmp_path / "a\u202eb.md"))
+    assert r.returncode == 64 and "\u202e" not in r.stderr and "\\u202e" in r.stderr
+
+
+def test_trocear_crlf_sin_traducir(tmp_path):
+    texto = MD_TROCEAR.replace("\n", "\r\n")
+    entrada = tmp_path / "a.md"
+    entrada.write_bytes(texto.encode("utf-8"))
+    r = _correr("trocear", str(entrada), "--json")
+    obtenido = [(t["inicio"], t["fin"]) for t in json.loads(r.stdout)]
+    assert obtenido == [(t.inicio, t.fin) for t in trocear(texto)]
+
+
+# --- mcp -----------------------------------------------------------------------------------------
+
+
+def test_mcp_sin_leer_sale_64():
+    r = _correr("mcp")
+    assert r.returncode == 64
+    assert "usage" in r.stderr.lower()
+
+
+def test_mcp_carpeta_inexistente_sale_64(tmp_path):
+    r = _correr("mcp", "--leer", str(tmp_path / "noexiste"))
+    assert r.returncode == 64
+    assert "does not exist" in r.stderr
+
+
+def test_mcp_solape_sale_64(tmp_path):
+    leer = tmp_path / "leer"
+    escribir = tmp_path / "escribir"
+    leer.mkdir()
+    escribir.mkdir()
+    (leer / "sub").mkdir()
+    r = _correr("mcp", "--leer", str(leer), "--escribir", str(leer / "sub"))
+    assert r.returncode == 64
+    assert "overlap" in r.stderr
+
+
+def test_mcp_sin_extra_sale_1(monkeypatch, capsys, tmp_path):
+    import docintake
+
+    monkeypatch.setitem(sys.modules, "mcp", None)
+    for key in list(sys.modules):
+        if key.startswith("mcp."):
+            monkeypatch.delitem(sys.modules, key, raising=False)
+    monkeypatch.delitem(sys.modules, "docintake.servidor_mcp", raising=False)
+    monkeypatch.delattr(docintake, "servidor_mcp", raising=False)
+    assert main(["mcp", "--leer", str(tmp_path)]) == 1
+    assert 'pip install "docintake[mcp]"' in capsys.readouterr().err

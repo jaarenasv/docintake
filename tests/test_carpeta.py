@@ -574,3 +574,44 @@ def test_reintentar_adjunto(tmp_path):
     (tmp_path / "a.md").write_text("texto")
     e = {"estado": "parcial", "avisos": ["adjunto:1:ocr_imagenes_incompleto"], "md": "a.md"}
     assert not _resultado_final(e, "a.md", tmp_path, tmp_path / "in")
+
+
+def test_progreso(tmp_path):
+    vistos = []
+    convertir_carpeta(
+        _origen(tmp_path), tmp_path / "d", progreso=lambda h, t: vistos.append((h, t))
+    )
+    assert vistos == [(0, 2), (1, 2), (2, 2)]
+
+
+def test_progreso_cuenta_reutilizados(tmp_path):
+    o, d, vistos = _origen(tmp_path), tmp_path / "d", []
+    convertir_carpeta(o, d)
+    convertir_carpeta(o, d, progreso=lambda h, t: vistos.append((h, t)))
+    assert vistos == [(0, 2), (1, 2), (2, 2)]
+
+
+def test_progreso_carpeta_vacia(tmp_path):
+    o = tmp_path / "o"
+    o.mkdir()
+    vistos = []
+    convertir_carpeta(o, tmp_path / "d", progreso=lambda h, t: vistos.append((h, t)))
+    assert vistos == []
+
+
+def test_progreso_no_invocable(tmp_path):
+    o = _origen(tmp_path)
+    d = tmp_path / "d"
+    with pytest.raises(TypeError):
+        convertir_carpeta(o, d, progreso=3)
+    assert not d.exists()
+
+
+def test_progreso_que_lanza_cancela(tmp_path):
+    def parar(h, t):
+        if h == 1:
+            raise RuntimeError("cancelado")
+
+    with pytest.raises(RuntimeError, match="cancelado"):
+        convertir_carpeta(_origen(tmp_path), tmp_path / "d", progreso=parar)
+    assert not (tmp_path / "d" / "manifiesto.json").exists()

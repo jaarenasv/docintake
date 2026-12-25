@@ -69,7 +69,7 @@ ejecútelo. No encadene una descarga directamente a un intérprete de comandos.
 Linux y macOS:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.1/scripts/instalar-ocr.sh
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.sh
 bash instalar-ocr.sh
 ```
 
@@ -77,7 +77,7 @@ Windows (PowerShell):
 
 ```
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.1/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
@@ -213,6 +213,16 @@ difieren de la corrida anterior (o el manifiesto no los trae). Si la carpeta tem
 reparse points que redirigen a otro nombre (`enlace_simbolico`). No toca `origen` y los nombres
 raros (`../`, 200 caracteres, tildes) siempre quedan dentro de `destino`. Devuelve un `Manifiesto`
 (alias de tipo de ese `dict`).
+
+`convertir_carpeta` y `convertir_comprimido` aceptan `progreso=`, un invocable con `(hechos,
+total)`. Se llama una vez al conocer los trabajos nuevos (`total` sube, también cuando aparecen los
+archivos de un comprimido) y una por trabajo terminado (`hechos` sube en 1), siempre desde el hilo
+que llama. Sin trabajos no hay llamadas.
+
+Cuentan los archivos que pasan por la conversión, también los reutilizados; un comprimido
+reutilizado cuenta como uno, no por los archivos que trae. Si `progreso` lanza una excepción, la
+corrida se cancela y no se escribe el manifiesto. Algo que no sea `None` ni invocable: `TypeError`
+antes de tocar `destino`.
 
 ### Comprimidos
 
@@ -424,6 +434,38 @@ El registro hecho dentro de la guarda `__main__` llega a los procesos de `conver
 Estabilidad: cambiar la firma de `registrar` o los campos de `Conversion`/`Contexto` será un cambio
 incompatible (versión mayor).
 
+### Troceado para RAG
+
+`trocear(fuente, *, max_caracteres=2000, solape=200)` devuelve una tupla de `Trozo(indice, texto,
+refs, inicio, fin)`; ambos se importan de `docintake`. `fuente` es un `Resultado` o el texto de un
+`.md` escrito por `convertir_carpeta`: de ese texto lee los marcadores `<!-- docintake: ... -->` y
+devuelve las refs con su forma original (`pagina=1` -> `pagina:1`).
+
+```python
+from docintake import convertir, trocear
+
+resultado = convertir("informe.pdf")
+for trozo in trocear(resultado, max_caracteres=1500, solape=150):
+    print(trozo.indice, trozo.refs, len(trozo.texto))
+```
+
+Corta, en orden de preferencia, en un límite de bloque, un título, un párrafo, una oración, un
+espacio y, si no hay nada, a la fuerza. `inicio` y `fin` son el tramo del Markdown de origen, con
+marcadores. `texto` es ese tramo sin los marcadores (no deben llegar a los embeddings) y, en una
+tabla partida, con el encabezado delante: por eso `texto` no siempre es `markdown[inicio:fin]`.
+`refs`: los bloques que toca el trozo, en orden y sin repetir.
+
+Una tabla que cabe no se parte. Si no cabe, se parte por filas y cada trozo repite el encabezado y la
+fila separadora (cuentan en el máximo), salvo que pasen de `max_caracteres // 2` o que con ellos no
+quepa la fila. Una fila que cabe en un trozo no se corta.
+
+`solape` se cuenta sobre el Markdown de origen y empieza en una palabra; no hay solape alrededor de
+una tabla. Debe ser como mucho `max_caracteres // 2`; si no, o si un valor no es entero,
+`ValueError`. Otra cosa que no sea `Resultado` o `str`: `TypeError`.
+
+Cuenta caracteres, no tokens: el tamaño lo elige quien llama según su modelo. Es determinista y no
+calcula embeddings.
+
 ## Línea de comandos
 
 ```
@@ -449,6 +491,76 @@ estado, ruta y avisos. `--json` imprime el `Resultado` sin el Markdown (archivo)
 `convertir_comprimido`; imprime una línea por archivo interno; `--json` imprime el manifiesto.
 `python -m docintake doctor` informa además LibreOffice y 7-Zip (`[optional]` si faltan, con el
 comando para instalarlos); no cambian el código de salida, que sigue dependiendo solo del OCR.
+
+`python -m docintake convertir` con una carpeta o un comprimido muestra el avance como
+`[hechos/total]` en stderr cuando stderr es una terminal; `--silencioso` lo oculta.
+
+`python -m docintake trocear <archivo.md> [--max-caracteres N] [--solape N] [--json]`: sin
+`--json`, una línea por trozo, `<indice>  <inicio>-<fin>  <refs>`, sin el texto del documento; con
+`--json`, una lista de objetos `indice`, `texto`, `refs`, `inicio`, `fin`. Lee UTF-8 con o sin BOM;
+las posiciones son las del texto sin BOM. Sale con 0, con 1 si no puede leer el archivo o no es
+UTF-8, y con 64 si el archivo no existe o los números no sirven.
+
+Toda salida `--json` va en ASCII: lo que no es ASCII sale como `\uXXXX`, así el JSON es válido en
+cualquier codificación de consola.
+
+## Servidor MCP
+
+```
+pip install "docintake[mcp]"
+```
+
+```
+python -m docintake mcp --leer <carpeta> [--leer <carpeta> ...] [--escribir <carpeta> ...]
+```
+
+Servidor MCP por stdio. `--leer` (carpetas que puede leer) es obligatorio y repetible; `--escribir`
+(carpetas donde puede escribir) es opcional y repetible. Las carpetas deben existir, y una carpeta
+`--escribir` no puede ser igual a una `--leer`, estar dentro de ella ni contenerla.
+
+Herramientas:
+
+- `convertir(ruta)`: un archivo. Devuelve `documento` (Markdown ya envuelto con `como_dato`),
+  `estado` y `avisos`.
+- `convertir_carpeta(origen, destino)` y `convertir_comprimido(origen, destino)`: escriben los `.md`
+  y `manifiesto.json` en `destino`; no devuelven el Markdown. Devuelven `destino`, `manifiesto`
+  (ruta del manifiesto), `total`, `estados` (cuántos archivos hay por estado), `problemas` (hasta
+  100 entradas con `ruta`, `estado` y `avisos`, ordenadas por ruta; entra todo estado distinto de
+  `ok`, también `parcial`) y `problemas_omitidos` (cuántas quedaron fuera).
+- `doctor()`: el diagnóstico del OCR, LibreOffice y 7-Zip en JSON (como
+  `python -m docintake doctor --json`).
+
+Las rutas que reciben las herramientas deben ser absolutas, y los enlaces simbólicos se resuelven
+antes de comprobarlas: `ruta` y `origen` deben quedar dentro de una carpeta `--leer`, y `destino`
+dentro de una `--escribir`. Sin `--escribir` solo sirven `convertir` y `doctor` (las otras dos
+responden con error).
+
+Las llamadas se ejecutan de a una, y una llamada que el cliente cancela o abandona por tiempo
+sigue corriendo hasta terminar y mientras tanto retiene el candado, así que las siguientes
+esperan. Los rechazos (ruta no permitida, entrada no válida) llegan como error de herramienta, con
+el mensaje en inglés. Los errores del sistema de archivos llegan como `file system error:` seguido
+de la descripción del sistema operativo, sin la ruta.
+
+Si el Markdown de `convertir` pasa de 200 000 caracteres, se corta a ese largo (antes de envolverlo)
+y se agrega el aviso `respuesta_truncada`. El `estado` no cambia, así que hay que mirar `avisos`.
+
+Códigos de salida al arrancar: 64 si el uso es incorrecto o las carpetas no son válidas; 1 si falta
+el extra (imprime
+`python -m docintake: error: the MCP server needs the extra: pip install "docintake[mcp]"`).
+
+Ejemplo de configuración de un cliente MCP (`python` debe ser el intérprete donde se instaló el
+extra):
+
+```json
+{
+  "mcpServers": {
+    "docintake": {
+      "command": "python",
+      "args": ["-m", "docintake", "mcp", "--leer", "/srv/docs", "--escribir", "/srv/markdown"]
+    }
+  }
+}
+```
 
 ## Estados
 
@@ -537,6 +649,7 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `volumen_de_comprimido` | Parte 2..n de un comprimido en varios volúmenes, con el estado del juego completo. |
 | `volumen_faltante` | Falta una parte de un comprimido en varios volúmenes: parte 1 `no_soportado`. |
 | `demasiados_volumenes` | Más volúmenes que `comprimido_archivos`: parte 1 `no_soportado`. |
+| `respuesta_truncada` | MCP `convertir`: Markdown cortado a 200 000 caracteres. |
 
 ## Límites
 
@@ -625,10 +738,27 @@ el contenido se neutralizan (su `<` pasa a `&lt;`), también si traen caracteres
 de ancho completo o mayúsculas, y los valores de los atributos se escapan. No sustituye las demás
 defensas: no dé herramientas con efectos laterales al agente que lee documentos.
 
-Otras garantías: sin red; los logs y errores nunca llevan texto del documento ni nombres de archivo
-completos (solo sha-256, tipo, bytes, páginas, duración, estado y códigos de aviso); las
+Un trozo también es dato no confiable. Para dárselo a un modelo, envuélvalo igual que un resultado:
+
+```python
+from dataclasses import replace
+from docintake import como_dato
+
+dato = como_dato(replace(resultado, markdown=trozo.texto, bloques=()))
+```
+
+Otras garantías: sin red; los logs de la biblioteca nunca llevan texto del documento ni nombres de
+archivo completos (solo sha-256, tipo, bytes, páginas, duración, estado y códigos de aviso). Las
+excepciones como `OSError`, la salida y los mensajes de error de la CLI y los errores de herramienta
+MCP descritos más abajo sí nombran las rutas recibidas, nunca texto del documento. Las
 contraseñas nunca van por argv, entorno ni logs; `markitdown` corre con los plugins desactivados,
 solo desde bytes y nunca desde una URL.
+
+Por MCP, el texto que devuelve `convertir` ya llega envuelto con `como_dato`; los `.md` que
+escriben las herramientas de carpeta no van envueltos. La `ruta` de cada entrada de `problemas` es
+un nombre de archivo de terceros: se escapan sus caracteres de control, pero no va envuelta con
+`como_dato`, así que también se trata como dato. Los errores de herramienta pueden repetir la ruta
+que envió el agente; no van a los logs (el registro del SDK de MCP se silencia al servir).
 
 ## Desarrollo
 

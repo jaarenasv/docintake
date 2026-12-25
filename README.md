@@ -66,7 +66,7 @@ read it, then run it. Do not pipe a download straight into a shell.
 Linux and macOS:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.1/scripts/instalar-ocr.sh
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.sh
 bash instalar-ocr.sh
 ```
 
@@ -74,7 +74,7 @@ Windows (PowerShell):
 
 ```
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.3.1/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
@@ -210,6 +210,15 @@ temporary folder is `origen` or inside it, archives are extracted in a new `dest
 Windows, junctions and other name-surrogate reparse points are never followed (`enlace_simbolico`).
 It never touches `origen`, and odd names (`../`, 200 characters, accents) always stay inside
 `destino`. The return value is a `Manifiesto` (type alias of that `dict`).
+
+`convertir_carpeta` and `convertir_comprimido` accept `progreso=`, a callable with `(hechos,
+total)`. It is called once when new jobs are known (`total` goes up, also when the files of an
+archive appear) and once per finished job (`hechos` goes up by 1), always from the calling thread.
+Without jobs there are no calls.
+
+They count the files that go through conversion, including reused ones; a reused archive counts as
+one, not for the files it brings. If `progreso` raises, the run is cancelled and no manifest is
+written. Anything that is not `None` or callable: `TypeError` before touching `destino`.
 
 ### Archives
 
@@ -416,6 +425,38 @@ processes.
 Stability: changing the signature of `registrar` or the fields of `Conversion`/`Contexto` will be a
 breaking change (major version).
 
+### Chunking for RAG
+
+`trocear(fuente, *, max_caracteres=2000, solape=200)` returns a tuple of `Trozo(indice, texto, refs,
+inicio, fin)`; both are imported from `docintake`. `fuente` is a `Resultado` or the text of a `.md`
+written by `convertir_carpeta`: from that text it reads the `<!-- docintake: ... -->` markers and
+returns the refs in their original form (`pagina=1` -> `pagina:1`).
+
+```python
+from docintake import convertir, trocear
+
+resultado = convertir("informe.pdf")
+for trozo in trocear(resultado, max_caracteres=1500, solape=150):
+    print(trozo.indice, trozo.refs, len(trozo.texto))
+```
+
+It cuts, in order of preference, at a block limit, a heading, a paragraph, a sentence, a space, and,
+if nothing else, by force. `inicio` and `fin` are the span of the source Markdown, with markers.
+`texto` is that span without the markers (they must not reach the embeddings) and, in a split table,
+with the header in front: that is why `texto` is not always `markdown[inicio:fin]`. `refs`: the
+blocks the chunk touches, in order and without repeats.
+
+A table that fits is not split. If it does not fit, it is split by rows and each chunk repeats the
+header and the separator row (they count toward the maximum), unless they exceed
+`max_caracteres // 2` or the row does not fit with them. A row that fits in a chunk is not cut.
+
+`solape` is counted on the source Markdown and starts at a word; there is no overlap around a table.
+It must be at most `max_caracteres // 2`; otherwise, or if a value is not an integer, `ValueError`.
+Anything other than `Resultado` or `str`: `TypeError`.
+
+It counts characters, not tokens: the size is chosen by the caller according to their model. It is
+deterministic and does not compute embeddings.
+
 ## Command line
 
 ```
@@ -440,6 +481,74 @@ manifest (folder).
 `convertir_comprimido`; prints one line per internal file; `--json` prints the manifest.
 `python -m docintake doctor` also reports LibreOffice and 7-Zip (`[optional]` if missing, with the
 install command); they do not change the exit code, which still depends only on OCR.
+
+`python -m docintake convertir` with a folder or an archive shows progress as `[hechos/total]` on
+stderr when stderr is a terminal; `--silencioso` hides it.
+
+`python -m docintake trocear <archivo.md> [--max-caracteres N] [--solape N] [--json]`: without
+`--json`, one line per chunk, `<indice>  <inicio>-<fin>  <refs>`, without the document text; with
+`--json`, a list of objects `indice`, `texto`, `refs`, `inicio`, `fin`. It reads UTF-8 with or
+without BOM; positions are those of the text without BOM. It exits 0, 1 if it cannot read the file
+or it is not UTF-8, and 64 if the file does not exist or the numbers are not valid.
+
+All `--json` output is ASCII: what is not ASCII comes out as `\uXXXX`, so the JSON is valid in any
+console encoding.
+
+## MCP server
+
+```
+pip install "docintake[mcp]"
+```
+
+```
+python -m docintake mcp --leer <folder> [--leer <folder> ...] [--escribir <folder> ...]
+```
+
+MCP server over stdio. `--leer` (folders it may read) is required and repeatable; `--escribir`
+(folders it may write to) is optional and repeatable. The folders must exist, and an `--escribir`
+folder cannot be equal to, inside or contain a `--leer` folder.
+
+Tools:
+
+- `convertir(ruta)`: one file. Returns `documento` (Markdown already wrapped with `como_dato`),
+  `estado` and `avisos`.
+- `convertir_carpeta(origen, destino)` and `convertir_comprimido(origen, destino)`: write the `.md`
+  files and `manifiesto.json` in `destino`; they do not return the Markdown. They return `destino`,
+  `manifiesto` (path of the manifest), `total`, `estados` (how many files per status), `problemas`
+  (up to 100 entries with `ruta`, `estado` and `avisos`, sorted by path; every status other than
+  `ok` goes in, `parcial` too) and `problemas_omitidos` (how many were left out).
+- `doctor()`: the diagnosis of OCR, LibreOffice and 7-Zip as JSON (like
+  `python -m docintake doctor --json`).
+
+The paths passed to the tools must be absolute, and symlinks are resolved before checking them:
+`ruta` and `origen` must be inside a `--leer` folder, `destino` inside an `--escribir` folder.
+Without `--escribir` only `convertir` and `doctor` work (the other two answer with an error).
+
+Tool calls run one at a time, and a call that the client cancels or abandons on timeout keeps
+running to completion and holds the lock meanwhile, so later calls wait. Rejections (path not
+allowed, invalid input) arrive as tool errors, with the message in English. File system errors
+arrive as `file system error:` followed by the operating system's description, without the path.
+
+If the Markdown of `convertir` is longer than 200 000 characters, it is cut to that length (before
+wrapping) and the warning `respuesta_truncada` is added. The `estado` does not change, so check
+`avisos`.
+
+Exit codes at startup: 64 for wrong usage or invalid folders; 1 if the extra is missing (it prints
+`python -m docintake: error: the MCP server needs the extra: pip install "docintake[mcp]"`).
+
+Example of an MCP client configuration (`python` must be the interpreter where the extra was
+installed):
+
+```json
+{
+  "mcpServers": {
+    "docintake": {
+      "command": "python",
+      "args": ["-m", "docintake", "mcp", "--leer", "/srv/docs", "--escribir", "/srv/markdown"]
+    }
+  }
+}
+```
 
 ## Statuses
 
@@ -527,6 +636,7 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 | `volumen_de_comprimido` | Part 2..n of a multi-volume set, with the status of the whole set. |
 | `volumen_faltante` | A volume of a multi-volume set is missing: part 1 `no_soportado`. |
 | `demasiados_volumenes` | More volumes than `comprimido_archivos`: part 1 `no_soportado`. |
+| `respuesta_truncada` | MCP `convertir`: the Markdown was cut at 200 000 characters. |
 
 ## Limits
 
@@ -613,9 +723,26 @@ document ends only at the closing tag with that boundary, which the content cann
 attribute values are escaped. It does not replace the other defenses: do not give the agent that reads
 documents tools with side effects.
 
-Other guarantees: no network access; logs and errors never contain document text or full file names
-(only SHA-256, type, bytes, pages, duration, status and warning codes); passwords never go through
-argv, environment or logs; `markitdown` runs with plugins disabled, only from bytes, never from a URL.
+A chunk is also untrusted data. To pass it to a model, wrap it like a result:
+
+```python
+from dataclasses import replace
+from docintake import como_dato
+
+dato = como_dato(replace(resultado, markdown=trozo.texto, bloques=()))
+```
+
+Other guarantees: no network access; the library's logs never contain document text or full file
+names (only SHA-256, type, bytes, pages, duration, status and warning codes). Exceptions such as
+`OSError`, the CLI's output and error messages, and the MCP tool errors described below do name the
+paths you passed in, never document text. Passwords never go through argv, environment or logs;
+`markitdown` runs with plugins disabled, only from bytes, never from a URL.
+
+Through MCP, the text returned by `convertir` already arrives wrapped with `como_dato`; the `.md`
+files written by the folder tools are not wrapped. The `ruta` of each entry in `problemas` is a
+third-party file name: control characters are escaped, but it is not wrapped with `como_dato`, so
+treat it as data too. Tool errors may repeat the path the agent sent; they are not logged (the MCP
+SDK logging is silenced while serving).
 
 ## Development
 
