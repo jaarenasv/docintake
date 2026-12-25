@@ -8,6 +8,7 @@ enlaces, limita tamano y cantidad, y rechaza entradas cifradas o peligrosas. Tra
 from __future__ import annotations
 
 import bz2
+import errno
 import gzip
 import io
 import os
@@ -75,6 +76,25 @@ def buscar_7zip() -> str | None:
         if ruta:
             return ruta
     return None
+
+
+_ERRORES_ESCRITURA = frozenset(
+    e for e in (getattr(errno, nombre, None) for nombre in
+                ("ENOSPC", "EACCES", "EPERM", "EROFS", "EDQUOT")) if e is not None
+)
+
+
+def _es_fallo_de_escritura(e: OSError) -> bool:
+    """True si `e` es un fallo de escritura (disco lleno, sin permiso, solo lectura, cuota)."""
+    return e.errno in _ERRORES_ESCRITURA
+
+
+def _aviso_de_falla(e: BaseException) -> str:
+    """Elige el aviso de una excepcion: `sin_espacio_temporal` para fallos de escritura,
+    `comprimido_corrupto` para el resto."""
+    if isinstance(e, OSError) and _es_fallo_de_escritura(e):
+        return "sin_espacio_temporal"
+    return "comprimido_corrupto"
 
 
 _RESERVADOS = frozenset(
@@ -179,7 +199,7 @@ def _extraer_zip(datos: bytes, destino: Path, limites: Limites, fin: float) -> t
         with zipfile.ZipFile(io.BytesIO(datos)) as z:
             return _extraer_zip_abierto(z, destino, limites, fin)
     except _ERRORES_ZIP as e:
-        raise _Falla("comprimido_corrupto") from e
+        raise _Falla(_aviso_de_falla(e)) from e
 
 
 def _extraer_zip_abierto(z: zipfile.ZipFile, destino: Path, limites: Limites,
@@ -209,7 +229,9 @@ def _extraer_zip_abierto(z: zipfile.ZipFile, destino: Path, limites: Limites,
         try:  # un nombre que este sistema no admite (`?` en Windows, choque archivo/carpeta) no tumba el resto
             salida.parent.mkdir(parents=True, exist_ok=True)
             f = open(salida, "xb")
-        except OSError:
+        except OSError as e:
+            if _es_fallo_de_escritura(e) and not salida.is_dir():
+                raise _Falla("sin_espacio_temporal") from e
             omitidos[ruta] = "no_extraido"
             continue
         leido = 0
@@ -262,10 +284,39 @@ def _abrir_base(datos: bytes, tipo: str) -> io.BufferedIOBase | io.BytesIO:
     return crudo
 
 
+def _tope_flujo(limites: Limites) -> int:
+    """Tope de bytes del flujo descomprimido de un tar (miembros + cabeceras + relleno)."""
+    return limites.comprimido_bytes + (limites.comprimido_archivos + 2) * 1536 + 20 * 1024
+
+
+def _comprobar_fin_de_tar(datos: bytes, tipo: str, desde: int, limites: Limites, fin: float) -> None:
+    """Desde `desde` (donde acaba el ultimo miembro) tiene que venir el marcador de fin (dos bloques
+    de 512 bytes en cero) o, sin marcador, solo ceros: otro byte es un tar cortado o danado. Lo que
+    siga a un marcador completo no se mira, como hace GNU tar."""
+    base = _abrir_base(datos, tipo)
+    lector = _Lector(base, _tope_flujo(limites), fin)
+    try:
+        while desde > 0:
+            bloque = lector.read(min(desde, _BLOQUE))
+            if not bloque:
+                return
+            desde -= len(bloque)
+        marcador = 2 * 512
+        while marcador > 0:
+            bloque = lector.read(marcador)
+            if not bloque:
+                return
+            if any(bloque):
+                raise _Falla("comprimido_corrupto")
+            marcador -= len(bloque)
+    finally:
+        base.close()
+
+
 def _abrir_tar(datos: bytes, tipo: str, limites: Limites, fin: float) -> tarfile.TarFile:
     """Tar en modo flujo (`r|`) sobre el contenido descomprimido por nosotros y acotado en bytes."""
-    tope = limites.comprimido_bytes + (limites.comprimido_archivos + 2) * 1536 + 20 * 1024
-    return tarfile.open(fileobj=_Lector(_abrir_base(datos, tipo), tope, fin), mode="r|")  # type: ignore[call-overload]
+    return tarfile.open(fileobj=_Lector(_abrir_base(datos, tipo), _tope_flujo(limites), fin),
+                        mode="r|")  # type: ignore[call-overload]
 
 
 _ERRORES_TAR = (tarfile.TarError, OSError, EOFError, zlib.error)
@@ -298,9 +349,10 @@ def _extraer_tar(datos: bytes, tipo: str, destino: Path, limites: Limites,
                     raise _Falla("ruta_insegura")
                 if _aceptar(ruta, m.size, vistos, omitidos, total, limites):
                     validas[indice] = ruta
+        _comprobar_fin_de_tar(datos, tipo, tar.offset, limites, fin)
         return _copiar_tar(datos, tipo, destino, limites, fin, validas, omitidos)
     except _ERRORES_TAR as e:
-        raise _Falla("comprimido_corrupto") from e
+        raise _Falla(_aviso_de_falla(e)) from e
 
 
 def _copiar_tar(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: float,
@@ -326,7 +378,9 @@ def _copiar_tar(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: f
             try:  # un nombre que este sistema no admite no tumba el resto
                 salida.parent.mkdir(parents=True, exist_ok=True)
                 f = open(salida, "xb")
-            except OSError:
+            except OSError as e:
+                if _es_fallo_de_escritura(e) and not salida.is_dir():
+                    raise _Falla("sin_espacio_temporal") from e
                 omitidos[ruta] = "no_extraido"
                 continue
             leido = 0
@@ -367,7 +421,7 @@ def _extraer_comprimido_simple(datos: bytes, tipo: str, destino: Path, limites: 
             return _extraer_tar(datos, tipo, destino, limites, fin)
         return _extraer_un_archivo(datos, tipo, destino, limites, fin, nombre)
     except (OSError, EOFError, zlib.error) as e:
-        raise _Falla("comprimido_corrupto") from e
+        raise _Falla(_aviso_de_falla(e)) from e
 
 
 def _extraer_un_archivo(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: float,

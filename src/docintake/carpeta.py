@@ -385,7 +385,12 @@ def _copiar_volumenes(partes: list[Path], trabajo: Path, limites: Limites, fin: 
                 raise comprimidos._Falla("comprimido_corrupto")
         restante -= len(datos)
         comprimidos._plazo(fin)
-        copia.write_bytes(datos)
+        try:
+            copia.write_bytes(datos)
+        except OSError as e:
+            if comprimidos._es_fallo_de_escritura(e):
+                raise comprimidos._Falla("sin_espacio_temporal") from e
+            raise
     return copias
 
 

@@ -1,5 +1,6 @@
 """Pruebas para expansion de comprimidos en convertir_carpeta y convertir_comprimido."""
 
+import errno
 import hashlib
 import json
 import os
@@ -691,3 +692,27 @@ def test_progreso_convertir_comprimido(tmp_path):
     vistos = []
     convertir_comprimido(origen / "bases.zip", destino, progreso=lambda h, t: vistos.append((h, t)))
     assert vistos == [(0, 2), (1, 2), (2, 2)]
+
+
+def test_volumen_sin_espacio_al_copiar(tmp_path, monkeypatch):
+    o = tmp_path / "o"
+    o.mkdir()
+    (o / "b.7z.001").write_bytes(b"7z\xbc\xaf\x27\x1c")
+    (o / "b.7z.002").write_bytes(b"7z\xbc\xaf\x27\x1c")
+
+    original = Path.write_bytes
+
+    def solo_entrada(self, datos):
+        if self.name.startswith("entrada"):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return original(self, datos)
+
+    monkeypatch.setattr(Path, "write_bytes", solo_entrada)
+    m = convertir_carpeta(o, tmp_path / "d")
+    assert m["archivos"]["b.7z.001"]["avisos"] == ["sin_espacio_temporal"]
+
+    partes = [o / "b.7z.001", o / "b.7z.002"]
+    trabajo = tmp_path / "trabajo"
+    trabajo.mkdir()
+    with pytest.raises(carpeta.comprimidos._Falla, match="sin_espacio_temporal"):
+        carpeta._copiar_volumenes(partes, trabajo, Limites(), fin=float("inf"))
