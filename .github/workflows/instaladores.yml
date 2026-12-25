@@ -6,6 +6,7 @@ name: Instaladores
 
 on:
   push:
+    branches: ["main"] # Las ramas de trabajo se prueban por su PR.
     paths:
       - "scripts/**"
       - "src/docintake/**"

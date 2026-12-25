@@ -63,3 +63,33 @@ def test_readme_scripts_apuntan_a_la_version():
     texto = "".join(_bloques_instalacion("README.md"))
     for script in ("instalar-ocr.sh", "instalar-ocr.ps1"):
         assert f"/v{__version__}/scripts/{script}" in texto
+
+
+def test_cambios_salida():
+    for nombre in ("README.md", "README.es.md", "CHANGELOG.md"):
+        texto = (RAIZ / nombre).read_text("utf-8")
+        assert "PPTX" in texto and "ODP" in texto and "[imagen]" in texto
+        assert "docx_ilegible" in texto and "imagenes_no_extraidas:" in texto
+        assert "[i]" in texto and "Comentarios:" in texto
+
+
+def test_troceado_documentado():
+    for nombre in ("README.md", "README.es.md", "CHANGELOG.md"):
+        texto = (RAIZ / nombre).read_text("utf-8")
+        for palabra in ("trocear", "max_caracteres", "progreso", "--silencioso"):
+            assert palabra in texto, (nombre, palabra)
+
+
+def test_mcp_documentado():
+    for nombre in ("README.md", "README.es.md"):
+        texto = (RAIZ / nombre).read_text(encoding="utf-8")
+        for frase in (
+            'pip install "docintake[mcp]"',
+            "python -m docintake mcp",
+            "--leer",
+            "--escribir",
+            "respuesta_truncada",
+            "convertir_comprimido",
+            "doctor",
+        ):
+            assert frase in texto, (nombre, frase)

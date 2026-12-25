@@ -1,6 +1,6 @@
 """docintake: documentos a Markdown con procedencia."""
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 
 from docintake import formatos, registro  # noqa: F401  (los formatos se registran al importarse)
 from docintake.carpeta import Manifiesto, convertir_carpeta, convertir_comprimido
@@ -12,6 +12,7 @@ from docintake.ocr import ocr_disponible
 from docintake.render import RenderFallido, renderizar_paginas
 from docintake.registro import Contexto, Conversion, registrar
 from docintake.tipos import Bloque, Estado, Limites, Procedencia, Resultado, Tramo
+from docintake.trozos import Trozo, trocear
 
 
 registro._INTERNOS = frozenset(registro._CONVERSORES)  # los formatos ya se registraron
@@ -30,6 +31,7 @@ __all__ = [
     "RenderFallido",
     "Resultado",
     "Tramo",
+    "Trozo",
     "__version__",
     "como_dato",
     "convertir",
@@ -41,4 +43,5 @@ __all__ = [
     "ocr_disponible",
     "registrar",
     "renderizar_paginas",
+    "trocear",
 ]

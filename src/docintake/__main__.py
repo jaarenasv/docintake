@@ -2,19 +2,38 @@
 que no cambian el codigo de salida. Codigo de salida de `doctor` = `Diagnostico.codigo` (0 ok, 1 falta algo
 obligatorio, 2 solo falta osd); uso incorrecto = 64.
 
-`python -m docintake convertir <archivo|carpeta|comprimido> --salida <dir> [--json]`: una linea por archivo con
-estado, ruta y avisos. Sale con 0 si todo quedo `ok` o `parcial`, 1 si no, 64 si la entrada o la
-salida no sirven."""
+`python -m docintake convertir <archivo|carpeta|comprimido> --salida <dir> [--json] [--silencioso]`:
+una linea por archivo con estado, ruta y avisos. Sale con 0 si todo quedo `ok` o `parcial`, 1 si no,
+64 si la entrada o la salida no sirven.
+
+`python -m docintake trocear <archivo.md> [--max-caracteres N] [--solape N] [--json]`: corta el
+Markdown en trozos con procedencia. Con `--json` imprime una lista de objetos
+`{"indice", "texto", "refs", "inicio", "fin"}`; sin `--json`, una linea por trozo,
+`<indice>  <inicio>-<fin>  <refs separadas por coma>`, sin el texto del documento. Sale con 0 si
+todo salio bien, 1 si no se pudo leer el archivo o no es UTF-8, 64 de uso incorrecto.
+
+`python -m docintake mcp --leer <carpeta> [--leer ...] [--escribir <carpeta> ...]`: servidor MCP
+por stdio con las herramientas convertir, convertir_carpeta, convertir_comprimido y doctor.
+--leer es obligatorio. El SDK se importa solo al entrar en este subcomando (extra mcp)."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
 from pathlib import Path
 
-from docintake import Limites, __version__, convertir, convertir_carpeta, convertir_comprimido
+from docintake import (
+    Limites,
+    __version__,
+    convertir,
+    convertir_carpeta,
+    convertir_comprimido,
+    trocear,
+)
+from docintake._saneado import visible as _visible
 from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
 from docintake.doctor import SCRIPT_WINDOWS, URL_SCRIPT_WINDOWS, Diagnostico, diagnosticar
 
@@ -70,20 +89,35 @@ def _texto(d: Diagnostico) -> str:
 
 def _parser() -> argparse.ArgumentParser:
     p = _Parser(prog="python -m docintake")
-    sub = p.add_subparsers(dest="comando", required=True, metavar="{doctor,convertir}")
+    sub = p.add_subparsers(dest="comando", required=True, metavar="{doctor,convertir,trocear,mcp}")
     doc = sub.add_parser("doctor", help="check the OCR components, LibreOffice and 7-Zip, and show how to install what is missing")
     doc.add_argument("--json", action="store_true", help="print the diagnosis as JSON")
     conv = sub.add_parser("convertir", help="convert a file, archive or folder to Markdown")
     conv.add_argument("entrada", type=Path, help="file, archive or folder to convert")
     conv.add_argument("--salida", type=Path, required=True, help="output folder for the .md files")
     conv.add_argument("--json", action="store_true", help="print the result (file) or the manifest (folder/archive) as JSON")
+    conv.add_argument("--metadatos", choices=["ninguno", "basicos", "completos"], default="basicos",
+                      help="document metadata mode (default: basicos)")
+    conv.add_argument("--silencioso", action="store_true", help="do not show progress")
+    tro = sub.add_parser("trocear", help="cut a Markdown file into chunks with provenance")
+    tro.add_argument("entrada", type=Path, help="Markdown file to chunk")
+    tro.add_argument("--max-caracteres",
+                     type=int, default=2000, help="max characters per chunk (default: 2000)")
+    tro.add_argument("--solape", type=int, default=200,
+                     help="overlap between chunks (default: 200)")
+    tro.add_argument("--json", action="store_true", help="print the chunks as JSON")
+
+    mcp = sub.add_parser("mcp", help="run the MCP server over stdio")
+    mcp.add_argument("--leer", action="append", type=Path, required=True,
+                     help="folder allowed for reading (repeatable)")
+    mcp.add_argument("--escribir", action="append", type=Path,
+                     help="folder allowed for writing (repeatable)")
     return p
 
 
-def _visible(texto: str) -> str:
-    """Escapa los caracteres no imprimibles (ESC, controles, nombres no UTF-8): un nombre de archivo
-    nunca manda secuencias a la terminal."""
-    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in texto)
+def _json(obj: object, *, ordenar: bool = False) -> str:
+    """JSON con todo lo no ASCII escapado: sirve en cualquier codificacion de consola."""
+    return json.dumps(obj, ensure_ascii=True, indent=2, sort_keys=ordenar)
 
 
 def _linea(estado: str, ruta: str, avisos: list[str]) -> str:
@@ -109,7 +143,7 @@ def _mostrar_manifiesto(manifiesto: dict, como_json: bool) -> int:
     """Imprime el manifiesto (JSON o lineas) y devuelve el codigo de salida (0 si todo ok/parcial)."""
     archivos = manifiesto["archivos"]
     if como_json:
-        print(json.dumps(manifiesto, indent=2, ensure_ascii=False, sort_keys=True))
+        print(_json(manifiesto, ordenar=True))
     else:
         for ruta in sorted(archivos):
             e = archivos[ruta]
@@ -130,6 +164,27 @@ def _es_comprimido(ruta: Path) -> bool:
         return detectar_tipo(f.read(), ruta.suffix.lower()) in COMPRIMIDOS
 
 
+@contextlib.contextmanager
+def _progreso(silencioso: bool):
+    """Entrega una funcion de progreso o None si no hay terminal o modo silencioso."""
+    escribio = False
+
+    def progreso(hechos: int, total: int) -> None:
+        nonlocal escribio
+        escribio = True
+        sys.stderr.write(f"\r[{hechos}/{total}]")
+        sys.stderr.flush()
+
+    if silencioso or not sys.stderr.isatty():
+        yield None
+    else:
+        try:
+            yield progreso
+        finally:
+            if escribio:
+                sys.stderr.write("\n")
+
+
 def _convertir(args: argparse.Namespace) -> int:
     """0 si todo salio `ok` o `parcial`, 1 si no; 64 si la entrada o la salida no sirven."""
     entrada, salida = args.entrada, args.salida
@@ -144,14 +199,17 @@ def _convertir(args: argparse.Namespace) -> int:
             return 1
         if comprimido:
             try:
-                manifiesto = convertir_comprimido(entrada, salida)
+                with _progreso(args.silencioso) as progreso:
+                    manifiesto = convertir_comprimido(
+                        entrada, salida, metadatos=args.metadatos, progreso=progreso
+                    )
             except ValueError as e:
                 return _error(str(e))
             except OSError as e:
                 return _error(f"cannot use {salida}: {e.strerror}")
             return _mostrar_manifiesto(manifiesto, args.json)
         try:
-            r = convertir(entrada, entrada.name)
+            r = convertir(entrada, entrada.name, metadatos=args.metadatos)
         except OSError as e:
             print(f"python -m docintake: error: cannot read {_visible(str(entrada))}: {e.strerror}", file=sys.stderr)
             return 1
@@ -167,7 +225,7 @@ def _convertir(args: argparse.Namespace) -> int:
         if args.json:
             datos = r.to_json()
             datos.pop("markdown", None)
-            print(json.dumps(datos, indent=2, ensure_ascii=False))
+            print(_json(datos))
         else:
             print(_linea(r.estado, entrada.name, list(r.avisos)))
         return 0 if r.estado in ("ok", "parcial") else 1
@@ -176,13 +234,45 @@ def _convertir(args: argparse.Namespace) -> int:
         return _error(f"not a file, archive or folder: {entrada}")
 
     try:
-        manifiesto = convertir_carpeta(entrada, salida)
+        with _progreso(args.silencioso) as progreso:
+            manifiesto = convertir_carpeta(
+                entrada, salida, metadatos=args.metadatos, progreso=progreso
+            )
     except ValueError as e:
         return _error(str(e))
     except OSError as e:
         return _error(f"cannot use {salida}: {e.strerror}")
 
     return _mostrar_manifiesto(manifiesto, args.json)
+
+
+def _trocear(args: argparse.Namespace) -> int:
+    """Corta un archivo Markdown en trozos con procedencia y los imprime."""
+    entrada: Path = args.entrada
+    if not entrada.is_file():
+        return _error(f"no such file: {entrada}")
+    try:
+        texto = entrada.read_bytes().decode("utf-8-sig")
+    except OSError as e:
+        mensaje = f"cannot read {entrada}: {e.strerror}"
+        print(f"python -m docintake: error: {_visible(mensaje)}", file=sys.stderr)
+        return 1
+    except UnicodeDecodeError:
+        mensaje = f"not UTF-8 text: {entrada}"
+        print(f"python -m docintake: error: {_visible(mensaje)}", file=sys.stderr)
+        return 1
+    try:
+        trozos = trocear(texto, max_caracteres=args.max_caracteres, solape=args.solape)
+    except ValueError:
+        return _error("--max-caracteres must be at least 1 and --solape between 0 and"
+                      " --max-caracteres // 2")
+    if args.json:
+        campos = ("indice", "texto", "refs", "inicio", "fin")
+        print(_json([{c: getattr(t, c) for c in campos} for t in trozos]))
+    else:
+        for t in trozos:
+            print(_visible(f"{t.indice}  {t.inicio}-{t.fin}  {', '.join(t.refs)}"))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -194,12 +284,41 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.comando == "convertir":
         return _convertir(args)
+    if args.comando == "trocear":
+        return _trocear(args)
+    if args.comando == "mcp":
+        return _mcp(args)
     d = diagnosticar()
     if args.json:
-        print(json.dumps(d.to_json(), indent=2))
+        print(_json(d.to_json()))
     else:
         print(_texto(d))
     return d.codigo
+
+
+def _mcp(args: argparse.Namespace) -> int:
+    """Ejecuta el servidor MCP por stdio.
+
+    Primero valida las carpetas con `Carpetas.crear` (ValueError -> error 64) y solo despues
+    importa el SDK de MCP (dentro del try/except ImportError -> error 1, sin traceback).
+    """
+    from docintake.herramientas_mcp import Carpetas
+
+    try:
+        carpetas = Carpetas.crear(args.leer, args.escribir or [])
+    except ValueError as e:
+        return _error(str(e))
+    try:
+        from docintake import servidor_mcp
+    except ImportError:
+        print(
+            'python -m docintake: error: the MCP server needs the extra: '
+            'pip install "docintake[mcp]"',
+            file=sys.stderr,
+        )
+        return 1
+    servidor_mcp.servir(carpetas)
+    return 0
 
 
 if __name__ == "__main__":

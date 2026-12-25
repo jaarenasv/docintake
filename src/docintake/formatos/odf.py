@@ -12,16 +12,21 @@ from __future__ import annotations
 import functools
 import io
 import lzma
+import re
+import uuid
 import zipfile
 import zlib
 from collections.abc import Iterator
+from urllib.parse import unquote
 from xml.etree.ElementTree import Element, ParseError
 
 from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 
+from docintake.formatos import imagen, incrustadas
 from docintake.formatos.tablas import tabla_markdown
 from docintake.formatos.xlsx import MAX_COLUMNAS
+from docintake.metadatos import de_odf
 from docintake.registro import Contexto, Conversion, registrar
 from docintake.tipos import Tramo
 from docintake.zipguard import revisar_zip
@@ -33,7 +38,7 @@ _NS = {
     "draw": "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0",
     "presentation": "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0",
 }
-_MIN_ALNUM = 20
+_HREF = "{http://www.w3.org/1999/xlink}href"
 _MAX_ESPACIOS = 100
 _IMAGEN = "[imagen]"
 
@@ -63,8 +68,13 @@ _FILAS_REP = _q("table", "number-rows-repeated")
 _COLS_REP = _q("table", "number-columns-repeated")
 _PAGINA = _q("draw", "page")
 _OMITIR = frozenset(
-    {_q("text", "tracked-changes"), _q("text", "changed-region")}
-)  # revisiones: texto borrado
+    {
+        _q("text", "tracked-changes"),
+        _q("text", "changed-region"),
+        _q("office", "annotation"),
+        _q("office", "annotation-end"),
+    }
+)
 
 # Presupuesto de todo el documento para lo que se materializa por repeticion (columnas y filas no
 # vacias repetidas, filas vacias previas a contenido): unos 20 MiB de texto de celda. Los topes por
@@ -76,12 +86,52 @@ _COSTO_FILA = 4  # "| " + " |" + salto de linea de cada fila
 
 
 class _Estado:
-    """Notas al pie y cuenta de imagenes de un documento."""
-
-    def __init__(self) -> None:
+    def __init__(self, con_ocr: bool = False) -> None:
         self.notas: list[str] = []
-        self.imagenes = 0
         self.restante = _PRESUPUESTO
+        self.hrefs: list[str] = []
+        self.con_ocr = con_ocr
+
+    def imagen(self, el: Element) -> str:
+        if not self.con_ocr:
+            return _IMAGEN
+        self.hrefs.append(el.get(_HREF, ""))
+        # XML no admite NUL. El indice sigue al marcador al reordenar notas y titulos.
+        return f"\0{len(self.hrefs) - 1}\0"
+
+
+def _leer_imagen(z: zipfile.ZipFile, href: str) -> bytes:
+    href = unquote(href)
+    if not href or href.startswith("/") or "\\" in href or ":" in href or ".." in href.split("/"):
+        return b""
+    try:
+        return z.read(href.removeprefix("./"))
+    except Exception:  # noqa: BLE001 - entrada ausente o danada
+        return b""
+
+
+def _ocr(datos: bytes, contexto: Contexto, st: _Estado, bloques: list[str]):
+    if not st.hrefs:
+        return bloques, incrustadas.Lectura(), 0
+    separador = f"\n{uuid.uuid4().hex}\n"
+    marcador = "\0imagen\0"
+    imagenes: list[bytes] = []
+    # El zip ya paso revisar_zip. No volver a descomprimir entradas repetidas.
+    with zipfile.ZipFile(io.BytesIO(datos)) as z:
+        @functools.cache
+        def leer(href: str) -> bytes:
+            return _leer_imagen(z, href)
+
+        def marcar(m: re.Match[str]) -> str:
+            href = st.hrefs[int(m[1])]
+            imagenes.append(leer(href) if len(imagenes) < contexto.limites.imagenes_ocr else b"")
+            return marcador
+
+        md = re.sub(r"\0([0-9]+)\0", marcar, separador.join(bloques))
+    lectura = incrustadas.leer(imagenes, contexto)
+    md = incrustadas.reemplazar(md, marcador, lectura.textos)
+    finales = md.split(separador)
+    return finales, lectura, len(imagenes)
 
 
 def _entero(valor: str | None, defecto: int = 1) -> int:
@@ -96,15 +146,16 @@ def _texto(el: Element, st: _Estado) -> str:
     """Texto de un parrafo: respeta espacios, tabuladores y saltos; la nota al pie deja `[n]`."""
     partes = [el.text or ""]
     for hijo in el:
-        if hijo.tag == _S:
+        if hijo.tag in _OMITIR:
+            pass
+        elif hijo.tag == _S:
             partes.append(" " * min(_entero(hijo.get(_q("text", "c"))), _MAX_ESPACIOS))
         elif hijo.tag == _TAB:
             partes.append(" ")
         elif hijo.tag == _SALTO:
             partes.append("\n")
         elif hijo.tag == _IMG:
-            st.imagenes += 1
-            partes.append(_IMAGEN)
+            partes.append(st.imagen(hijo))
         elif hijo.tag == _NOTA:
             cuerpo = hijo.find(_CUERPO_NOTA)
             texto = " ".join(_parrafos(cuerpo, st)) if cuerpo is not None else ""
@@ -285,8 +336,7 @@ def _recorrer(
             if md:
                 salida.append(("t", md, 0))
         elif tag == _IMG:
-            st.imagenes += 1
-            salida.append(("p", _IMAGEN, 0))
+            salida.append(("p", st.imagen(hijo), 0))
         else:
             _recorrer(hijo, st, salida, tope, avisos)
 
@@ -357,7 +407,12 @@ def convertir_odt(datos: bytes, contexto: Contexto) -> Conversion:
     cuerpo = _cuerpo(raiz, "text")
     if cuerpo is None:
         return _vacio(["xml_invalido"])
-    st = _Estado()
+    try:
+        with zipfile.ZipFile(io.BytesIO(datos)) as z:
+            crudos = de_odf(z)
+    except Exception:  # noqa: BLE001 - los metadatos nunca rompen la conversion
+        crudos = {}
+    st = _Estado(con_ocr=True)
     items: list[tuple[str, str, int]] = []
     avisos: set[str] = set()
     _recorrer(cuerpo, st, items, contexto.limites.filas_hoja, avisos)
@@ -370,25 +425,37 @@ def convertir_odt(datos: bytes, contexto: Contexto) -> Conversion:
         actual.append(md)
     if actual:
         bloques.append(actual)
+    comentarios = []
+    for comentario in cuerpo.iter(_q("office", "annotation")):
+        texto = " ".join(_parrafos(comentario, st)).strip()
+        if texto:
+            autor = ""
+            if contexto._extra.get("metadatos") == "completos":
+                autor = comentario.findtext("{http://purl.org/dc/elements/1.1/}creator", "").strip()
+            comentarios.append(f"- {texto}" + (f" ({autor})" if autor else ""))
     notas = [f"[{i}] {t}" for i, t in enumerate(st.notas, start=1) if t]
     if notas:
         if not bloques:
             bloques.append([])
         bloques[-1].append("Notas:\n" + "\n".join(notas))
-    tramos = [Tramo(f"seccion:{i}", "\n\n".join(b)) for i, b in enumerate(bloques, start=1)]
-    sin_imagenes = "\n".join(t.texto for t in tramos).replace(_IMAGEN, "")
-    solo_imagenes = sum(c.isalnum() for c in sin_imagenes) < _MIN_ALNUM
-    lista = sorted(avisos)
-    if st.imagenes:
-        lista.append(f"imagenes_no_extraidas:{st.imagenes}")
-        if solo_imagenes:
-            return Conversion(
-                estado="requiere_ocr", tramos=[], avisos=lista, paginas=None, hojas=None
-            )
+    if comentarios:
+        if not bloques:
+            bloques.append([])
+        bloques[-1].append("Comentarios:\n" + "\n".join(comentarios))
+    textos, lectura, total = _ocr(datos, contexto, st, ["\n\n".join(b) for b in bloques])
+    tramos = [Tramo(f"seccion:{i}", t) for i, t in enumerate(textos, 1)]
+    md = "\n".join(textos)
+    estado, extras = incrustadas.avisos_y_estado(lectura, total, md)
+    lista = sorted(avisos) + extras
+    # En ODT un titulo breve por si solo tampoco basta como cuerpo legible.
+    if total and not lectura.textos and sum(c.isalnum() for c in md.replace(_IMAGEN, "")) < imagen._MIN_ALNUM:
+        return Conversion(
+            estado="requiere_ocr", tramos=[], avisos=lista, paginas=None, hojas=None, metadatos=crudos
+        )
     if not tramos:
         return _vacio(["sin_texto"])
     return Conversion(
-        estado="parcial" if lista else "ok", tramos=tramos, avisos=lista, paginas=None, hojas=None
+        estado="parcial" if avisos else estado, tramos=tramos, avisos=lista, paginas=None, hojas=None, metadatos=crudos
     )
 
 
@@ -400,6 +467,11 @@ def convertir_ods(datos: bytes, contexto: Contexto) -> Conversion:
     cuerpo = _cuerpo(raiz, "spreadsheet")
     if cuerpo is None:
         return _vacio(["xml_invalido"])
+    try:
+        with zipfile.ZipFile(io.BytesIO(datos)) as z:
+            crudos = de_odf(z)
+    except Exception:  # noqa: BLE001 - los metadatos nunca rompen la conversion
+        crudos = {}
     st = _Estado()
     tramos: list[Tramo] = []
     avisos: list[str] = []
@@ -421,6 +493,7 @@ def convertir_ods(datos: bytes, contexto: Contexto) -> Conversion:
         avisos=avisos,
         paginas=None,
         hojas=tuple(nombres),
+        metadatos=crudos,
     )
 
 
@@ -429,7 +502,7 @@ def _pagina(pagina: Element, st: _Estado, tope: int, avisos: set[str]) -> tuple[
     titulo: list[tuple[str, str, int]] = []
     resto: list[tuple[str, str, int]] = []
     notas: list[str] = []
-    antes = st.imagenes
+    antes = len(st.hrefs)
     primera_nota = len(st.notas)
     for hijo in pagina:
         if hijo.tag == _NOTAS_PRES:
@@ -440,10 +513,10 @@ def _pagina(pagina: Element, st: _Estado, tope: int, avisos: set[str]) -> tuple[
     notas.extend(
         f"[{i}] {t}" for i, t in enumerate(st.notas[primera_nota:], start=primera_nota + 1) if t
     )
-    partes = [m for _, md, _ in titulo + resto if (m := md.replace(_IMAGEN, "").strip())]
+    partes = [m for _, md, _ in titulo + resto if (m := md.strip())]
     if notas:
         partes.append("Notas:\n" + "\n".join(notas))
-    return "\n\n".join(partes), st.imagenes - antes
+    return "\n\n".join(partes), len(st.hrefs) - antes
 
 
 def _envolver(hijo: Element) -> Element:
@@ -460,30 +533,41 @@ def convertir_odp(datos: bytes, contexto: Contexto) -> Conversion:
     cuerpo = _cuerpo(raiz, "presentation")
     if cuerpo is None:
         return _vacio(["xml_invalido"])
-    st = _Estado()
+    try:
+        with zipfile.ZipFile(io.BytesIO(datos)) as z:
+            crudos = de_odf(z)
+    except Exception:  # noqa: BLE001 - los metadatos nunca rompen la conversion
+        crudos = {}
+    st = _Estado(con_ocr=True)
     avisos: set[str] = set()
     tramos: list[Tramo] = []
     sin_texto: list[int] = []
     paginas = cuerpo.findall(_PAGINA)
-    for n, pagina in enumerate(paginas, start=1):
-        md, imagenes = _pagina(pagina, st, contexto.limites.filas_hoja, avisos)
-        if md:
-            tramos.append(Tramo(f"seccion:{n}", md))
-        elif imagenes:
+    bloques = [_pagina(p, st, contexto.limites.filas_hoja, avisos) for p in paginas]
+    textos, lectura, total = _ocr(datos, contexto, st, [md for md, _ in bloques])
+    # Como en PPTX, los logos sin leer no degradan diapositivas con texto.
+    extras = []
+    if contexto.limites.imagenes_ocr:
+        _, extras = incrustadas.avisos_y_estado(lectura, total, "\n".join(textos))
+    for n, (md, (_, imagenes)) in enumerate(zip(textos, bloques), 1):
+        if imagenes and not md.replace(_IMAGEN, "").strip():
             sin_texto.append(n)
-    lista = sorted(avisos)
+        elif md:
+            tramos.append(Tramo(f"seccion:{n}", md))
+    lista = sorted(avisos) + extras
     if sin_texto:
         lista.append("diapositivas_sin_texto:[" + ",".join(map(str, sin_texto)) + "]")
     if not tramos and sin_texto:
         return Conversion(
-            estado="requiere_ocr", tramos=[], avisos=lista, paginas=len(paginas), hojas=None
+            estado="requiere_ocr", tramos=[], avisos=lista, paginas=len(paginas), hojas=None, metadatos=crudos
         )
     return Conversion(
-        estado="parcial" if lista else "ok",
+        estado="parcial" if avisos or sin_texto or lectura.incompleto else "ok",
         tramos=tramos,
         avisos=lista,
         paginas=len(paginas),
         hojas=None,
+        metadatos=crudos,
     )
 
 

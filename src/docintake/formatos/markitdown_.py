@@ -7,21 +7,23 @@ padre; solo el hijo lo carga.
 
 from __future__ import annotations
 
+import base64
 import csv
 import io
 import re
 import zipfile
+from dataclasses import replace
 
+from docintake.formatos import docx_partes, incrustadas
+from docintake.metadatos import de_ooxml
 from docintake.registro import Contexto, Conversion, registrar
 from docintake.tipos import Tramo
 from docintake.zipguard import revisar_zip
 
 _SEPARADORES = (",", ";", "\t", "|")
 _MIN_ALNUM = 20
-_IMAGEN_DATOS = re.compile(r"!\[[^\]]*\]\(\s*data:[^)]*\)", re.IGNORECASE)
+_IMAGEN_DATOS = re.compile(r"!\[(?:[^\]\n]|\](?!\())*\]\(\s*data:([^)]*)\)", re.IGNORECASE)
 _IMAGEN_MD = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-PLACEHOLDER = "[imagen]"
-_EXT_IMAGEN = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".emf", ".wmf", ".svg", ".webp")
 
 
 def _crear(extension: str):
@@ -36,34 +38,59 @@ def _crear(extension: str):
     return md
 
 
-def _a_markdown(datos: bytes, extension: str, charset: str | None = None) -> str:
+def _a_markdown(datos: bytes, extension: str, charset: str | None = None, *, conservar_imagenes: bool = False) -> str:
     from markitdown import StreamInfo
 
     md = _crear(extension)
     info = StreamInfo(extension=extension, charset=charset)
-    return md.convert_stream(io.BytesIO(datos), stream_info=info).markdown
+    return md.convert_stream(io.BytesIO(datos), stream_info=info, keep_data_uris=conservar_imagenes).markdown
 
 
-def _una_seccion(texto: str, estado="ok", avisos: list[str] | None = None) -> Conversion:
-    return Conversion(estado=estado, tramos=[Tramo("seccion:1", texto)], avisos=avisos or [], paginas=None, hojas=None)
+def _una_seccion(texto: str, estado="ok", avisos: list[str] | None = None, metadatos: dict | None = None) -> Conversion:
+    return Conversion(estado=estado, tramos=[Tramo("seccion:1", texto)], avisos=avisos or [], paginas=None, hojas=None, metadatos=metadatos)
 
 
-def _con_imagenes(md: str, embebidas: int = 0) -> Conversion:
-    """Las imagenes con data: URI se cambian por `[imagen]` (nunca se vuelca base64) y se
-    cuentan. Solo imagenes (menos de 20 alfanumericos de texto): `requiere_ocr`; texto mas
-    imagenes: `parcial` con `imagenes_no_extraidas:<n>`."""
-    md, n = _IMAGEN_DATOS.subn(PLACEHOLDER, md)
-    n = max(n, embebidas)
-    texto = _IMAGEN_MD.sub("", md).replace(PLACEHOLDER, "")
-    hay_imagen = n > 0 or _IMAGEN_MD.search(md) is not None
-    solo_imagenes = sum(c.isalnum() for c in texto) < _MIN_ALNUM
-    if n > 0 and solo_imagenes:
-        return Conversion(estado="requiere_ocr", tramos=[], avisos=[f"imagenes_no_extraidas:{n}"], paginas=None, hojas=None)
-    if hay_imagen and solo_imagenes:
-        return Conversion(estado="requiere_ocr", tramos=[], avisos=[], paginas=None, hojas=None)
-    if n > 0:
-        return _una_seccion(md, "parcial", [f"imagenes_no_extraidas:{n}"])
-    return _una_seccion(md)
+def _decodificar_imagen(uri: str, tope: int) -> bytes:
+    maximo = 4 * ((tope + 2) // 3)
+    coma = uri.find(",", 0, 32)
+    if coma < 0 or len(uri) - coma - 1 > maximo + 128:
+        return b""
+    if uri[:coma].lower() not in {
+        "image/png;base64", "image/jpeg;base64", "image/jpg;base64", "image/gif;base64",
+        "image/bmp;base64", "image/webp;base64", "image/tiff;base64",
+    }:
+        return b""
+    carga = "".join(uri[coma + 1:].partition(' "')[0].split())
+    if len(carga) > maximo:
+        return b""
+    try:
+        datos = base64.b64decode(carga, validate=True)
+    except ValueError:
+        return b""
+    return datos if len(datos) <= tope else b""
+
+
+def _con_imagenes(md: str, contexto: Contexto, embebidas: int = 0, metadatos: dict | None = None) -> Conversion:
+    marcador = "\0imagen\0"
+    while marcador in md:
+        marcador += "\0"
+    imagenes: list[bytes] = []
+
+    def capturar(m: re.Match[str]) -> str:
+        if len(imagenes) < contexto.limites.imagenes_ocr:
+            imagenes.append(_decodificar_imagen(m[1], contexto.limites.archivo_bytes))
+        return marcador
+
+    md, n = _IMAGEN_DATOS.subn(capturar, md)
+    total = max(n, embebidas)
+    cuerpo = _IMAGEN_MD.sub("", md.replace(marcador, ""))
+    if not total and _IMAGEN_MD.search(md) and sum(c.isalnum() for c in cuerpo) < _MIN_ALNUM:
+        return Conversion(estado="requiere_ocr", tramos=[], metadatos=metadatos)
+    lectura = incrustadas.leer(imagenes, contexto)
+    estado, avisos = incrustadas.avisos_y_estado(lectura, total, cuerpo)
+    if estado == "requiere_ocr":
+        return Conversion(estado=estado, tramos=[], avisos=avisos, metadatos=metadatos)
+    return _una_seccion(incrustadas.reemplazar(md, marcador, lectura.textos), estado, avisos, metadatos)
 
 
 def convertir_docx(datos: bytes, contexto: Contexto) -> Conversion:
@@ -72,15 +99,43 @@ def convertir_docx(datos: bytes, contexto: Contexto) -> Conversion:
         estado = "rechazado" if aviso == "zip_grande" else "no_soportado"
         return Conversion(estado=estado, tramos=[], avisos=[aviso], paginas=None, hojas=None)
     with zipfile.ZipFile(io.BytesIO(datos)) as z:
-        medios = sum(
-            1 for e in z.namelist()
-            if e.startswith("word/media/") and e.lower().endswith(_EXT_IMAGEN)
-        )  # fmt: skip
-    return _con_imagenes(_a_markdown(datos, ".docx"), medios)
+        crudos = de_ooxml(z)
+        zip_bytes = contexto.limites.zip_bytes
+        encabezado, pie = docx_partes.encabezados_y_pies(z, zip_bytes)
+        try:
+            cuerpo, notas, comentarios, cambios, omitida, medios = docx_partes.preparar(
+                z, zip_bytes, contexto._extra.get("metadatos") == "completos"
+            )
+        except Exception:
+            return Conversion(estado="no_soportado", tramos=[], avisos=["docx_ilegible"], metadatos=crudos)
+    try:
+        md = _a_markdown(cuerpo, ".docx", conservar_imagenes=contexto.limites.imagenes_ocr > 0)
+    except Exception:
+        return Conversion(estado="no_soportado", tramos=[], avisos=["docx_ilegible"], metadatos=crudos)
+    resultado = _con_imagenes(md, contexto, medios, crudos)
+    avisos = resultado.avisos.copy()
+    if cambios:
+        avisos.append("cambios_sin_aceptar")
+    if omitida:
+        avisos.append("parte_ilegible")
+    tramos = []
+    if encabezado:
+        tramos.append(Tramo("encabezado", encabezado))
+    if resultado.tramos:
+        tramos.extend(docx_partes.secciones(resultado.tramos[0].texto))
+    if notas:
+        tramos.append(Tramo("notas", "Notas:\n\n" + "\n".join(notas)))
+    if comentarios:
+        tramos.append(Tramo("comentarios", "Comentarios:\n\n" + "\n".join(comentarios)))
+    if pie:
+        tramos.append(Tramo("pie", pie))
+    estado = "parcial" if omitida and resultado.estado == "ok" else resultado.estado
+    return replace(resultado, estado=estado, tramos=tramos, avisos=avisos)
 
 
 def convertir_html(datos: bytes, contexto: Contexto) -> Conversion:
-    return _con_imagenes(_a_markdown(datos, ".html"))
+    md = _a_markdown(datos, ".html", conservar_imagenes=contexto.limites.imagenes_ocr > 0)
+    return _con_imagenes(md, contexto)
 
 
 def _decodificar(datos: bytes) -> str:

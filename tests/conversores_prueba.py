@@ -56,3 +56,22 @@ def dormir_con_trabajo(datos, contexto):
 
 def dwg_de_prueba(datos, contexto):
     return Conversion("ok", [Tramo("pagina:1", "plano " + str(len(datos)))])
+
+
+def meta_prueba(datos, contexto):
+    return Conversion("ok", [Tramo("seccion:1", "x")],
+                      metadatos={"titulo": "Informe\x07 final", "autor": "Ana",
+                                 "empresa": "X", "creado": "2024-01-02T03:04:05",
+                                 "inventada": "no", "idioma": "es-CL"})
+
+
+def meta_lista(datos, contexto):
+    """Conversor de terceros que devuelve metadatos como lista (no dict)."""
+    return Conversion("ok", [Tramo("seccion:1", "x")], metadatos=["x"])
+
+
+def ruido_en_stdout(datos, contexto):
+    """Conversor de prueba que escribe ruido en stdout (fd 1) antes de convertir."""
+    print("ruido", flush=True)
+    os.write(1, b"ruido\n")
+    return Conversion(estado="ok", tramos=[Tramo("p:1", "x")])

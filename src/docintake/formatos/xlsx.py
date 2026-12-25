@@ -13,6 +13,7 @@ import datetime
 import io
 from itertools import zip_longest
 
+from docintake.metadatos import de_ooxml
 from docintake.formatos.tablas import tabla_markdown
 from docintake.registro import Contexto, Conversion, registrar
 from docintake.tipos import Tramo
@@ -77,10 +78,13 @@ def convertir_xlsx(datos: bytes, contexto: Contexto) -> Conversion:
         estado = "rechazado" if aviso == "zip_grande" else "no_soportado"
         return Conversion(estado=estado, tramos=[], avisos=[aviso], paginas=None, hojas=None)
     import openpyxl
+    import zipfile
 
     wb_val = openpyxl.load_workbook(io.BytesIO(datos), read_only=True, data_only=True)
     wb_form = openpyxl.load_workbook(io.BytesIO(datos), read_only=True, data_only=False)
     try:
+        with zipfile.ZipFile(io.BytesIO(datos)) as z:
+            crudos = de_ooxml(z)
         tramos: list[Tramo] = []
         avisos: list[str] = []
         nombres = tuple(wb_val.sheetnames)
@@ -100,7 +104,7 @@ def convertir_xlsx(datos: bytes, contexto: Contexto) -> Conversion:
     finally:
         wb_val.close()
         wb_form.close()
-    return Conversion(estado="parcial" if avisos else "ok", tramos=tramos, avisos=avisos, paginas=None, hojas=nombres)
+    return Conversion(estado="parcial" if avisos else "ok", tramos=tramos, avisos=avisos, paginas=None, hojas=nombres, metadatos=crudos)
 
 
 registrar("xlsx", convertir_xlsx)

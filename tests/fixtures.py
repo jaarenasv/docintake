@@ -171,3 +171,44 @@ def pdf_pagina_escaneada_con_sello(texto: str, sello: str = "Firmado digitalment
     pdf.set_xy(10, 280)
     pdf.cell(text=sello)
     return bytes(pdf.output())
+
+
+def pdf_con_tamanos(lineas: list[tuple[str, int]], *, paginas: int = 1) -> bytes:
+    from fpdf import FPDF
+
+    pdf = FPDF()
+    for _ in range(paginas):
+        pdf.add_page()
+        for texto, puntos in lineas:
+            pdf.set_font("Helvetica", size=puntos)
+            pdf.cell(h=10, text=texto, new_x="LMARGIN", new_y="NEXT")
+    return bytes(pdf.output())
+
+
+def pdf_con_marcadores(marcadores: list[tuple[int, str, int]]) -> bytes:
+    from fpdf import FPDF
+
+    pdf = FPDF()
+    pdf.set_font("Helvetica", size=11)
+    for nivel, titulo, pagina in marcadores:
+        while pdf.page_no() < pagina:
+            pdf.add_page()
+        pdf.start_section(titulo, level=nivel - 1)
+        for texto in (titulo, "Texto del cuerpo.", "Otra linea del cuerpo."):
+            pdf.cell(h=8, text=texto, new_x="LMARGIN", new_y="NEXT")
+    return bytes(pdf.output())
+
+
+def pdf_con_marcadores_rotos(roto: str) -> bytes:
+    if roto == "miles":
+        pdf = _pdf_base(["Bases"])
+        for i in range(2000):
+            pdf.start_section("Bases", level=0 if i % 50 == 0 else 1)
+        return bytes(pdf.output())
+    datos = pdf_con_marcadores([(1, "Bases", 1), (1, "Final", 1)])
+    # Mantener los desplazamientos de la tabla xref.
+    if roto == "destino_inexistente":
+        return datos.replace(b"/Dest [3 ", b"/Dest [0 ")
+    if roto == "ciclo":
+        return datos.replace(b"/Next 9 0 R", b"/Next 8 0 R")
+    return datos.replace(b"/Title (Bases)", b"/Title (Otros)")
