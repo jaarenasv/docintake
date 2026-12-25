@@ -17,6 +17,7 @@ pytest.importorskip("mcp")
 import anyio
 from mcp.client import Client
 from mcp.client.stdio import StdioServerParameters
+import mcp.types as mcp_types
 
 from docintake import servidor_mcp
 from docintake.herramientas_mcp import Carpetas
@@ -307,3 +308,216 @@ def test_error_del_sistema_de_archivos_llega_sin_ruta(tmp_path, monkeypatch, err
     assert r.is_error
     assert f"file system error: {causa}" in r.content[0].text
     assert "secret" not in r.content[0].text
+
+
+def _escribir_txts(leer: Path, nombres: list[str]) -> None:
+    for n in nombres:
+        (leer / n).write_text("contenido de " + n, encoding="utf-8")
+
+
+def _zip_de_txts(leer: Path, nombres: list[str]) -> Path:
+    import zipfile
+
+    zip_path = leer / "archivo.zip"
+    with zipfile.ZipFile(zip_path, "w") as z:
+        for n in nombres:
+            z.writestr(n, "contenido de " + n)
+    return zip_path
+
+
+def _progreso_por_mcp_async(srv, nombre: str, args: dict, cb):
+    async def _uno():
+        async with Client(srv, mode="legacy") as c:
+            return await c.call_tool(nombre, args, progress_callback=cb)
+
+    return anyio.run(_uno)
+
+
+def test_progreso_por_mcp(tmp_path):
+    leer = tmp_path / "leer"
+    escribir = tmp_path / "escribir"
+    leer.mkdir()
+    escribir.mkdir()
+    _escribir_txts(leer, ["a.txt", "b.txt", "c.txt"])
+    srv = _servidor(leer, escribir)
+
+    notificaciones: list[tuple[int, int, str | None]] = []
+
+    async def cb(progress: int, total: int, message: str | None) -> None:
+        notificaciones.append((progress, total, message))
+
+    r = _progreso_por_mcp_async(
+        srv, "convertir_carpeta",
+        {"origen": str(leer), "destino": str(escribir / "d")}, cb,
+    )
+    assert not r.is_error
+    assert len(notificaciones) >= 1
+    assert notificaciones[-1][:2] == (3, 3)
+    assert all(m is None for _, _, m in notificaciones)
+
+    # Igual para convertir_comprimido con un zip de 3 .txt.
+    zip_path = _zip_de_txts(leer, ["a.txt", "b.txt", "c.txt"])
+    notificaciones2: list[tuple[int, int, str | None]] = []
+
+    async def cb2(progress: int, total: int, message: str | None) -> None:
+        notificaciones2.append((progress, total, message))
+
+    r2 = _progreso_por_mcp_async(
+        srv, "convertir_comprimido",
+        {"origen": str(zip_path), "destino": str(escribir / "d2")}, cb2,
+    )
+    assert not r2.is_error
+    assert len(notificaciones2) >= 1
+    assert notificaciones2[-1][:2] == (3, 3)
+    assert all(m is None for _, _, m in notificaciones2)
+
+
+def test_sin_token_no_hay_progreso(tmp_path):
+    leer = tmp_path / "leer"
+    escribir1 = tmp_path / "escribir1"
+    escribir2 = tmp_path / "escribir2"
+    leer.mkdir()
+    escribir1.mkdir()
+    escribir2.mkdir()
+    _escribir_txts(leer, ["a.txt", "b.txt", "c.txt"])
+    srv = _servidor(leer, escribir1)
+
+    llegadas: list = []
+
+    async def guardar(mensaje):
+        llegadas.append(mensaje)
+
+    async def _sin_token():
+        async with Client(srv, mode="legacy", message_handler=guardar) as c:
+            return await c.call_tool(
+                "convertir_carpeta",
+                {"origen": str(leer), "destino": str(escribir1 / "d")},
+            )
+
+    r_sin = anyio.run(_sin_token)
+    progresos = [m for m in llegadas if isinstance(m, mcp_types.ProgressNotification)]
+    assert progresos == []
+
+    # Llamada con progreso a otro destino para comparar structured_content.
+    srv2 = _servidor(leer, escribir2)
+
+    notificaciones: list[tuple[int, int, str | None]] = []
+
+    async def cb(progress: int, total: int, message: str | None) -> None:
+        notificaciones.append((progress, total, message))
+
+    async def _con_token():
+        async with Client(srv2, mode="legacy") as c:
+            return await c.call_tool(
+                "convertir_carpeta",
+                {"origen": str(leer), "destino": str(escribir2 / "d")},
+                progress_callback=cb,
+            )
+
+    r_con = anyio.run(_con_token)
+    assert not r_con.is_error
+    assert len(notificaciones) >= 1
+    assert notificaciones[-1][:2] == (3, 3)
+
+    sin_sc = dict(r_sin.structured_content)
+    con_sc = dict(r_con.structured_content)
+    for d in (sin_sc, con_sc):
+        d.pop("destino", None)
+        d.pop("manifiesto", None)
+    assert sin_sc == con_sc
+
+
+def test_descripciones_en_ingles(tmp_path):
+    srv = _servidor(tmp_path)
+    herramientas = anyio.run(lambda: _listar(srv))
+    esperados = {"convertir", "convertir_carpeta", "convertir_comprimido", "doctor"}
+    assert {t.name for t in herramientas} == esperados
+    for t in herramientas:
+        desc = t.description or ""
+        assert "Convierte" not in desc, t.name
+        assert "devuelve" not in desc, t.name
+        assert ("Convert" in desc) or ("Check" in desc), t.name
+
+
+def test_candado_serializa_llamadas(tmp_path, monkeypatch):
+    leer = tmp_path / "leer"
+    escribir = tmp_path / "escribir"
+    leer.mkdir()
+    escribir.mkdir()
+    (leer / "a.txt").write_text("hola", encoding="utf-8")
+    srv = _servidor(leer, escribir)
+
+    estado = {"activas": 0, "maximo": 0}
+
+    def falso(carpetas, ruta):
+        estado["activas"] += 1
+        estado["maximo"] = max(estado["maximo"], estado["activas"])
+        import time
+
+        time.sleep(0.2)
+        estado["activas"] -= 1
+        return {"documento": "x", "estado": "ok", "avisos": []}
+
+    monkeypatch.setattr(servidor_mcp, "convertir_ruta", falso)
+
+    async def _dos():
+        async with Client(srv) as c, anyio.create_task_group() as tg:
+            tg.start_soon(c.call_tool, "convertir", {"ruta": str(leer / "a.txt")})
+            tg.start_soon(c.call_tool, "convertir", {"ruta": str(leer / "a.txt")})
+
+    anyio.run(_dos)
+    assert estado["maximo"] == 1
+
+
+def test_servir_pone_lastResort_en_none(tmp_path, monkeypatch):
+    leer = tmp_path / "leer"
+    escribir = tmp_path / "escribir"
+    leer.mkdir()
+    escribir.mkdir()
+    carpetas = Carpetas.crear([leer], [escribir])
+
+    import logging
+
+    monkeypatch.setattr(logging, "lastResort", logging.lastResort)
+    antes = logging.lastResort
+    try:
+        ejecutado = []
+
+        def _falso_run(self, *a, **k):
+            ejecutado.append(True)
+
+        monkeypatch.setattr(servidor_mcp.MCPServer, "run", _falso_run)
+        servidor_mcp.servir(carpetas)
+        assert ejecutado
+        assert logging.lastResort is None
+    finally:
+        logging.lastResort = antes
+
+
+def test_convertir_no_bloquea_el_bucle(tmp_path, monkeypatch):
+    import threading
+
+    ident_bucle = []
+    ident_convertir = []
+
+    def falsa_convertir_ruta(carpetas, ruta):
+        ident_convertir.append(threading.get_ident())
+        return {"documento": "x", "estado": "ok", "avisos": []}
+
+    monkeypatch.setattr(servidor_mcp, "convertir_ruta", falsa_convertir_ruta)
+
+    leer = tmp_path / "leer"
+    escribir = tmp_path / "escribir"
+    leer.mkdir()
+    escribir.mkdir()
+    srv = _servidor(leer, escribir)
+
+    async def _uno():
+        async with Client(srv) as c:
+            ident_bucle.append(threading.get_ident())
+            return await c.call_tool("convertir", {"ruta": str(leer / "a.txt")})
+
+    anyio.run(_uno)
+    assert ident_convertir
+    assert ident_bucle
+    assert ident_convertir[0] != ident_bucle[0]

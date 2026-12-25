@@ -300,7 +300,7 @@ def _mcp(args: argparse.Namespace) -> int:
     """Ejecuta el servidor MCP por stdio.
 
     Primero valida las carpetas con `Carpetas.crear` (ValueError -> error 64) y solo despues
-    importa el SDK de MCP (dentro del try/except ImportError -> error 1, sin traceback).
+    importa el SDK de MCP (dentro del try/except ModuleNotFoundError -> error 1, sin traceback).
     """
     from docintake.herramientas_mcp import Carpetas
 
@@ -310,14 +310,19 @@ def _mcp(args: argparse.Namespace) -> int:
         return _error(str(e))
     try:
         from docintake import servidor_mcp
-    except ImportError:
+    except ModuleNotFoundError as e:
+        if e.name != "mcp" and not (e.name or "").startswith("mcp."):
+            raise
         print(
             'python -m docintake: error: the MCP server needs the extra: '
             'pip install "docintake[mcp]"',
             file=sys.stderr,
         )
         return 1
-    servidor_mcp.servir(carpetas)
+    try:
+        servidor_mcp.servir(carpetas)
+    except KeyboardInterrupt:
+        return 130
     return 0
 
 

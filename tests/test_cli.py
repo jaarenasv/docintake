@@ -497,3 +497,48 @@ def test_mcp_sin_extra_sale_1(monkeypatch, capsys, tmp_path):
     monkeypatch.delattr(docintake, "servidor_mcp", raising=False)
     assert main(["mcp", "--leer", str(tmp_path)]) == 1
     assert 'pip install "docintake[mcp]"' in capsys.readouterr().err
+
+
+class _Falla:
+    def find_spec(self, nombre, ruta=None, destino=None):
+        if nombre == "docintake.servidor_mcp":
+            raise ModuleNotFoundError("falta", name="anyio")
+        return None
+
+
+def test_mcp_otro_import_error_se_propaga(monkeypatch, tmp_path):
+    import docintake
+
+    monkeypatch.delitem(sys.modules, "docintake.servidor_mcp", raising=False)
+    monkeypatch.delattr(docintake, "servidor_mcp", raising=False)
+
+    monkeypatch.setattr(sys, "meta_path", [_Falla(), *sys.meta_path])
+    with pytest.raises(ModuleNotFoundError):
+        main(["mcp", "--leer", str(tmp_path)])
+
+
+class _FaltaExtra:
+    def find_spec(self, nombre, ruta=None, destino=None):
+        if nombre == "docintake.servidor_mcp":
+            raise ModuleNotFoundError("falta", name="mcp.server")
+        return None
+
+
+def test_mcp_falta_extra_sale_1(monkeypatch, capsys, tmp_path):
+    import docintake
+
+    monkeypatch.delitem(sys.modules, "docintake.servidor_mcp", raising=False)
+    monkeypatch.delattr(docintake, "servidor_mcp", raising=False)
+
+    monkeypatch.setattr(sys, "meta_path", [_FaltaExtra(), *sys.meta_path])
+    assert main(["mcp", "--leer", str(tmp_path)]) == 1
+    assert 'pip install "docintake[mcp]"' in capsys.readouterr().err
+
+
+def test_mcp_ctrl_c_sale_130(monkeypatch, capsys, tmp_path):
+    import docintake.servidor_mcp as sm
+
+    monkeypatch.setattr(sm, "servir", lambda carpetas: (_ for _ in ()).throw(KeyboardInterrupt()))
+    assert main(["mcp", "--leer", str(tmp_path)]) == 130
+    err = capsys.readouterr().err
+    assert "Traceback" not in err

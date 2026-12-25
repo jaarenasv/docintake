@@ -541,6 +541,10 @@ esperan. Los rechazos (ruta no permitida, entrada no válida) llegan como error 
 el mensaje en inglés. Los errores del sistema de archivos llegan como `file system error:` seguido
 de la descripción del sistema operativo, sin la ruta.
 
+convertir_carpeta` y `convertir_comprimido` informan progreso (cuántos archivos van de cuántos,
+sin sus nombres) si el cliente lo pide. Un fallo inesperado llega al agente solo como
+`Error executing tool <name>`.
+
 Si el Markdown de `convertir` pasa de 200 000 caracteres, se corta a ese largo (antes de envolverlo)
 y se agrega el aviso `respuesta_truncada`. El `estado` no cambia, así que hay que mirar `avisos`.
 

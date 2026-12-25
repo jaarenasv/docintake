@@ -369,3 +369,47 @@ def test_convertir_carpeta_ruta_mensaje_desconocido_pasa_tal_cual(tmp_path, monk
     with pytest.raises(ValueError) as error:
         convertir_carpeta_ruta(carpetas, str(d / "a"), str(d / "b"))
     assert str(error.value) == "otro mensaje"
+
+
+def test_doctor_json_es_serializable():
+    import json
+
+    from docintake.herramientas_mcp import doctor_json
+
+    datos = doctor_json()
+    json.dumps(datos)  # no falla
+    assert "codigo" in datos
+    assert isinstance(datos["componentes"], list)
+
+
+def test_traduce_entrada_bytes(tmp_path, monkeypatch):
+    from docintake import Limites
+
+    leer = tmp_path / "in"
+    escribir = tmp_path / "out"
+    leer.mkdir()
+    escribir.mkdir()
+    carpetas = Carpetas.crear([leer], [escribir])
+
+    zip_path = leer / "grande.zip"
+    with zipfile.ZipFile(zip_path, "w") as z:
+        z.writestr("interno.txt", "x" * 200)
+
+    monkeypatch.setattr(
+        "docintake.carpeta.Limites", lambda: Limites(comprimido_entrada_bytes=100)
+    )
+    with pytest.raises(ValueError, match="archive input size limit"):
+        convertir_comprimido_ruta(carpetas, str(zip_path), str(escribir / "d"))
+
+
+def test_traduce_no_es_comprimido(tmp_path):
+    leer = tmp_path / "in"
+    escribir = tmp_path / "out"
+    leer.mkdir()
+    escribir.mkdir()
+    carpetas = Carpetas.crear([leer], [escribir])
+
+    txt = leer / "a.txt"
+    txt.write_text("hola", encoding="utf-8")
+    with pytest.raises(ValueError, match="is not a zip"):
+        convertir_comprimido_ruta(carpetas, str(txt), str(escribir / "d"))

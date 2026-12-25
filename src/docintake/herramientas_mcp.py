@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -130,23 +130,33 @@ def _resumen(manifiesto: dict, destino: Path) -> dict:
     }
 
 
-def convertir_carpeta_ruta(carpetas: Carpetas, origen: str, destino: str) -> dict:
+def convertir_carpeta_ruta(
+    carpetas: Carpetas,
+    origen: str,
+    destino: str,
+    progreso: Callable[[int, int], None] | None = None,
+) -> dict:
     """Convierte una carpeta y devuelve el resumen del manifiesto."""
     o = carpetas.para_leer(origen)
     d = carpetas.para_escribir(destino)
     try:
-        manifiesto = convertir_carpeta(o, d)
+        manifiesto = convertir_carpeta(o, d, progreso=progreso)
     except ValueError as e:
         raise ValueError(_visible_ingles(str(e))) from e
     return _resumen(manifiesto, d)
 
 
-def convertir_comprimido_ruta(carpetas: Carpetas, origen: str, destino: str) -> dict:
+def convertir_comprimido_ruta(
+    carpetas: Carpetas,
+    origen: str,
+    destino: str,
+    progreso: Callable[[int, int], None] | None = None,
+) -> dict:
     """Convierte un comprimido y devuelve el resumen del manifiesto."""
     o = carpetas.para_leer(origen)
     d = carpetas.para_escribir(destino)
     try:
-        manifiesto = convertir_comprimido(o, d)
+        manifiesto = convertir_comprimido(o, d, progreso=progreso)
     except ValueError as e:
         raise ValueError(_visible_ingles(str(e))) from e
     return _resumen(manifiesto, d)

@@ -529,6 +529,10 @@ running to completion and holds the lock meanwhile, so later calls wait. Rejecti
 allowed, invalid input) arrive as tool errors, with the message in English. File system errors
 arrive as `file system error:` followed by the operating system's description, without the path.
 
+convertir_carpeta` and `convertir_comprimido` report progress (how many files of how many, never
+their names) when the client asks for it. An unexpected failure reaches the agent only as
+`Error executing tool <name>`.
+
 If the Markdown of `convertir` is longer than 200 000 characters, it is cut to that length (before
 wrapping) and the warning `respuesta_truncada` is added. The `estado` does not change, so check
 `avisos`.
