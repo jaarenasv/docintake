@@ -35,6 +35,7 @@ import multiprocessing
 import re
 import os
 import shutil
+import signal
 import stat
 import tempfile
 import time
@@ -46,7 +47,7 @@ from pathlib import Path
 from typing import Any
 
 from docintake import comprimidos
-from docintake import registro
+from docintake import _temporales, registro
 from docintake._temporales import comprobar_salida, olvidar, registrar
 from docintake.aislamiento import MEMORIA_POR_DEFECTO, Falla, ejecutar_aislado
 from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
@@ -243,6 +244,17 @@ def _leer_archivo(
         return None, "no_legible"
     finally:
         os.close(fd)
+
+
+def _iniciar_worker(estado: dict, ignorar_sigint: bool) -> None:
+    """Arranque de cada worker del pool. En el servidor MCP el worker ignora SIGINT: el Ctrl+C
+    de la consola (Windows) o del grupo de procesos (POSIX) lo decide solo el proceso principal.
+    Un worker muerto por SIGINT romperia el pool y la corrida anotaria fallos falsos. Sus hijos
+    aislados tambien lo ignoran (en Windows no heredan el SIG_IGN)."""
+    if ignorar_sigint:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        _temporales.servidor = True
+    registro.restaurar(estado)
 
 
 def _trabajar(
@@ -572,7 +584,8 @@ class _Corrida:
             ctx = multiprocessing.get_context("spawn")
             with ProcessPoolExecutor(
                 max_workers=self.procesos, mp_context=ctx, max_tasks_per_child=self.reciclar_cada,
-                initializer=registro.restaurar, initargs=(registro.estado(),)
+                initializer=_iniciar_worker,
+                initargs=(registro.estado(), _temporales.servidor),
             ) as pool:
                 futuros = {
                     pool.submit(

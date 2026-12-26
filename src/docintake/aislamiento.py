@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from multiprocessing.connection import wait as mp_wait
 from typing import Any
 
+from docintake import _temporales
+
 MEMORIA_POR_DEFECTO = 1536 * 2**20  # 1,5 GiB
 ARRANQUE_S = 30  # plazo para que el hijo salude; si no, algo le impide arrancar
 _LISTO = "listo"
@@ -55,7 +57,11 @@ class Falla:
     codigo: str
 
 
-def _hijo(conn: Any, fn: Any, args: tuple, memoria_bytes: int | None) -> None:
+def _hijo(
+    conn: Any, fn: Any, args: tuple, memoria_bytes: int | None, ignorar_sigint: bool = False,
+) -> None:
+    if ignorar_sigint:  # servidor MCP: el Ctrl+C de la consola lo decide solo el padre
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         conn.send(_LISTO)  # el hijo arranco y ya importo el modulo de `fn`
         if hasattr(os, "setsid"):
@@ -109,6 +115,14 @@ def _matar_grupo(proceso: Any) -> None:
         pass
 
 
+def terminar(proceso: Any, espera: float = 5) -> None:
+    """Mata al hijo con su grupo o su arbol y espera hasta `espera` s a que termine."""
+    _matar_grupo(proceso)
+    if proceso.is_alive():
+        proceso.kill()
+    proceso.join(espera)
+
+
 def _esperar(recibe: Any, proceso: Any, hasta: float) -> bool | None:
     """True si hay un mensaje; False si el hijo termino sin dejarlo; None si vencio el plazo.
 
@@ -125,10 +139,14 @@ def ejecutar_aislado(fn: Any, *args: Any, segundos: int, memoria_bytes: int | No
     """Devuelve lo que devuelva `fn(*args)` o una `Falla`. `fn` debe ser picklable."""
     ctx = mp.get_context("spawn")
     recibe, envia = ctx.Pipe(duplex=False)
-    proceso = ctx.Process(target=_hijo, args=(envia, fn, args, memoria_bytes), daemon=True)
+    proceso = ctx.Process(
+        target=_hijo, args=(envia, fn, args, memoria_bytes, _temporales.servidor), daemon=True)
     try:
         inicio = time.monotonic()
         proceso.start()
+        # Si el servidor sale por Ctrl+C, su manejador lo termina: tras `os._exit` nadie mas
+        # impondria el plazo.
+        _temporales.registrar_proceso(proceso)
         envia.close()  # sin esta copia, un hijo caido da EOF en vez de colgar
         espera = min(ARRANQUE_S, segundos)
         hay = _esperar(recibe, proceso, inicio + espera)
@@ -153,7 +171,7 @@ def ejecutar_aislado(fn: Any, *args: Any, segundos: int, memoria_bytes: int | No
             return Falla("hijo_caido")
     finally:
         recibe.close()
-        _matar_grupo(proceso)
-        if proceso.is_alive():
-            proceso.kill()
-        proceso.join(5)
+        try:
+            terminar(proceso)
+        finally:
+            _temporales.olvidar_proceso(proceso)

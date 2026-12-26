@@ -619,3 +619,38 @@ def test_progreso_que_lanza_cancela(tmp_path):
     with pytest.raises(RuntimeError, match="cancelado"):
         convertir_carpeta(_origen(tmp_path), tmp_path / "d", progreso=parar)
     assert not (tmp_path / "d" / "manifiesto.json").exists()
+
+
+@pytest.mark.parametrize("servidor", [True, False])
+def test_workers_ignoran_ctrl_c_solo_en_el_servidor(tmp_path, monkeypatch, servidor):
+    """En el servidor MCP solo el proceso principal decide la salida por Ctrl+C: un worker que
+    muriera por SIGINT romperia el pool y la corrida anotaria fallos falsos. En la CLI, no."""
+    import multiprocessing
+    import signal
+    from concurrent.futures import ProcessPoolExecutor
+
+    from docintake import _temporales, carpeta
+    from docintake.aislamiento import ejecutar_aislado
+
+    usados: list[dict] = []
+
+    def espia(*args, **kwargs):
+        usados.append(kwargs)
+        return ProcessPoolExecutor(*args, **kwargs)
+
+    monkeypatch.setattr(carpeta, "ProcessPoolExecutor", espia)
+    monkeypatch.setattr(_temporales, "servidor", servidor, raising=False)
+    convertir_carpeta(_origen(tmp_path), tmp_path / "d", procesos=1)
+    assert len(usados) == 1
+    # Un pool nuevo con el mismo arranque que el de la corrida, para leer el manejador del worker.
+    with ProcessPoolExecutor(
+        max_workers=1, mp_context=multiprocessing.get_context("spawn"),
+        initializer=usados[0]["initializer"], initargs=usados[0]["initargs"],
+    ) as pool:
+        manejador = pool.submit(signal.getsignal, signal.SIGINT).result(timeout=60)
+        # El hijo aislado que lanza el worker para convertir.
+        del_hijo = pool.submit(
+            ejecutar_aislado, signal.getsignal, signal.SIGINT, segundos=60, memoria_bytes=None,
+        ).result(timeout=120)
+    assert (manejador == signal.SIG_IGN) is servidor
+    assert (del_hijo == signal.SIG_IGN) is servidor

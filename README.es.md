@@ -545,10 +545,13 @@ de la descripción del sistema operativo, sin la ruta.
 sin sus nombres) si el cliente lo pide. Un fallo inesperado llega al agente solo como
 `Error executing tool <name>`.
 
-Ctrl+C termina el servidor con código 130 y antes borra las carpetas temporales de trabajo que
-creó el proceso del servidor. No termina los procesos hijos ya iniciados (procesos de conversión,
-ocrmypdf, LibreOffice), así que pueden quedar las carpetas temporales que crean los procesos de
-una conversión de carpeta o de comprimido, y lo que un hijo aún tenga abierto.
+Ctrl+C termina el servidor con código 130. Antes de salir termina el proceso hijo aislado que el
+proceso del servidor lanzó para la conversión en curso, junto con los hijos de ese proceso
+(ocrmypdf, LibreOffice, 7-Zip), y después borra las carpetas temporales de trabajo que creó el
+proceso del servidor. No termina los procesos de conversión de `convertir_carpeta`, que ignoran
+Ctrl+C mientras corre el servidor, ni los hijos que estos lanzan (ocrmypdf, LibreOffice, 7-Zip).
+Así que pueden quedar las carpetas temporales que crean esos procesos, y lo que un hijo aún tenga
+abierto.
 
 Si el Markdown de `convertir` pasa de 200 000 caracteres, se corta a ese largo (antes de envolverlo)
 y se agrega el aviso `respuesta_truncada`. El `estado` no cambia, así que hay que mirar `avisos`.

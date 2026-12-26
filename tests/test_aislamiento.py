@@ -2,6 +2,8 @@ import subprocess
 import sys
 import time
 
+import pytest
+
 import conversores_prueba as cp
 from docintake import aislamiento
 from docintake.aislamiento import Falla, ejecutar_aislado
@@ -107,3 +109,26 @@ def test_arranque_fallido_en_resultado(monkeypatch):
 def test_excepcion_del_conversor_no_filtra_texto():
     r = ejecutar_aislado(cp.explotar, b"", Contexto(Limites()), segundos=30, memoria_bytes=None)
     assert r == Falla("error")
+
+
+def test_hijo_terminado_se_saca_del_registro(monkeypatch):
+    """Al acabar normalmente, el hijo sale del registro que termina el Ctrl+C del servidor."""
+    from docintake import _temporales
+
+    monkeypatch.setattr(_temporales, "_procesos", set(), raising=False)
+    r = ejecutar_aislado(
+        cp.texto_como_tramo, b"hola", Contexto(Limites()), segundos=30, memoria_bytes=None)
+    assert r.estado == "ok"
+    assert _temporales._procesos == set()
+
+
+@pytest.mark.parametrize("servidor", [True, False])
+def test_hijo_ignora_ctrl_c_solo_en_el_servidor(monkeypatch, servidor):
+    """En el servidor MCP el hijo aislado ignora SIGINT: lo termina el manejador del padre."""
+    import signal
+
+    from docintake import _temporales
+
+    monkeypatch.setattr(_temporales, "servidor", servidor, raising=False)
+    manejador = ejecutar_aislado(signal.getsignal, signal.SIGINT, segundos=60, memoria_bytes=None)
+    assert (manejador == signal.SIG_IGN) is servidor

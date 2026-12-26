@@ -792,3 +792,53 @@ def test_borrar_vivas_no_borra_enlace_a_carpeta(tmp_path, monkeypatch):
     _temporales.borrar_vivas()
     assert (destino / "archivo.txt").exists()
     assert os.path.islink(enlace)
+
+
+def test_ctrl_c_termina_el_hijo_aislado_en_curso(tmp_path, monkeypatch):
+    """El manejador de Ctrl+C termina el hijo aislado vivo antes de salir: tras `os._exit` nadie
+    impondria su plazo."""
+    import threading
+    import time
+
+    import conversores_prueba as cp
+    from docintake.aislamiento import ejecutar_aislado
+    from docintake.registro import Contexto
+    from docintake.tipos import Limites
+
+    monkeypatch.setattr(_temporales, "_procesos", set(), raising=False)
+    resultado: list = []
+    registrados: list = []
+    vivos_despues: list[bool] = []
+
+    def aislar():
+        resultado.append(ejecutar_aislado(
+            cp.dormir, b"", Contexto(Limites()), segundos=20, memoria_bytes=None))
+
+    def llamada(ctrl_c):
+        hilo = threading.Thread(target=aislar)
+        hilo.start()
+        hasta = time.monotonic() + 15
+        while not _temporales._procesos and hilo.is_alive() and time.monotonic() < hasta:
+            time.sleep(0.05)
+        registrados.extend(_temporales._procesos)
+        ctrl_c()
+        vivos_despues.extend(p.is_alive() for p in registrados)
+        hilo.join(30)
+
+    assert _con_manejador_de_ctrl_c(tmp_path, monkeypatch, llamada) == [130]
+    assert len(registrados) == 1
+    assert vivos_despues == [False]
+    # Segun si el hijo alcanzo a saludar: nunca "tiempo", la llamada no espero el plazo.
+    assert resultado in ([Falla("hijo_caido")], [Falla("arranque")])
+    assert _temporales._procesos == set()
+
+
+def test_mcp_marca_el_modo_servidor_mientras_sirve(tmp_path, monkeypatch):
+    """Los hijos ignoran SIGINT solo mientras corre `python -m docintake mcp`."""
+    vistos: list[bool] = []
+    monkeypatch.setattr(_temporales, "servidor", False, raising=False)
+    monkeypatch.setattr(
+        servidor_mcp, "servir", lambda carpetas: vistos.append(_temporales.servidor))
+    assert cli_main.main(["mcp", "--leer", str(tmp_path)]) == 0
+    assert vistos == [True]
+    assert _temporales.servidor is False

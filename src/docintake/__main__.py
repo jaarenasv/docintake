@@ -35,6 +35,7 @@ from docintake import (
     convertir_comprimido,
     trocear,
 )
+from docintake import _temporales
 from docintake._saneado import visible as _visible
 from docintake._temporales import borrar_vivas
 from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
@@ -363,7 +364,8 @@ def _mcp(args: argparse.Namespace) -> int:
     if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
 
         def salir(numero, marco):
-            # os._exit no corre los finally que borran las carpetas de trabajo.
+            # os._exit no corre los finally que terminan los hijos aislados y borran las
+            # carpetas de trabajo.
             with contextlib.suppress(OSError, RuntimeError, ValueError):
                 borrar_vivas()
             with contextlib.suppress(OSError, RuntimeError, ValueError):
@@ -373,11 +375,14 @@ def _mcp(args: argparse.Namespace) -> int:
             os._exit(130)
 
         anterior = signal.signal(signal.SIGINT, salir)
+    # Los workers y los hijos aislados que se lancen desde ahora ignoran SIGINT.
+    _temporales.servidor = True
     try:
         servidor_mcp.servir(carpetas)
     except KeyboardInterrupt:
         return 130
     finally:
+        _temporales.servidor = False
         if anterior is not None:
             signal.signal(signal.SIGINT, anterior)
     return 0

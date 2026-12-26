@@ -11,8 +11,11 @@
 ### Fixed
 
 - Ctrl+C in the MCP server exits with code 130 and no traceback, also with stdin open. In the
-  middle of a call, it first deletes the temporary work folders that the server process created;
-  child processes are not terminated.
+  middle of a call, it first terminates the isolated child process (and its own children) of the
+  conversion that the server process is running, then deletes the temporary work folders that the
+  server process created. The conversion workers of `convertir_carpeta` ignore Ctrl+C while the
+  server runs, so the signal no longer breaks the pool and marks files as failed by mistake;
+  they and their children are not terminated.
 - The missing optional dependency warning only appears when what is missing is the `mcp` package
   itself; another import error propagates.
 - In the MCP server, library warnings no longer go through `logging`'s last-resort handler.
