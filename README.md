@@ -535,11 +535,12 @@ their names) when the client asks for it. An unexpected failure reaches the agen
 
 Ctrl+C ends the server with code 130. Before exiting, it terminates the isolated child process
 that the server process started for the conversion in progress, together with that child's own
-children (ocrmypdf, LibreOffice, 7-Zip), and then deletes the temporary work folders that the
-server process created. It does not terminate the conversion workers of `convertir_carpeta`,
-which ignore Ctrl+C while the server runs, nor the children they start (ocrmypdf, LibreOffice,
-7-Zip). So the temporary folders those workers create, and whatever a child still holds open, may
-be left behind.
+children (ocrmypdf, LibreOffice, 7-Zip). It also terminates the conversion workers of
+`convertir_carpeta`, which ignore Ctrl+C while the server runs, waiting about 2 seconds before
+killing them. Then it deletes the temporary work folders that the server process created. What a
+worker started on its own (its isolated child, and ocrmypdf, LibreOffice or 7-Zip under it) is
+not terminated and may keep running, so the temporary folders of a worker, and whatever such a
+process still holds open, may be left behind.
 
 If the Markdown of `convertir` is longer than 200 000 characters, it is cut to that length (before
 wrapping) and the warning `respuesta_truncada` is added. The `estado` does not change, so check

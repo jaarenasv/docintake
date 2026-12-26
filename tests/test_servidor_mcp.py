@@ -842,3 +842,28 @@ def test_mcp_marca_el_modo_servidor_mientras_sirve(tmp_path, monkeypatch):
     assert cli_main.main(["mcp", "--leer", str(tmp_path)]) == 0
     assert vistos == [True]
     assert _temporales.servidor is False
+
+
+def test_ctrl_c_termina_los_hijos_de_multiprocessing(tmp_path, monkeypatch):
+    """El manejador de Ctrl+C termina tambien los hijos de multiprocessing no registrados (los
+    workers del pool ignoran SIGINT en el servidor): si no, quedarian huerfanos tras `os._exit`."""
+    import multiprocessing
+    import time
+
+    monkeypatch.setattr(_temporales, "_procesos", set(), raising=False)
+    hijo = multiprocessing.get_context("spawn").Process(target=time.sleep, args=(60,), daemon=True)
+    vivo: list[bool] = []
+
+    def llamada(ctrl_c):
+        hijo.start()
+        vivo.append(hijo.is_alive())
+        ctrl_c()
+        vivo.append(hijo.is_alive())
+
+    try:
+        assert _con_manejador_de_ctrl_c(tmp_path, monkeypatch, llamada) == [130]
+        assert vivo == [True, False]
+    finally:
+        if hijo.is_alive():
+            hijo.kill()
+        hijo.join(5)

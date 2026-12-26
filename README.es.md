@@ -547,11 +547,12 @@ sin sus nombres) si el cliente lo pide. Un fallo inesperado llega al agente solo
 
 Ctrl+C termina el servidor con código 130. Antes de salir termina el proceso hijo aislado que el
 proceso del servidor lanzó para la conversión en curso, junto con los hijos de ese proceso
-(ocrmypdf, LibreOffice, 7-Zip), y después borra las carpetas temporales de trabajo que creó el
-proceso del servidor. No termina los procesos de conversión de `convertir_carpeta`, que ignoran
-Ctrl+C mientras corre el servidor, ni los hijos que estos lanzan (ocrmypdf, LibreOffice, 7-Zip).
-Así que pueden quedar las carpetas temporales que crean esos procesos, y lo que un hijo aún tenga
-abierto.
+(ocrmypdf, LibreOffice, 7-Zip). También termina los procesos de conversión de `convertir_carpeta`,
+que ignoran Ctrl+C mientras corre el servidor; les da unos 2 segundos antes de matarlos. Después
+borra las carpetas temporales de trabajo que creó el proceso del servidor. Lo que un proceso de
+conversión lanzó por su cuenta (su hijo aislado, y ocrmypdf, LibreOffice o 7-Zip bajo él) no se
+termina y puede seguir corriendo, así que pueden quedar las carpetas temporales de ese proceso y lo
+que alguno de esos programas aún tenga abierto.
 
 Si el Markdown de `convertir` pasa de 200 000 caracteres, se corta a ese largo (antes de envolverlo)
 y se agrega el aviso `respuesta_truncada`. El `estado` no cambia, así que hay que mirar `avisos`.
