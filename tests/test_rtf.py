@@ -132,9 +132,10 @@ def test_rtf_bin_no_sale_en_el_texto():
 
 
 def test_rtf_bin_fuera_de_pict_no_sale():
-    r = convertir(rb"{\rtf1 Antes \bin4 WXYZ despues}", "a.rtf")
+    # Dentro de un grupo y con llaves en la carga: sin el reemplazo se desbalancean los grupos.
+    r = convertir(rb"{\rtf1 {\b Antes \bin8 }}WXYZ{{ en grupo} despues}", "a.rtf")
     assert "WXYZ" not in r.markdown
-    assert "Antes" in r.markdown and "despues" in r.markdown
+    assert "Antes" in r.markdown and "en grupo" in r.markdown and "despues" in r.markdown
 
     r = convertir(rb"{\rtf1 Antes del binario \bin4 WXYZ despues del binario}", "a.rtf")
     assert "WXYZ" not in r.markdown

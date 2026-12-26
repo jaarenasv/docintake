@@ -366,9 +366,12 @@ def test_progreso_stderr_roto_se_sustituye(monkeypatch, fallo):
     with main_mod._progreso(False) as progreso:
         progreso(0, 2)
         assert sys.stderr is not roto
+        sustituto = sys.stderr
         sys.stderr.write("x")
         sys.stderr.flush()
+        assert not sustituto.closed
     assert sys.stderr is roto
+    assert sustituto.closed
 
 
 def test_sin_progreso_si_no_es_terminal(tmp_path, monkeypatch):

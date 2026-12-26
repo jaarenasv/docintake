@@ -8,6 +8,9 @@ from pptx import Presentation
 from pptx.util import Inches
 
 from docintake import Limites, convertir
+from docintake.formatos import imagen, incrustadas
+from docintake.formatos import pptx as conversor_pptx
+from docintake.registro import Contexto
 
 
 def _png() -> bytes:
@@ -163,11 +166,9 @@ def test_pptx_imagen_leida(falsos, monkeypatch):
     assert "ocr_imagenes:[1]" in r.avisos
 
 
-def test_pptx_imagenes_lentas_parcial_no_rechazado(monkeypatch):
-    from docintake.formatos import incrustadas, imagen, pptx
-    from docintake.registro import Contexto
-    from docintake.tipos import Limites
-
+def test_pptx_imagenes_lentas_no_se_rechazan_en_el_conversor(monkeypatch):
+    # En proceso: el tope del proceso hijo no corre aqui. Lo cubren
+    # test_incrustadas.py::test_plazo_correo (imagenes lentas) y test_aislamiento.py::test_tiempo.
     prs = Presentation()
     for _ in range(30):
         s = _con_titulo(prs, "Diapositiva")
@@ -191,7 +192,7 @@ def test_pptx_imagenes_lentas_parcial_no_rechazado(monkeypatch):
     monkeypatch.setattr(incrustadas.ocr, "_disponible_en", lambda restante: True)
     monkeypatch.setattr(incrustadas.ocr, "ocr_pdf", falso_ocr_pdf)
 
-    r = pptx.convertir_pptx(datos, Contexto(Limites(segundos=8)))
+    r = conversor_pptx.convertir_pptx(datos, Contexto(Limites(segundos=8)))
 
     assert len(segundos_recibidos) == 1
     assert segundos_recibidos[0] == 8 - imagen._MARGEN_OCR
