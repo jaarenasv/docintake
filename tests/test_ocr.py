@@ -51,7 +51,8 @@ def test_ocr_disponible_exige_ghostscript(falsos, monkeypatch, tmp_path):
     quitar_ghostscript(falsos)
     assert ocr_disponible() is False
     if GS_REAL_EN_PROGRAM_FILES:
-        pytest.skip("el trabajador de convertir es otro proceso y ve el Ghostscript real de ProgramFiles")
+        pytest.skip(
+            "el trabajador de convertir es otro proceso y ve el Ghostscript real de ProgramFiles")
     r = convertir(pdf_sintetico([None]), "a.pdf")
     assert r.estado == "requiere_ocr" and "ocr_no_disponible" in r.avisos
 
@@ -110,7 +111,8 @@ def test_ocr_solo_paginas_dentro_del_tope(falsos, monkeypatch):
 def test_ocr_real_pdf_escaneado():
     t = time.monotonic()
     r = convertir(
-        pdf_escaneado(["Presupuesto de construcción\nhormigón armado", "Cantidad total\nfundación"]),
+        pdf_escaneado(
+            ["Presupuesto de construcción\nhormigón armado", "Cantidad total\nfundación"]),
         "a.pdf",
     )
     print(f"OCR real 2 paginas: {time.monotonic() - t:.1f}s")
@@ -183,7 +185,8 @@ def test_ocr_real_pdf_escaneado_rotado():
     lineas = ["Presupuesto de construcción", "hormigón armado para fundación",
               "cantidad total de cemento y fierro", "obra civil edificio de oficinas",
               "partida de excavación y relleno", "estructura de muros y losas",
-              "terminaciones interiores y pintura", "instalación eléctrica y sanitaria", "revisión de planos y especificaciones",
+              "terminaciones interiores y pintura", "instalación eléctrica y sanitaria",
+              "revisión de planos y especificaciones",
               "programa de trabajo y recepción final"]  # fmt: skip
     img = Image.new("RGB", (1600, 1100), "white")
     dib = ImageDraw.Draw(img)
@@ -353,7 +356,8 @@ def test_ocr_real_escaneo_con_sello_de_texto():
     from fixtures import pdf_pagina_escaneada_con_sello
 
     r = convertir(
-        pdf_pagina_escaneada_con_sello("Presupuesto de construcción\nhormigón armado\ncantidad total"),
+        pdf_pagina_escaneada_con_sello(
+            "Presupuesto de construcción\nhormigón armado\ncantidad total"),
         "a.pdf",
     )
     assert r.estado == "ok", r.avisos

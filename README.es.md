@@ -69,7 +69,7 @@ ejecútelo. No encadene una descarga directamente a un intérprete de comandos.
 Linux y macOS:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.sh
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.1/scripts/instalar-ocr.sh
 bash instalar-ocr.sh
 ```
 
@@ -77,7 +77,7 @@ Windows (PowerShell):
 
 ```
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.1/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
@@ -541,12 +541,25 @@ esperan. Los rechazos (ruta no permitida, entrada no válida) llegan como error 
 el mensaje en inglés. Los errores del sistema de archivos llegan como `file system error:` seguido
 de la descripción del sistema operativo, sin la ruta.
 
+`convertir_carpeta` y `convertir_comprimido` informan progreso (cuántos archivos van de cuántos,
+sin sus nombres) si el cliente lo pide. Un fallo inesperado llega al agente solo como
+`Error executing tool <name>`.
+
+Ctrl+C termina el servidor con código 130. Antes de salir termina el proceso hijo aislado que el
+proceso del servidor lanzó para la conversión en curso, junto con los hijos de ese proceso
+(ocrmypdf, LibreOffice, 7-Zip). También termina los procesos de conversión de `convertir_carpeta`,
+que ignoran Ctrl+C mientras corre el servidor; les da unos 2 segundos antes de matarlos. Después
+borra las carpetas temporales de trabajo que creó el proceso del servidor. Lo que un proceso de
+conversión lanzó por su cuenta (su hijo aislado, y ocrmypdf, LibreOffice o 7-Zip bajo él) no se
+termina y puede seguir corriendo, así que pueden quedar las carpetas temporales de ese proceso y lo
+que alguno de esos programas aún tenga abierto.
+
 Si el Markdown de `convertir` pasa de 200 000 caracteres, se corta a ese largo (antes de envolverlo)
 y se agrega el aviso `respuesta_truncada`. El `estado` no cambia, así que hay que mirar `avisos`.
 
 Códigos de salida al arrancar: 64 si el uso es incorrecto o las carpetas no son válidas; 1 si falta
-el extra (imprime
-`python -m docintake: error: the MCP server needs the extra: pip install "docintake[mcp]"`).
+el extra, e imprime:
+`python -m docintake: error: the MCP server needs the extra: pip install "docintake[mcp]"`.
 
 Ejemplo de configuración de un cliente MCP (`python` debe ser el intérprete donde se instaló el
 extra):
@@ -612,7 +625,7 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `parte_ilegible` | Se omitió una parte auxiliar del DOCX ilegible o demasiado grande. |
 | `docx_ilegible` | No se pudo leer el DOCX (`no_soportado`). |
 | `titulos_no_disponibles` | Falló la medición de fuentes del PDF. Se conserva el texto. |
-| `sin_espacio_temporal` | No se pudo crear el directorio de trabajo (disco lleno o sin permisos): `rechazado`. |
+| `sin_espacio_temporal` | No se pudo escribir (disco lleno o sin permiso): `rechazado`. |
 | `cuerpo_html_fallido` | No se pudo convertir el cuerpo HTML de un correo. |
 | `adjunto_<estado>:<n>` | El adjunto `n` de un correo salió con ese estado. |
 | `adjunto:<n>:<aviso>` | Aviso interno del adjunto `n`. |
@@ -650,6 +663,9 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `volumen_faltante` | Falta una parte de un comprimido en varios volúmenes: parte 1 `no_soportado`. |
 | `demasiados_volumenes` | Más volúmenes que `comprimido_archivos`: parte 1 `no_soportado`. |
 | `respuesta_truncada` | MCP `convertir`: Markdown cortado a 200 000 caracteres. |
+
+`sin_espacio_temporal` no se detecta cuando es 7-Zip quien escribe el contenido de un 7z o
+rar: sale `comprimido_corrupto` o `volumen_faltante`.
 
 ## Límites
 

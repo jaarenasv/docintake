@@ -1,4 +1,4 @@
-"""Modulo que tarda en importarse: el hijo (spawn) lo importa al deserializar `fn`, antes de saludar."""
+"""Modulo lento al importar: el hijo (spawn) lo importa al deserializar `fn`, antes de saludar."""
 
 import time
 
@@ -13,4 +13,5 @@ def fn(*_args):
 
 
 def fn_conversor(datos, contexto):
-    return Conversion(estado="ok", tramos=[Tramo("pagina:1", "x")], avisos=[], paginas=None, hojas=None)
+    return Conversion(
+        estado="ok", tramos=[Tramo("pagina:1", "x")], avisos=[], paginas=None, hojas=None)

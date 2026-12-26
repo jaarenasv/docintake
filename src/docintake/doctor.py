@@ -5,8 +5,8 @@ Solo lectura y sin red: busca los binarios (`tesseract`, `ocrmypdf`, Ghostscript
 Es la unica implementacion de la deteccion: `ocr.ocr_disponible()` usa `_ghostscript()`,
 `_listar_idiomas()` y `_falta_configs()` de aqui.
 
-Codigos de `Diagnostico.codigo`: 0 todo bien; 1 falta algo obligatorio (tesseract, spa, eng, ocrmypdf,
-ghostscript); 2 solo falta `osd` (opcional: sin el, el OCR no endereza paginas).
+Codigos de `Diagnostico.codigo`: 0 todo bien; 1 falta algo obligatorio (tesseract, spa, eng,
+ocrmypdf, ghostscript); 2 solo falta `osd` (opcional: sin el, el OCR no endereza paginas).
 """
 
 from __future__ import annotations
@@ -35,15 +35,18 @@ _CONFIGS_OCRMYPDF = ("hocr", "txt")
 # Comandos de instalacion sugeridos (datos, no logica). Linux y macOS: un solo comando instala todo
 # (el paquete ocrmypdf de apt trae Ghostscript). Windows: el script oficial y su equivalente manual.
 COMANDO_LINUX = (
-    "sudo apt-get install -y tesseract-ocr tesseract-ocr-spa tesseract-ocr-eng tesseract-ocr-osd ocrmypdf"
+    "sudo apt-get install -y tesseract-ocr tesseract-ocr-spa tesseract-ocr-eng "
+    "tesseract-ocr-osd ocrmypdf"
 )
 COMANDO_MACOS = "brew install tesseract tesseract-lang ocrmypdf ghostscript"
 SCRIPT_WINDOWS = r"powershell -ExecutionPolicy Bypass -File scripts\instalar-ocr.ps1"
 # Quien instalo desde PyPI no tiene scripts/: la CLI muestra de donde bajar el script de su version.
-URL_SCRIPT_WINDOWS = "https://raw.githubusercontent.com/jaarenasv/docintake/v{version}/scripts/instalar-ocr.ps1"
+URL_SCRIPT_WINDOWS = (
+    "https://raw.githubusercontent.com/jaarenasv/docintake/v{version}/scripts/instalar-ocr.ps1")
 MANUAL_WINDOWS = {
     "tesseract": "winget install UB-Mannheim.TesseractOCR",
-    "spa": "download spa.traineddata from the tesseract-ocr/tessdata repository into the tessdata folder",
+    "spa": "download spa.traineddata from the tesseract-ocr/tessdata repository into the "
+    "tessdata folder",
     "eng": "winget install UB-Mannheim.TesseractOCR",
     "osd": "winget install UB-Mannheim.TesseractOCR",
     "ocrmypdf": "pip install --user ocrmypdf",
@@ -56,9 +59,15 @@ _OBLIGATORIOS = frozenset({"tesseract", "spa", "eng", "ocrmypdf", "ghostscript"}
 # Herramientas adicionales que solo se informan (no cambian el codigo de salida)
 _HERRAMIENTAS = ("libreoffice", "7zip")
 _COMANDOS_HERRAMIENTAS = {
-    "linux": {"libreoffice": "sudo apt-get install libreoffice-writer-nogui", "7zip": "sudo apt-get install 7zip 7zip-rar"},
+    "linux": {
+        "libreoffice": "sudo apt-get install libreoffice-writer-nogui",
+        "7zip": "sudo apt-get install 7zip 7zip-rar",
+    },
     "macos": {"libreoffice": "brew install --cask libreoffice", "7zip": "brew install sevenzip"},
-    "windows": {"libreoffice": "winget install TheDocumentFoundation.LibreOffice", "7zip": "winget install 7zip.7zip"},
+    "windows": {
+        "libreoffice": "winget install TheDocumentFoundation.LibreOffice",
+        "7zip": "winget install 7zip.7zip",
+    },
 }
 
 
@@ -179,8 +188,9 @@ def _ghostscript_no_usable() -> str | None:
 
 
 def _ghostscript_program_files() -> str | None:
-    """El `gswin64c.exe` mas nuevo bajo `%ProgramFiles%\\gs\\gs*\\bin`, donde lo deja el instalador oficial y donde
-    ocrmypdf tambien lo busca en Windows."""
+    """El `gswin64c.exe` mas nuevo bajo `%ProgramFiles%\\gs\\gs*\\bin`, o None.
+
+    Alli lo deja el instalador oficial y alli lo busca tambien ocrmypdf en Windows."""
     base = os.environ.get("ProgramFiles")
     if not base:
         return None
@@ -228,11 +238,12 @@ def _carpeta_tessdata(idiomas: frozenset[str]) -> str | None:
 
 
 def _falta_configs(idiomas: frozenset[str]) -> str | None:
-    """Detalle si la carpeta tessdata en uso no tiene `configs/hocr` o `configs/txt` (o su
-    equivalente en `tessconfigs/`); None si los tiene o si la carpeta no se conoce (sin ruta en la cabecera ni TESSDATA_PREFIX: Tesseract usa
-    la suya de compilacion). OCRmyPDF ejecuta Tesseract con esos configs; sin ellos Tesseract no
-    produce nada y todo OCR termina en `ocr_fallido`. Lo comparten `diagnosticar_ocr()` y
-    `ocr_disponible()`."""
+    """Detalle si la carpeta tessdata en uso no tiene `configs/hocr` o `configs/txt`.
+
+    Tambien vale su equivalente en `tessconfigs/`. None si los tiene o si la carpeta no se conoce
+    (sin ruta en la cabecera ni TESSDATA_PREFIX: Tesseract usa la suya de compilacion). OCRmyPDF
+    ejecuta Tesseract con esos configs; sin ellos Tesseract no produce nada y todo OCR termina en
+    `ocr_fallido`. Lo comparten `diagnosticar_ocr()` y `ocr_disponible()`."""
     carpeta = _carpeta_tessdata(idiomas)
     if not carpeta:
         return None
@@ -245,7 +256,8 @@ def _falta_configs(idiomas: frozenset[str]) -> str | None:
     if not faltan:
         return None
     return (
-        f"{carpeta} has no {' or '.join(faltan)} (ocrmypdf needs them): copy the configs folder from"
+        f"{carpeta} has no {' or '.join(faltan)} (ocrmypdf needs them): copy the configs folder "
+        "from"
         " the Tesseract install into it"
     )
 
@@ -341,7 +353,7 @@ def diagnosticar_ocr(*, sistema: str | None = None) -> Diagnostico:
 
 
 def diagnosticar(*, sistema: str | None = None) -> Diagnostico:
-    """Diagnostico del OCR mas informacion de LibreOffice y 7-Zip (no cambian el codigo de salida)."""
+    """Diagnostico del OCR mas LibreOffice y 7-Zip (estos no cambian el codigo de salida)."""
     base = diagnosticar_ocr(sistema=sistema)
     componentes = list(base.componentes)
     for nombre in _HERRAMIENTAS:

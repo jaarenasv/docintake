@@ -76,7 +76,8 @@ def test_xlsx_formula_con_valor_cacheado_es_ok():
 
 def test_xlsx_fechas_iso():
     datos = _libro(
-        ("F", [["Fecha", "Hora"], [datetime.date(2026, 10, 30), datetime.datetime(2026, 1, 2, 13, 5, 0)],
+        ("F", [["Fecha", "Hora"],
+               [datetime.date(2026, 10, 30), datetime.datetime(2026, 1, 2, 13, 5, 0)],
                [datetime.datetime(2026, 3, 4), None]])
     )
     r = convertir(datos, "a.xlsx")

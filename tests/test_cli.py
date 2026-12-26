@@ -1,5 +1,6 @@
-"""CLI `python -m docintake doctor`, ejecutada como subproceso con los binarios falsos como unico PATH
-(los reales de la maquina no se ven)."""
+"""CLI `python -m docintake doctor` como subproceso, con los binarios falsos como unico PATH.
+
+Los reales de la maquina no se ven."""
 
 import io
 import json
@@ -27,7 +28,8 @@ def _correr(*args):
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     return subprocess.run(
         [sys.executable, "-m", "docintake", *args],
-        capture_output=True, text=True, encoding="utf-8", env=env, stdin=subprocess.DEVNULL, timeout=120,
+        capture_output=True, text=True, encoding="utf-8", env=env, stdin=subprocess.DEVNULL,
+        timeout=120,
     )  # fmt: skip
 
 
@@ -43,14 +45,16 @@ def test_doctor_ok_sale_0(bin_falso, monkeypatch):
     assert "[missing]" not in r.stdout
 
 
-@pytest.mark.skipif(GS_REAL_EN_PROGRAM_FILES, reason="el subproceso ve el Ghostscript real de ProgramFiles")
+@pytest.mark.skipif(
+    GS_REAL_EN_PROGRAM_FILES, reason="el subproceso ve el Ghostscript real de ProgramFiles")
 def test_doctor_falta_sale_1_y_muestra_comando(bin_falso):
     quitar_ghostscript(bin_falso)
     r = _correr("doctor")
     assert r.returncode == 1, r.stderr
     assert any(ln.startswith("[missing]") and "ghostscript" in ln for ln in r.stdout.splitlines())
     assert "To install:" in r.stdout
-    assert ("apt-get install" in r.stdout) or ("brew install" in r.stdout) or ("instalar-ocr.ps1" in r.stdout)
+    assert (("apt-get install" in r.stdout) or ("brew install" in r.stdout)
+            or ("instalar-ocr.ps1" in r.stdout))
 
 
 def test_doctor_osd_opcional_sale_2(bin_falso, monkeypatch):
@@ -87,7 +91,8 @@ def test_texto_windows_script_una_sola_vez(bin_falso):
     quitar_ghostscript(bin_falso)
     texto = _texto(diagnosticar_ocr(sistema="windows"))
     # Una vez la URL del script de esta version, una vez su ejecucion y una vez el clon.
-    url = f"https://raw.githubusercontent.com/jaarenasv/docintake/v{__version__}/scripts/instalar-ocr.ps1"
+    url = ("https://raw.githubusercontent.com/jaarenasv/docintake/"
+           f"v{__version__}/scripts/instalar-ocr.ps1")
     assert texto.count(url) == 1
     assert texto.count(r"-File .\instalar-ocr.ps1") == 1
     assert texto.count(r"-File scripts\instalar-ocr.ps1") == 1
@@ -197,7 +202,8 @@ def test_cli_consola_no_utf8(tmp_path):
     (origen / "报告.html").write_text(HTML, encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
     r = subprocess.run(
-        [sys.executable, "-m", "docintake", "convertir", str(origen), "--salida", str(tmp_path / "out")],
+        [sys.executable, "-m", "docintake", "convertir", str(origen), "--salida",
+         str(tmp_path / "out")],
         capture_output=True, env=env, stdin=subprocess.DEVNULL, timeout=120,
     )  # fmt: skip
     assert r.returncode == 0, r.stderr.decode("utf-8", "replace")
@@ -300,6 +306,72 @@ def test_progreso_en_terminal(tmp_path, monkeypatch):
     assert err.getvalue().endswith("\n")
     for linea in err.getvalue().splitlines():
         assert "a.html" not in linea and "b.html" not in linea
+
+
+@pytest.mark.parametrize("fallo", ["write", "flush"])
+def test_progreso_con_stderr_roto_no_cancela(tmp_path, monkeypatch, fallo):
+    origen = tmp_path / "o"
+    origen.mkdir()
+    (origen / "a.txt").write_text("texto de mas de veinte caracteres aqui", encoding="utf-8")
+    (origen / "b.txt").write_text("otro texto con mas de veinte caracteres aqui", encoding="utf-8")
+
+    class _Roto(io.StringIO):
+        def __init__(self):
+            super().__init__()
+            self.intentos_write = 0
+
+        def isatty(self):
+            return True
+
+        def write(self, datos):
+            self.intentos_write += 1
+            if fallo == "write":
+                raise BrokenPipeError("stderr roto")
+            return super().write(datos)
+
+        def flush(self):
+            if fallo == "flush":
+                raise BrokenPipeError("stderr roto")
+            return super().flush()
+
+    err = _Roto()
+    monkeypatch.setattr(sys, "stderr", err)
+    codigo = main(["convertir", str(origen), "--salida", str(tmp_path / "out")])
+    assert codigo == 0
+    assert (tmp_path / "out" / "a.txt.md").is_file()
+    assert (tmp_path / "out" / "b.txt.md").is_file()
+    assert err.intentos_write == 1
+
+
+@pytest.mark.parametrize("fallo", ["write", "flush"])
+def test_progreso_stderr_roto_se_sustituye(monkeypatch, fallo):
+    import docintake.__main__ as main_mod
+
+    class _Roto(io.StringIO):
+        def isatty(self):
+            return True
+
+        def write(self, datos):
+            if fallo == "write":
+                raise BrokenPipeError("stderr roto")
+            return super().write(datos)
+
+        def flush(self):
+            if fallo == "flush":
+                raise BrokenPipeError("stderr roto")
+            return super().flush()
+
+    roto = _Roto()
+    monkeypatch.setattr(sys, "stderr", roto)
+    with main_mod._progreso(False) as progreso:
+        progreso(0, 2)
+        assert sys.stderr is not roto
+        sustituto = sys.stderr
+        sys.stderr.write("x")
+        sys.stderr.flush()
+        assert not sustituto.closed
+    assert sys.stderr is roto
+    assert sustituto.closed
 
 
 def test_sin_progreso_si_no_es_terminal(tmp_path, monkeypatch):
@@ -490,6 +562,7 @@ def test_mcp_sin_extra_sale_1(monkeypatch, capsys, tmp_path):
     import docintake
 
     monkeypatch.setitem(sys.modules, "mcp", None)
+    monkeypatch.setitem(sys.modules, "anyio", None)
     for key in list(sys.modules):
         if key.startswith("mcp."):
             monkeypatch.delitem(sys.modules, key, raising=False)
@@ -497,3 +570,131 @@ def test_mcp_sin_extra_sale_1(monkeypatch, capsys, tmp_path):
     monkeypatch.delattr(docintake, "servidor_mcp", raising=False)
     assert main(["mcp", "--leer", str(tmp_path)]) == 1
     assert 'pip install "docintake[mcp]"' in capsys.readouterr().err
+
+
+class _FaltaModulo:
+    def __init__(self, nombre):
+        self.nombre = nombre
+
+    def find_spec(self, nombre, ruta=None, destino=None):
+        if nombre == "docintake.servidor_mcp":
+            raise ModuleNotFoundError("falta", name=self.nombre)
+        return None
+
+
+def test_mcp_otro_import_error_se_propaga(monkeypatch, tmp_path):
+    import docintake
+
+    monkeypatch.delitem(sys.modules, "docintake.servidor_mcp", raising=False)
+    monkeypatch.delattr(docintake, "servidor_mcp", raising=False)
+
+    monkeypatch.setattr(sys, "meta_path", [_FaltaModulo("anyio"), *sys.meta_path])
+    with pytest.raises(ModuleNotFoundError):
+        main(["mcp", "--leer", str(tmp_path)])
+
+
+def test_mcp_falta_extra_sale_1(monkeypatch, capsys, tmp_path):
+    import docintake
+
+    monkeypatch.delitem(sys.modules, "docintake.servidor_mcp", raising=False)
+    monkeypatch.delattr(docintake, "servidor_mcp", raising=False)
+
+    monkeypatch.setattr(sys, "meta_path", [_FaltaModulo("mcp.server"), *sys.meta_path])
+    assert main(["mcp", "--leer", str(tmp_path)]) == 1
+    assert 'pip install "docintake[mcp]"' in capsys.readouterr().err
+
+
+def test_mcp_ctrl_c_sale_130(monkeypatch, capsys, tmp_path):
+    import docintake.servidor_mcp as sm
+
+    monkeypatch.setattr(sm, "servir", lambda carpetas: (_ for _ in ()).throw(KeyboardInterrupt()))
+    assert main(["mcp", "--leer", str(tmp_path)]) == 130
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+
+
+def test_mcp_ctrl_c_con_stdin_abierto(tmp_path):
+    pytest.importorskip("mcp")
+    import json
+    import signal
+    import threading
+
+    leer = tmp_path / "leer"
+    leer.mkdir()
+    bandera = tmp_path / "bandera"
+
+    lanzador = tmp_path / "lanzador.py"
+    lanzador.write_text(
+        r"""
+import sys
+import signal
+import threading
+import time
+from pathlib import Path
+from docintake import servidor_mcp
+from docintake.__main__ import main
+
+
+def _esperar_bandera():
+    while not Path(sys.argv[2]).exists():
+        time.sleep(0.05)
+    signal.raise_signal(signal.SIGINT)
+
+
+# En POSIX la senal debe enviarla el padre al proceso; en Windows se lanza
+# el hilo que la levanta desde el propio hijo.
+signal.signal(signal.SIGINT, signal.default_int_handler)
+if sys.platform == "win32":
+    threading.Thread(target=_esperar_bandera, daemon=True).start()
+sys.exit(main(["mcp", "--leer", sys.argv[1]]))
+""",
+        encoding="utf-8",
+    )
+
+    initialize = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0.0.0"},
+        },
+    }
+
+    proc = subprocess.Popen(
+        [sys.executable, str(lanzador), str(leer), str(bandera)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env={**os.environ, "DOCINTAKE_SOFFICE": ""},
+    )
+    try:
+        assert proc.stdin is not None and proc.stdout is not None
+        proc.stdin.write((json.dumps(initialize) + "\n").encode("utf-8"))
+        proc.stdin.flush()
+
+        respuesta = []
+
+        def _leer_respuesta():
+            respuesta.append(proc.stdout.readline())
+
+        hilo = threading.Thread(target=_leer_respuesta, daemon=True)
+        hilo.start()
+        hilo.join(timeout=30)
+        assert respuesta and respuesta[0], "no se recibio respuesta a initialize"
+
+        if sys.platform == "win32":
+            bandera.write_text("x", encoding="utf-8")
+        else:
+            proc.send_signal(signal.SIGINT)
+
+        proc.wait(timeout=10)
+        errores = proc.stderr.read()
+        assert proc.returncode == 130, errores
+        assert b"Traceback" not in errores, errores
+        assert len(errores.splitlines()) <= 1, errores
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()

@@ -28,7 +28,8 @@ def registrar_meta(monkeypatch):
 
 def test_basicos_por_defecto_sin_datos_personales(registrar_meta):
     r = convertir(b"...", "a.mp1")
-    assert r.procedencia.metadatos == {"titulo": "Informe final", "creado": "2024-01-02T03:04:05", "idioma": "es-CL"}
+    assert r.procedencia.metadatos == {
+        "titulo": "Informe final", "creado": "2024-01-02T03:04:05", "idioma": "es-CL"}
 
 
 def test_completos_y_ninguno(registrar_meta):
@@ -105,7 +106,8 @@ def test_aplicar_creado_invalido_descarta_clave():
 
 
 def test_aplicar_modificado_pdf_z():
-    assert aplicar({"modificado": "D:20231201120000Z"}, "basicos") == {"modificado": "2023-12-01T12:00:00+00:00"}
+    assert aplicar({"modificado": "D:20231201120000Z"}, "basicos") == {
+        "modificado": "2023-12-01T12:00:00+00:00"}
 
 
 # --- helpers para documentos sinteticos con metadatos ---
@@ -121,7 +123,8 @@ def _doc_odt(cuerpo: str) -> str:
         'xmlns:xlink="http://www.w3.org/1999/xlink"'
     )
     return (
-        f'<?xml version="1.0" encoding="UTF-8"?><office:document-content {_NS} office:version="1.3">'
+        f'<?xml version="1.0" encoding="UTF-8"?>'
+        f'<office:document-content {_NS} office:version="1.3">'
         f"<office:body>{cuerpo}</office:body></office:document-content>"
     )
 
@@ -135,7 +138,9 @@ def _odf_zip(mimetype: str, content_xml: str, meta_xml: str) -> bytes:
     return buf.getvalue()
 
 
-def _odf_documento(titulo: str, autor: str, creado: datetime, modificado: str | None = None) -> bytes:
+def _odf_documento(
+    titulo: str, autor: str, creado: datetime, modificado: str | None = None
+) -> bytes:
     iso = creado.strftime("%Y-%m-%dT%H:%M:%S")
     content = _doc_odt("<office:text><text:p>contenido</text:p></office:text>")
     meta = (
@@ -224,22 +229,35 @@ def _docx_con_core(core_xml: bytes, app_xml: bytes | None = None) -> bytes:
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr(
             "[Content_Types].xml",
-            b'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             b'<Default Extension="xml" ContentType="application/xml"/>'
-            b'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-            b'<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
-            b'<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
+            b'<Default Extension="rels" '
+            b'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            b'<Override PartName="/word/document.xml" '
+            b'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml'
+            b'.document.main+xml"/>'
+            b'<Override PartName="/docProps/core.xml" '
+            b'ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
             b"</Types>",
         )
         z.writestr(
             "_rels/.rels",
-            b'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-            b'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            b'<Relationship Id="rId1" '
+            b'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+            b'/officeDocument" Target="word/document.xml"/></Relationships>',
         )
-        z.writestr("word/_rels/document.xml.rels", b'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>')
+        z.writestr(
+            "word/_rels/document.xml.rels",
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<Relationships '
+            b'xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>')
         z.writestr(
             "word/document.xml",
-            b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
             b"<w:body><w:p><w:r><w:t>contenido</w:t></w:r></w:p></w:body></w:document>",
         )
         z.writestr("docProps/core.xml", core_xml)
@@ -253,31 +271,40 @@ def _docx_con_core(core_xml: bytes, app_xml: bytes | None = None) -> bytes:
 
 @pytest.mark.parametrize("formato", ["docx", "xlsx", "pptx", "odt", "pdf"])
 def test_titulo_fechas_autor(formato):
-    datos, nombre = _documento(formato, titulo="Bases tecnicas", autor="Ana Perez", creado=datetime(2024, 5, 6, 7, 8, 9))
+    datos, nombre = _documento(
+        formato, titulo="Bases tecnicas", autor="Ana Perez", creado=datetime(2024, 5, 6, 7, 8, 9))
     m = convertir(datos, nombre, metadatos="completos").procedencia.metadatos
-    assert m["titulo"] == "Bases tecnicas" and m["autor"] == "Ana Perez" and m["creado"].startswith("2024-05-06T07:08:09")
+    assert (m["titulo"] == "Bases tecnicas" and m["autor"] == "Ana Perez"
+            and m["creado"].startswith("2024-05-06T07:08:09"))
 
 
 def test_correo_asunto_fecha_remitente():
-    m = convertir(_eml(asunto="Cotizacion", de="ana@ejemplo.cl"), "c.eml", metadatos="completos").procedencia.metadatos
+    m = convertir(
+        _eml(asunto="Cotizacion", de="ana@ejemplo.cl"), "c.eml", metadatos="completos"
+    ).procedencia.metadatos
     assert m["titulo"] == "Cotizacion" and m["remitente"] == "ana@ejemplo.cl" and "creado" in m
-    assert "remitente" not in convertir(_eml(asunto="x", de="a@b.c"), "c.eml").procedencia.metadatos  # modo basicos
+    assert "remitente" not in convertir(
+        _eml(asunto="x", de="a@b.c"), "c.eml").procedencia.metadatos  # modo basicos
 
 
 def test_msg_asunto_y_remitente(monkeypatch):
     monkeypatch.setenv("DOCINTAKE_SOFFICE", "")
-    m = convertir(_msg("Cotizacion", cuerpo="x"), "c.msg", metadatos="completos").procedencia.metadatos
+    m = convertir(
+        _msg("Cotizacion", cuerpo="x"), "c.msg", metadatos="completos"
+    ).procedencia.metadatos
     assert m["titulo"] == "Cotizacion"
 
 
 def test_core_xml_hostil_no_rompe():  # Review Focus 4
     r = convertir(_docx_con_core(b"<cp:coreProperties><dc:title>\x01" + b"x" * 5_000_000), "a.docx")
-    assert r.estado == "ok" and (r.procedencia.metadatos is None or len(r.procedencia.metadatos.get("titulo", "")) <= 300)
+    assert r.estado == "ok" and (
+        r.procedencia.metadatos is None or len(r.procedencia.metadatos.get("titulo", "")) <= 300)
 
 
 def test_markdown_no_cambia_con_el_modo():
     datos, nombre = _documento("docx", titulo="T", autor="A", creado=datetime(2024, 1, 1, 0, 0, 0))
-    assert convertir(datos, nombre, metadatos="ninguno").markdown == convertir(datos, nombre, metadatos="completos").markdown
+    assert (convertir(datos, nombre, metadatos="ninguno").markdown
+            == convertir(datos, nombre, metadatos="completos").markdown)
 
 
 # --- helpers para pruebas de la corrección 1 ---
@@ -322,7 +349,8 @@ def _pdf_hostil(titulo: str, creation_date: str) -> tuple[bytes, str]:
     pdf.set_font("Helvetica", size=12)
     pdf.cell(text="contenido")
     datos = bytes(pdf.output())
-    datos = re.sub(rb"/CreationDate \([^)]*\)", b"/CreationDate (" + creation_date.encode() + b")", datos)
+    datos = re.sub(
+        rb"/CreationDate \([^)]*\)", b"/CreationDate (" + creation_date.encode() + b")", datos)
     return datos, "a.pdf"
 
 
@@ -403,7 +431,9 @@ def test_eml_asunto_hostil_2mb():
 
 def test_core_xml_roto_no_pierde_empresa():
     core_xml = b"<cp:coreProperties><dc:title>\x01"
-    app_xml = b'<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Company>Mi Empresa</Company></Properties>'
+    app_xml = (
+        b'<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/'
+        b'extended-properties"><Company>Mi Empresa</Company></Properties>')
     datos = _docx_con_core(core_xml, app_xml)
     r = convertir(datos, "a.docx", metadatos="completos")
     assert r.estado == "ok"
@@ -440,7 +470,8 @@ def test_eml_parseo_unico():
     from docintake.formatos import eml
 
     datos = _eml_hostil("Asunto", "basura")
-    with patch.object(eml.email, "message_from_bytes", wraps=eml.email.message_from_bytes) as parsear:
+    with patch.object(
+            eml.email, "message_from_bytes", wraps=eml.email.message_from_bytes) as parsear:
         eml.convertir_eml(datos, registro.Contexto(Limites()))
     assert parsear.call_count == 1
 
@@ -463,7 +494,8 @@ def test_pdf_xmp_excesivo_no_se_decodifica(longitud, carga):
 
 
 def test_libreoffice_dc():
-    datos = _odf_documento("Informe", "Autor", datetime(2018, 1, 1), "2019-01-10T09:42:18.326000000")
+    datos = _odf_documento(
+        "Informe", "Autor", datetime(2018, 1, 1), "2019-01-10T09:42:18.326000000")
     assert convertir(datos, "a.odt").procedencia.metadatos == {
         "titulo": "Informe", "idioma": "es-CL", "creado": "2018-01-01T00:00:00",
         "modificado": "2019-01-10T09:42:18.326000",

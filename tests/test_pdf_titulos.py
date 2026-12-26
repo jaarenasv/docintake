@@ -15,7 +15,8 @@ def test_marcadores_dan_titulos():
 
 def test_tamano_sin_marcadores():
     cuerpo = [(f"Texto del cuerpo número {i}.", 11) for i in range(12)]
-    datos = pdf_con_tamanos([("INFORME TÉCNICO", 20), *cuerpo[:2], ("Alcance", 14), *cuerpo[2:]], paginas=3)
+    datos = pdf_con_tamanos(
+        [("INFORME TÉCNICO", 20), *cuerpo[:2], ("Alcance", 14), *cuerpo[2:]], paginas=3)
     md = convertir(datos, "a.pdf").markdown
     assert md.count("# INFORME TÉCNICO") == md.count("## Alcance") == 3
     assert "# Texto" not in md
@@ -56,8 +57,11 @@ def test_marcadores_rotos(roto):
 def test_distancia_y_limites():
     from docintake.formatos.titulos_pdf import marcar, por_tamano
 
-    assert marcar("A  B\nC\nD\nE\nA B", [(1, "A B"), (2, "C"), (2, "D"), (3, "E")]) == "# A  B\nC\nD\n### E\nA B"
-    assert por_tamano([("A", 16), ("B", 16), ("C", 16), ("D", 12.5)], 10) == ["# A", "B", "C", "## D"]
+    assert marcar(
+        "A  B\nC\nD\nE\nA B", [(1, "A B"), (2, "C"), (2, "D"), (3, "E")]
+    ) == "# A  B\nC\nD\n### E\nA B"
+    assert por_tamano([("A", 16), ("B", 16), ("C", 16), ("D", 12.5)], 10) == [
+        "# A", "B", "C", "## D"]
     for texto in ("X" * 121, "Final.", "Normal"):
         assert por_tamano([(texto, 12.4 if texto == "Normal" else 20)], 10) == [texto]
 

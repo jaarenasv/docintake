@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.4.1 - 2026-12-25
+
+### Added
+
+- The MCP tools `convertir_carpeta` and `convertir_comprimido` report progress with MCP progress
+  notifications (how many files out of how many, without names) when the client requests it. If
+  sending one fails, progress is turned off for the rest of that call and the conversion goes on.
+
+### Fixed
+
+- Ctrl+C in the MCP server exits with code 130 and no traceback, also with stdin open. In the
+  middle of a call, it first terminates the isolated child process (and its own children) of the
+  conversion that the server process is running, then deletes the temporary work folders that the
+  server process created. The conversion workers of `convertir_carpeta` ignore Ctrl+C while the
+  server runs, so the signal no longer breaks the pool and marks files as failed by mistake; the
+  server terminates them before exiting. What a worker started on its own (its isolated child,
+  ocrmypdf, LibreOffice, 7-Zip) is not terminated.
+- The missing optional dependency warning only appears when what is missing is the `mcp` package
+  itself; another import error propagates.
+- In the MCP server, library warnings no longer go through `logging`'s last-resort handler.
+- A write failure when extracting from a compressed archive (disk full, no permission, read-only,
+  quota) is reported as `sin_espacio_temporal` instead of as a corrupt archive. This applies to
+  zip, tar, gzip and bzip2, to copying volumes of a split archive, to creating the extraction and
+  temporary folders, and to the temporary copy of a 7z or rar before calling 7-Zip; not to what
+  7-Zip itself writes when extracting, which comes out as `comprimido_corrupto` or
+  `volumen_faltante`.
+- A tar cut inside a header, or with garbage before the end marker, is rejected as
+  `comprimido_corrupto`.
+- A tar.gz or tar.bz2 is no longer decompressed a third time to check the end marker.
+- RTF text no longer includes the binary data of `\binN` or of `\pict` images, and scanning large
+  files is much faster.
+- Nested ODT notes come out in order.
+- The table size cap of ODT, ODS and ODP counts what is actually output (separator row and escaped
+  `|`), without splitting rows.
+- CLI progress no longer cancels the run if stderr fails.
+
+### Changed
+
+- `sin_espacio_temporal` now also covers writing what was extracted. This applies to zip, tar,
+  gzip and bzip2, to copying volumes of a split archive, to creating the extraction and temporary
+  folders, and to the temporary copy of a 7z or rar before calling 7-Zip; not to what 7-Zip itself
+  writes when extracting, which comes out as `comprimido_corrupto` or `volumen_faltante`.
+- ODT, ODS and ODP rows cut by the table size cap are reported as `filas_truncadas`, not as
+  `columnas_truncadas`.
+- When an ODT yields no text, `convertir_odt` returns the table cap warnings
+  (`filas_truncadas:tabla`, `columnas_truncadas:tabla`) after `sin_texto`. Before, it returned
+  only `sin_texto`.
+- MCP tool descriptions are now in English.
+- The development dependency `ruff` is pinned to `==0.15.20`.
+
 ## 0.4.0 - 2026-12-25
 
 ### Added

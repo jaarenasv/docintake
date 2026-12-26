@@ -119,7 +119,8 @@ def registrar(
     ext_lower: list[str] = []
     for ext in extensiones:
         if not isinstance(ext, str) or not ext.startswith(".") or len(ext) < 2:
-            raise ValueError("cada extension debe ser str que empiece por '.' y tenga al menos 2 caracteres")
+            raise ValueError(
+                "cada extension debe ser str que empiece por '.' y tenga al menos 2 caracteres")
         ext_lower.append(ext.lower())
 
     # d) validar firma
@@ -151,7 +152,8 @@ def estado() -> dict:
     """Copia del registro. Los conversores van como (modulo, nombre) y no como funciones: asi un
     conversor que otro proceso no puede importar no rompe el arranque de los demas."""
     return {
-        "conversores": {tipo: (fn.__module__, fn.__qualname__) for tipo, fn in _CONVERSORES.items()},
+        "conversores": {
+            tipo: (fn.__module__, fn.__qualname__) for tipo, fn in _CONVERSORES.items()},
         "firmas": dict(_FIRMAS),
         "extensiones": dict(_EXTENSIONES_REGISTRADAS),
     }
@@ -177,7 +179,8 @@ def restaurar(estado_dict: dict) -> None:
     for tipo, referencia in estado_dict.get("conversores", {}).items():
         try:
             conversores[tipo] = _resolver(referencia)
-        except Exception:  # noqa: BLE001 - cualquier fallo al importar deja solo ese tipo sin conversor
+        # cualquier fallo al importar deja solo ese tipo sin conversor
+        except Exception:  # noqa: BLE001
             if tipo in _INTERNOS and tipo in _CONVERSORES:
                 conversores[tipo] = _CONVERSORES[tipo]
     _CONVERSORES.clear()

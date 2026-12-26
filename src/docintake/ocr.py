@@ -168,7 +168,8 @@ def ocr_pdf(
         # --skip-text se las saltaria por tener "algo" de texto.
         rotar = ["--rotate-pages"] if "osd" in (_consultar() or ()) else []
         args = [
-            shutil.which("ocrmypdf") or "ocrmypdf", "--force-ocr", *rotar, "--invalidate-digital-signatures",
+            shutil.which("ocrmypdf") or "ocrmypdf", "--force-ocr", *rotar,
+            "--invalidate-digital-signatures",
             "--jobs", "1", "-l", IDIOMAS,
             "--pages", ",".join(map(str, paginas)), "--output-type", "pdf",
             str(entrada), str(salida),

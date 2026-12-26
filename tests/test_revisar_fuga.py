@@ -16,7 +16,8 @@ import pytest
 RAIZ = Path(__file__).resolve().parent.parent
 _BASH = os.environ.get("REVISAR_FUGA_BASH") or (None if os.name == "nt" else shutil.which("bash"))
 
-pytestmark = pytest.mark.skipif(_BASH is None, reason="sin bash utilizable (Windows sin REVISAR_FUGA_BASH)")
+pytestmark = pytest.mark.skipif(
+    _BASH is None, reason="sin bash utilizable (Windows sin REVISAR_FUGA_BASH)")
 
 # Los ejemplos se arman por partes para que este archivo no dispare la pasada generica.
 _UNIDAD = "D" + ":\\"
@@ -45,7 +46,8 @@ def _correr(raiz: Path, **env: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_arbol_limpio(tmp_path):
-    r = _correr(_arbol(tmp_path, {"a.py": "x = 1\n", "README.md": "Program Files en C:\\Program Files\n"}))
+    r = _correr(_arbol(
+        tmp_path, {"a.py": "x = 1\n", "README.md": "Program Files en C:\\Program Files\n"}))
     assert r.returncode == 0, r.stdout + r.stderr
 
 
@@ -72,7 +74,8 @@ def test_minuscula_no_es_ruta(tmp_path):
 def test_correo_no_permitido(tmp_path):
     r = _correr(_arbol(tmp_path, {"a.md": "ana" + "@empresa.com\n"}))
     assert r.returncode == 1
-    ok = _correr(_arbol(tmp_path / "b", {"a.md": "1+x" + "@users.noreply.github.com y a" + "@x.cl\n"}))
+    ok = _correr(_arbol(
+        tmp_path / "b", {"a.md": "1+x" + "@users.noreply.github.com y a" + "@x.cl\n"}))
     assert ok.returncode == 0, ok.stdout + ok.stderr
 
 

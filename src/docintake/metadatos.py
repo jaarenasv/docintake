@@ -134,7 +134,7 @@ _LIMITE_PARTE = 1 << 20
 
 
 def _leer_parte(z: zipfile.ZipFile, nombre: str) -> bytes | None:
-    """Lee `nombre` del zip con tope de 1 MiB. Devuelve None si falta, no se lee o supera el tope."""
+    """Lee `nombre` del zip (tope 1 MiB); None si falta, no se lee o lo supera."""
     try:
         with z.open(nombre) as f:
             datos = f.read(_LIMITE_PARTE + 1)
@@ -156,7 +156,7 @@ def _parsear_xml(datos: bytes | None):
 
 
 def _texto_etiqueta(el, ns: str, nombre: str) -> str | None:
-    """Texto del primer elemento (en cualquier profundidad) con el nombre dado en el namespace `ns`."""
+    """Texto del primer elemento, a cualquier profundidad, con ese nombre en el namespace `ns`."""
     if el is None:
         return None
     hijo = el.find(f".//{{{ns}}}{nombre}")
@@ -303,7 +303,8 @@ def de_pdf(pdf) -> dict[str, str]:
     crudos: dict[str, str] = {}
     try:
         info = getattr(pdf, "metadata", None) or {}
-        for clave, destino in (("Title", "titulo"), ("Author", "autor"), ("CreationDate", "creado"), ("ModDate", "modificado")):
+        for clave, destino in (("Title", "titulo"), ("Author", "autor"),
+                               ("CreationDate", "creado"), ("ModDate", "modificado")):
             v = info.get(clave)
             if isinstance(v, str) and v:
                 if destino in ("creado", "modificado"):

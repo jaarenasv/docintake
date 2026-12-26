@@ -31,7 +31,8 @@ def _cabecera(tipo: int, flags: int, datos: bytes, tamano_datos: int | None = No
 
     header size mide desde type hasta el final; el CRC32 cubre desde header size hasta el final.
     """
-    resto = _vint(tipo) + _vint(flags) + (b"" if tamano_datos is None else _vint(tamano_datos)) + datos
+    resto = (_vint(tipo) + _vint(flags)
+             + (b"" if tamano_datos is None else _vint(tamano_datos)) + datos)
     cuerpo = _vint(len(resto)) + resto
     crc = _crc32(cuerpo)
     return crc.to_bytes(4, "little") + cuerpo
@@ -50,7 +51,8 @@ def crear_rar5(nombre: str, datos: bytes) -> bytes:
     # File header (type=2)
     # header flags: 0x0002 = data area present
     # file flags: 0x0004 = CRC32 present
-    # unpacked size, attributes=0x20 (archive), CRC32, compression info (vint=0), host OS (vint=0), name
+    # unpacked size, attributes=0x20 (archive), CRC32,
+    # compression info (vint=0), host OS (vint=0), name
     file_flags = _vint(0x0004)
     unpacked = _vint(len(datos))
     attrs = _vint(0x20)
@@ -59,7 +61,8 @@ def crear_rar5(nombre: str, datos: bytes) -> bytes:
     host_os = _vint(0)  # Windows
     name_bytes = nombre.encode("utf-8")
     name_len = _vint(len(name_bytes))
-    file_header_datos = file_flags + unpacked + attrs + crc + comp_info + host_os + name_len + name_bytes
+    file_header_datos = (
+        file_flags + unpacked + attrs + crc + comp_info + host_os + name_len + name_bytes)
     res += _cabecera(2, 0x0002, file_header_datos, len(datos))
 
     # Datos del archivo

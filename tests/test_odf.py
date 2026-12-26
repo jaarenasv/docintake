@@ -23,7 +23,8 @@ _NS = (
 
 def _doc(cuerpo: str) -> str:
     return (
-        f'<?xml version="1.0" encoding="UTF-8"?><office:document-content {_NS} office:version="1.3">'
+        f'<?xml version="1.0" encoding="UTF-8"?>'
+        f'<office:document-content {_NS} office:version="1.3">'
         f"<office:body>{cuerpo}</office:body></office:document-content>"
     )
 
@@ -46,7 +47,8 @@ def _png_pequeno() -> bytes:
 
 def _odt_con_imagen(href: str, datos: bytes | None) -> bytes:
     content = _doc(
-        f'<office:text><text:p>Detalle del informe de obra <draw:frame><draw:image xlink:href="{href}"/></draw:frame></text:p></office:text>'
+        '<office:text><text:p>Detalle del informe de obra <draw:frame>'
+        f'<draw:image xlink:href="{href}"/></draw:frame></text:p></office:text>'
     )
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
@@ -81,7 +83,8 @@ DOS_SECCIONES = _doc(
 )
 
 SOLO_IMAGEN = _doc(
-    '<office:text><text:p><draw:frame><draw:image xlink:href="Pictures/a.png"/></draw:frame></text:p></office:text>'
+    '<office:text><text:p><draw:frame><draw:image xlink:href="Pictures/a.png"/>'
+    '</draw:frame></text:p></office:text>'
 )
 
 HOJA_CON_REPETIDAS = _doc(
@@ -89,7 +92,8 @@ HOJA_CON_REPETIDAS = _doc(
     "<table:table-row><table:table-cell><text:p>a</text:p></table:table-cell>"
     "<table:table-cell><text:p>b</text:p></table:table-cell>"
     "<table:table-cell><text:p>c</text:p></table:table-cell></table:table-row>"
-    '<table:table-row><table:table-cell table:number-columns-repeated="3"><text:p>x</text:p></table:table-cell>'
+    '<table:table-row><table:table-cell table:number-columns-repeated="3"><text:p>x</text:p>'
+    "</table:table-cell>"
     "</table:table-row></table:table></office:spreadsheet>"
 )
 
@@ -97,16 +101,19 @@ MILLON_DE_FILAS_VACIAS = _doc(
     '<office:spreadsheet><table:table table:name="Precios">'
     "<table:table-row><table:table-cell><text:p>a</text:p></table:table-cell>"
     '<table:table-cell table:number-columns-repeated="1048576"/></table:table-row>'
-    '<table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="16384"/>'
+    '<table:table-row table:number-rows-repeated="1048576">'
+    '<table:table-cell table:number-columns-repeated="16384"/>'
     "</table:table-row>"
-    '<table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="16384"/>'
+    '<table:table-row table:number-rows-repeated="1048576">'
+    '<table:table-cell table:number-columns-repeated="16384"/>'
     "</table:table-row></table:table></office:spreadsheet>"
 )
 
 CINCO_FILAS = _doc(
     '<office:spreadsheet><table:table table:name="Precios">'
     + "".join(
-        f"<table:table-row><table:table-cell><text:p>f{i}</text:p></table:table-cell></table:table-row>"
+        f"<table:table-row><table:table-cell><text:p>f{i}</text:p></table:table-cell>"
+        "</table:table-row>"
         for i in range(5)
     )
     + "</table:table></office:spreadsheet>"
@@ -116,9 +123,11 @@ DOS_DIAPOSITIVAS = _doc(
     "<office:presentation>"
     '<draw:page draw:name="p1"><draw:frame presentation:class="title"><draw:text-box>'
     "<text:p>Titulo uno</text:p></draw:text-box></draw:frame>"
-    "<presentation:notes><draw:frame><draw:text-box><text:p>Nota uno</text:p></draw:text-box></draw:frame>"
+    "<presentation:notes><draw:frame><draw:text-box><text:p>Nota uno</text:p></draw:text-box>"
+    "</draw:frame>"
     "</presentation:notes></draw:page>"
-    '<draw:page draw:name="p2"><draw:frame><draw:text-box><text:p>Titulo dos</text:p></draw:text-box></draw:frame>'
+    '<draw:page draw:name="p2"><draw:frame><draw:text-box><text:p>Titulo dos</text:p>'
+    "</draw:text-box></draw:frame>"
     "</draw:page></office:presentation>"
 )
 
@@ -176,7 +185,8 @@ def test_odt_ya_no_se_expande_como_zip(tmp_path):
 def test_ods_columnas_repetidas_no_vacias_se_truncan():
     xml = _doc(
         '<office:spreadsheet><table:table table:name="H"><table:table-row>'
-        '<table:table-cell table:number-columns-repeated="5000"><text:p>x</text:p></table:table-cell>'
+        '<table:table-cell table:number-columns-repeated="5000"><text:p>x</text:p>'
+        "</table:table-cell>"
         "</table:table-row></table:table></office:spreadsheet>"
     )
     r = convertir(_odf(ODS, xml), "a.ods")
@@ -241,15 +251,18 @@ def test_odf_anidamiento_profundo_no_lanza():
             ODS,
             "a.ods",
             _doc(
-                '<office:spreadsheet><table:table table:name="H"><table:table-row><table:table-cell>'
-                f"<text:p>{_anidado(n)}</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet>"
+                '<office:spreadsheet><table:table table:name="H"><table:table-row>'
+                "<table:table-cell>"
+                f"<text:p>{_anidado(n)}</text:p></table:table-cell></table:table-row>"
+                "</table:table></office:spreadsheet>"
             ),
         ),
         (
             ODP,
             "a.odp",
             _doc(
-                f"<office:presentation><draw:page><text:p>{_anidado(n)}</text:p></draw:page></office:presentation>"
+                f"<office:presentation><draw:page><text:p>{_anidado(n)}</text:p></draw:page>"
+                "</office:presentation>"
             ),
         ),
     )
@@ -261,7 +274,8 @@ def test_odf_anidamiento_profundo_no_lanza():
 def _hoja_larga(nombre: str, texto: str, cols: int, filas: int) -> str:
     return (
         f'<table:table table:name="{nombre}"><table:table-row table:number-rows-repeated="{filas}">'
-        f'<table:table-cell table:number-columns-repeated="{cols}"><text:p>{texto}</text:p></table:table-cell>'
+        f'<table:table-cell table:number-columns-repeated="{cols}"><text:p>{texto}</text:p>'
+        "</table:table-cell>"
         "</table:table-row></table:table>"
     )
 
@@ -298,8 +312,10 @@ def test_ods_presupuesto_de_documento_con_varias_hojas(monkeypatch):
 
 def test_odt_ignora_cambios_registrados_borrados():
     xml = _doc(
-        "<office:text><text:tracked-changes><text:changed-region><text:deletion><office:change-info/>"
-        "<text:p>Texto secreto borrado</text:p></text:deletion></text:changed-region></text:tracked-changes>"
+        "<office:text><text:tracked-changes><text:changed-region><text:deletion>"
+        "<office:change-info/>"
+        "<text:p>Texto secreto borrado</text:p></text:deletion></text:changed-region>"
+        "</text:tracked-changes>"
         "<text:p>Texto vigente del documento final</text:p></office:text>"
     )
     r = convertir(_odf(ODT, xml), "a.odt")
@@ -308,8 +324,10 @@ def test_odt_ignora_cambios_registrados_borrados():
 
 def test_odp_notas_al_pie_se_emiten():
     xml = _doc(
-        "<office:presentation><draw:page><draw:frame><draw:text-box><text:p>Hola<text:note><text:note-citation>1"
-        "</text:note-citation><text:note-body><text:p>Pie de la diapositiva</text:p></text:note-body></text:note>"
+        "<office:presentation><draw:page><draw:frame><draw:text-box><text:p>Hola<text:note>"
+        "<text:note-citation>1"
+        "</text:note-citation><text:note-body><text:p>Pie de la diapositiva</text:p>"
+        "</text:note-body></text:note>"
         "</text:p></draw:text-box></draw:frame></draw:page></office:presentation>"
     )
     r = convertir(_odf(ODP, xml), "a.odp")
@@ -340,7 +358,9 @@ def test_ods_filas_estrechas_con_una_ancha_se_cobran_al_ancho_final(monkeypatch)
 
     from docintake.formatos import odf
 
-    ancha = '<table:table-row><table:table-cell table:number-columns-repeated="900"><text:p>w</text:p></table:table-cell></table:table-row>'
+    ancha = (
+        '<table:table-row><table:table-cell table:number-columns-repeated="900"><text:p>w</text:p>'
+        "</table:table-cell></table:table-row>")
     estrecha = (
         "<table:table-row><table:table-cell><text:p>n</text:p></table:table-cell></table:table-row>"
     )
@@ -452,7 +472,9 @@ def test_odt_imagen_en_celda(falsos, monkeypatch):
 
 @pytest.mark.parametrize("modo", ["basicos", "completos"])
 def test_comentario_odt(modo):
-    xml = _doc("""<office:text><text:p>Antes<office:annotation xmlns:dc="http://purl.org/dc/elements/1.1/">
+    xml = _doc(
+        """<office:text><text:p>Antes<office:annotation \
+xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:creator>Ana</dc:creator><dc:date>2019-01-10</dc:date><text:p>Revisar</text:p>
     </office:annotation> despues<office:annotation-end/></text:p></office:text>""")
     r = convertir(_odf(ODT, xml), "a.odt", metadatos=modo)
@@ -461,3 +483,180 @@ def test_comentario_odt(modo):
     assert ("Ana" in str(r)) == (modo == "completos")
     if modo == "completos":
         assert "(Ana)" in r.markdown
+
+
+def test_odt_nota_anidada_en_orden():
+    xml = _doc(
+        "<office:text>"
+        '<text:p>Texto<text:note text:note-class="footnote">'
+        "<text:note-citation>1</text:note-citation>"
+        "<text:note-body><text:p>Madre<text:note text:note-class=\"footnote\">"
+        "<text:note-citation>2</text:note-citation>"
+        "<text:note-body><text:p>Hija</text:p></text:note-body></text:note>"
+        "</text:p></text:note-body></text:note></text:p>"
+        "</office:text>"
+    )
+    r = convertir(_odf(ODT, xml), "a.odt")
+    lineas = r.markdown.split("\n")
+    assert "Texto[1]" in r.markdown
+    notas = [linea for linea in lineas if linea.startswith("[")]
+    assert notas[0] == "[1] Madre[2]"
+    assert notas[1] == "[2] Hija"
+
+
+def test_odt_tabla_con_barras_respeta_el_tope(monkeypatch):
+    from types import SimpleNamespace
+
+    from docintake import Limites
+    from docintake.formatos import odf
+
+    monkeypatch.setattr(odf, "_PRESUPUESTO", 2000)
+    filas = [
+        "<table:table-row>" + "".join(
+            '<table:table-cell><text:p>a|b|c|d</text:p></table:table-cell>' for _ in range(3)
+        ) + "</table:table-row>"
+        for _ in range(200)
+    ]
+    xml = _doc("<office:text><table:table>" + "".join(filas) + "</table:table></office:text>")
+    c = odf.convertir_odt(_odf(ODT, xml), SimpleNamespace(limites=Limites()))
+    texto = "\n".join(t.texto for t in c.tramos)
+    bloque = "\n".join(linea for linea in texto.split("\n") if linea.startswith("|"))
+    fila = max(len(linea) for linea in bloque.split("\n"))
+    assert len(bloque) <= 2000 + fila
+    assert "filas_truncadas:tabla" in c.avisos
+
+
+def test_odt_tope_corta_filas_no_columnas(monkeypatch):
+    from types import SimpleNamespace
+
+    from docintake import Limites
+    from docintake.formatos import odf
+
+    monkeypatch.setattr(odf, "_PRESUPUESTO", 2010)
+    filas = [
+        "<table:table-row>" + "".join(
+            '<table:table-cell><text:p>x</text:p></table:table-cell>' for _ in range(3)
+        ) + "</table:table-row>"
+        for _ in range(200)
+    ]
+    xml = _doc("<office:text><table:table>" + "".join(filas) + "</table:table></office:text>")
+    c = odf.convertir_odt(_odf(ODT, xml), SimpleNamespace(limites=Limites()))
+    texto = "\n".join(t.texto for t in c.tramos)
+    assert "filas_truncadas:tabla" in c.avisos
+    assert "columnas_truncadas:tabla" not in c.avisos
+    lineas_datos = [
+        linea
+        for linea in texto.split("\n")
+        if linea.startswith("|") and not linea.startswith("| ---")
+    ]
+    assert 1 <= len(lineas_datos) < 200
+    for linea in lineas_datos:
+        assert linea == "| x | x | x |"
+
+
+def test_odt_tabla_pequena_sin_cambios():
+    from docintake.formatos.tablas import tabla_markdown
+
+    filas = [["A", "B", "C"], ["1", "2", "3"]]
+    xml = _doc(
+        "<office:text><table:table>"
+        "<table:table-row><table:table-cell><text:p>A</text:p></table:table-cell>"
+        "<table:table-cell><text:p>B</text:p></table:table-cell>"
+        "<table:table-cell><text:p>C</text:p></table:table-cell></table:table-row>"
+        "<table:table-row><table:table-cell><text:p>1</text:p></table:table-cell>"
+        "<table:table-cell><text:p>2</text:p></table:table-cell>"
+        "<table:table-cell><text:p>3</text:p></table:table-cell></table:table-row>"
+        "</table:table></office:text>"
+    )
+    r = convertir(_odf(ODT, xml), "a.odt")
+    assert not any("truncada" in a for a in r.avisos)
+    lineas = r.markdown.split("\n")
+    inicio = next(i for i, linea in enumerate(lineas) if linea.startswith("|"))
+    assert "\n".join(lineas[inicio:]).rstrip("\n") == tabla_markdown(filas)[0]
+
+
+def test_odt_celda_repetida_sin_presupuesto_no_es_columnas(monkeypatch):
+    from types import SimpleNamespace
+
+    from docintake import Limites
+    from docintake.formatos import odf
+
+    monkeypatch.setattr(odf, "_PRESUPUESTO", 1000)
+    celda = (
+        '<table:table-cell table:number-columns-repeated="500">'
+        "<text:p>x</text:p></table:table-cell>"
+    )
+    filas = [
+        "<table:table-row>" + celda + "</table:table-row>"
+        for _ in range(200)
+    ]
+    xml = _doc("<office:text><table:table>" + "".join(filas) + "</table:table></office:text>")
+    c = odf.convertir_odt(_odf(ODT, xml), SimpleNamespace(limites=Limites()))
+    assert "filas_truncadas:tabla" in c.avisos
+    assert "columnas_truncadas:tabla" not in c.avisos
+
+
+def _odt_tabla(*filas: str):
+    xml = "".join("<table:table-row>" + f + "</table:table-row>" for f in filas)
+    return _odf(ODT, _doc("<office:text><table:table>" + xml + "</table:table></office:text>"))
+
+
+def _celda(texto: str, repetida: int = 1) -> str:
+    return (
+        f'<table:table-cell table:number-columns-repeated="{repetida}">'
+        f"<text:p>{texto}</text:p></table:table-cell>"
+    )
+
+
+def _convertir_con_presupuesto(monkeypatch, presupuesto: int, datos: bytes):
+    """Llama al conversor en este proceso: `convertir` usa un hijo que no ve el monkeypatch."""
+    from types import SimpleNamespace
+
+    from docintake.formatos import odf
+
+    monkeypatch.setattr(odf, "_PRESUPUESTO", presupuesto)
+    return odf.convertir_odt(datos, SimpleNamespace(limites=Limites()))
+
+
+def test_odt_fila_que_no_cabe_entera_no_sale_a_medias(monkeypatch):
+    datos = _odt_tabla(
+        _celda("h1") + _celda("h2") + _celda("h3"),
+        _celda("a") + _celda("b") + _celda("y" * 1000),
+    )
+    c = _convertir_con_presupuesto(monkeypatch, 500, datos)
+    assert c.avisos == ["filas_truncadas:tabla"]
+    assert [t.texto for t in c.tramos] == ["| h1 | h2 | h3 |\n| --- | --- | --- |"]
+
+
+def test_odt_columnas_y_presupuesto_a_la_vez(monkeypatch):
+    # La repeticion pasa el maximo de columnas y ademas solo caben 3 celdas de 97 caracteres:
+    # deben salir los dos avisos y la fila cortada no se muestra.
+    datos = _odt_tabla(_celda("a") + _celda("b"), _celda("x" * 97, repetida=20000))
+    c = _convertir_con_presupuesto(monkeypatch, 350, datos)
+    assert c.avisos == ["columnas_truncadas:tabla", "filas_truncadas:tabla"]
+    assert [t.texto for t in c.tramos] == ["| a | b |\n| --- | --- |"]
+
+
+def test_odt_sin_tramos_conserva_el_aviso_de_truncado(monkeypatch):
+    datos = _odt_tabla(_celda("y" * 1000))
+    c = _convertir_con_presupuesto(monkeypatch, 500, datos)
+    assert c.estado == "no_soportado"
+    assert c.tramos == []
+    assert c.avisos == ["sin_texto", "filas_truncadas:tabla"]
+
+
+def test_odt_tablas_anchas_de_una_fila_respetan_el_tope(monkeypatch):
+    # La fila separadora "| --- | ... |" mide 6 x ancho + 2 con su salto de linea: si se cobra de
+    # menos, muchas tablas anchas de una sola fila pasan el tope por mucho mas que una fila.
+    tabla = "<table:table><table:table-row>" + _celda("x") * 50 + "</table:table-row></table:table>"
+    xml = _doc("<office:text><text:p>Texto inicial</text:p>" + tabla * 400 + "</office:text>")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:  # sin comprimir: comprimido pareceria un zip bomba
+        z.writestr("mimetype", ODT)
+        z.writestr("content.xml", xml)
+    c = _convertir_con_presupuesto(monkeypatch, 20_000, buf.getvalue())
+    assert "filas_truncadas:tabla" in c.avisos
+    lineas = [linea for t in c.tramos for linea in t.texto.split("\n") if linea.startswith("|")]
+    largo = sum(len(linea) + 1 for linea in lineas)
+    fila = max(len(linea) + 1 for linea in lineas)
+    assert largo <= 20_000 + fila, f"{largo} caracteres de tabla"

@@ -8,6 +8,7 @@ enlaces, limita tamano y cantidad, y rechaza entradas cifradas o peligrosas. Tra
 from __future__ import annotations
 
 import bz2
+import errno
 import gzip
 import io
 import os
@@ -31,7 +32,8 @@ _BLOQUE = 64 * 1024
 _RE_LETRA_UNIDAD = re.compile(r"^[A-Za-z]:")
 _RE_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _MODOS_PELIGROSOS = {0o120000, 0o020000, 0o060000, 0o010000, 0o140000}
-_ERRORES_ZIP = (zipfile.BadZipFile, OSError, NotImplementedError, RuntimeError, zlib.error, EOFError)
+_ERRORES_ZIP = (
+    zipfile.BadZipFile, OSError, NotImplementedError, RuntimeError, zlib.error, EOFError)
 
 
 @dataclass(frozen=True)
@@ -54,9 +56,11 @@ class _Falla(Exception):
 
 
 def buscar_7zip() -> str | None:
-    """Busca 7-Zip: `DOCINTAKE_7Z` (vacia = ninguno); en Windows `NanaZipC` en el PATH y
-    `7-Zip\\7z.exe` en Program Files; despues `7zz` y `7z` en el PATH. Una `DOCINTAKE_7Z` que no es
-    ruta absoluta se ignora (como si no hubiera 7-Zip): no se resuelve contra el directorio actual."""
+    """Ruta de 7-Zip, o None si no hay.
+
+    Busca `DOCINTAKE_7Z` (vacia = ninguno); en Windows `NanaZipC` en el PATH y `7-Zip\\7z.exe` en
+    Program Files; despues `7zz` y `7z` en el PATH. Una `DOCINTAKE_7Z` que no es ruta absoluta se
+    ignora (como si no hubiera 7-Zip): no se resuelve contra el directorio actual."""
     elegido = os.environ.get("DOCINTAKE_7Z")
     if elegido is not None:
         return elegido if elegido and os.path.isabs(elegido) else None
@@ -77,6 +81,25 @@ def buscar_7zip() -> str | None:
     return None
 
 
+_ERRORES_ESCRITURA = frozenset(
+    e for e in (getattr(errno, nombre, None) for nombre in
+                ("ENOSPC", "EACCES", "EPERM", "EROFS", "EDQUOT")) if e is not None
+)
+
+
+def _es_fallo_de_escritura(e: OSError) -> bool:
+    """True si `e` es un fallo de escritura (disco lleno, sin permiso, solo lectura, cuota)."""
+    return e.errno in _ERRORES_ESCRITURA
+
+
+def _aviso_de_falla(e: BaseException) -> str:
+    """Elige el aviso de una excepcion: `sin_espacio_temporal` para fallos de escritura,
+    `comprimido_corrupto` para el resto."""
+    if isinstance(e, OSError) and _es_fallo_de_escritura(e):
+        return "sin_espacio_temporal"
+    return "comprimido_corrupto"
+
+
 _RESERVADOS = frozenset(
     {"con", "prn", "aux", "nul", "conin$", "conout$"}
     | {f"{d}{n}" for d in ("com", "lpt") for n in [*"0123456789", "¹", "²", "³"]}
@@ -84,8 +107,10 @@ _RESERVADOS = frozenset(
 
 
 def _es_reservado(parte: str) -> bool:
-    """Nombre de dispositivo de Windows (`NUL`, `com1.txt`, `Aux .pdf`): escribirlo va al dispositivo.
-    Se rechaza en todos los sistemas para que un comprimido de el mismo resultado en todos."""
+    """Nombre de dispositivo de Windows (`NUL`, `com1.txt`, `Aux .pdf`).
+
+    Escribirlo va al dispositivo. Se rechaza en todos los sistemas para que un comprimido de el
+    mismo resultado en todos."""
     return parte.split(".", 1)[0].rstrip(" .").casefold() in _RESERVADOS
 
 
@@ -130,11 +155,18 @@ def _plazo(fin: float) -> None:
 
 def extraer(datos: bytes, tipo: str, destino: Path, trabajo: Path, limites: Limites, fin: float,
             nombre: str = "contenido") -> Extraccion:
-    """Extrae `datos` (tipo "zip", "rar", "7z", "tar", "gz" o "bz2") en `destino`. `trabajo` es una
-    carpeta privada para el comprimido de entrada; `fin` es un plazo absoluto de `time.monotonic()`;
-    `nombre` es el del comprimido: da nombre al archivo unico de un `.gz`/`.bz2` que no es un tar."""
-    destino.mkdir(parents=True, exist_ok=True)
-    trabajo.mkdir(parents=True, exist_ok=True)
+    """Extrae `datos` (tipo "zip", "rar", "7z", "tar", "gz" o "bz2") en `destino`.
+
+    `trabajo` es una carpeta privada para el comprimido de entrada; `fin` es un plazo absoluto de
+    `time.monotonic()`; `nombre` es el del comprimido: da nombre al archivo unico de un
+    `.gz`/`.bz2` que no es un tar."""
+    try:
+        destino.mkdir(parents=True, exist_ok=True)
+        trabajo.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        if _es_fallo_de_escritura(e):
+            return Extraccion([], {}, "sin_espacio_temporal")
+        raise
     try:
         if tipo not in ("zip", "rar", "7z", "tar", "gz", "bz2"):
             raise _Falla("comprimido_corrupto")
@@ -145,11 +177,18 @@ def extraer(datos: bytes, tipo: str, destino: Path, trabajo: Path, limites: Limi
         elif tipo == "tar":
             archivos, omitidos = _extraer_tar(datos, tipo, destino, limites, fin)
         elif tipo in ("gz", "bz2"):
-            archivos, omitidos = _extraer_comprimido_simple(datos, tipo, destino, limites, fin, nombre)
+            archivos, omitidos = _extraer_comprimido_simple(
+                datos, tipo, destino, limites, fin, nombre)
         else:
             archivo = trabajo / f"entrada.{tipo}"
-            archivo.write_bytes(datos)
-            archivos, omitidos, _ = _extraer_con_7zip(archivo, destino, limites, fin, permitir_volumenes=False)
+            try:
+                archivo.write_bytes(datos)
+            except OSError as e:
+                if _es_fallo_de_escritura(e):
+                    raise _Falla("sin_espacio_temporal") from e
+                raise
+            archivos, omitidos, _ = _extraer_con_7zip(
+                archivo, destino, limites, fin, permitir_volumenes=False)
     except _Falla as falla:
         _vaciar(destino)
         return Extraccion([], {}, str(falla))
@@ -174,12 +213,14 @@ def _aceptar(ruta: str, tamano: int, vistos: set[str], omitidos: dict[str, str],
 # --- zip: biblioteca estandar, sin programa externo ---------------------------------------------
 
 
-def _extraer_zip(datos: bytes, destino: Path, limites: Limites, fin: float) -> tuple[list[str], dict[str, str]]:
+def _extraer_zip(
+    datos: bytes, destino: Path, limites: Limites, fin: float
+) -> tuple[list[str], dict[str, str]]:
     try:
         with zipfile.ZipFile(io.BytesIO(datos)) as z:
             return _extraer_zip_abierto(z, destino, limites, fin)
     except _ERRORES_ZIP as e:
-        raise _Falla("comprimido_corrupto") from e
+        raise _Falla(_aviso_de_falla(e)) from e
 
 
 def _extraer_zip_abierto(z: zipfile.ZipFile, destino: Path, limites: Limites,
@@ -206,10 +247,14 @@ def _extraer_zip_abierto(z: zipfile.ZipFile, destino: Path, limites: Limites,
     escritas: list[str] = []
     for info, ruta in validas:
         salida = destino / ruta
-        try:  # un nombre que este sistema no admite (`?` en Windows, choque archivo/carpeta) no tumba el resto
+        # un nombre que este sistema no admite (`?` en Windows, choque archivo/carpeta)
+        # no tumba el resto
+        try:
             salida.parent.mkdir(parents=True, exist_ok=True)
             f = open(salida, "xb")
-        except OSError:
+        except OSError as e:
+            if _es_fallo_de_escritura(e) and not salida.is_dir():
+                raise _Falla("sin_espacio_temporal") from e
             omitidos[ruta] = "no_extraido"
             continue
         leido = 0
@@ -233,15 +278,19 @@ def _extraer_zip_abierto(z: zipfile.ZipFile, destino: Path, limites: Limites,
 
 
 class _Lector:
-    """Envuelve el flujo ya descomprimido de un tar y lo acota: cuenta los bytes que `tarfile` consume
-    (tambien los que salta) y vigila el plazo. Un tar comprimido con cabeceras que declaran poco pero
-    con un flujo enorme, o con millones de miembros diminutos, se corta aqui y no al final."""
+    """Envuelve el flujo ya descomprimido de un tar y lo acota.
+
+    Cuenta los bytes que `tarfile` consume (tambien los que salta) y vigila el plazo. Un tar
+    comprimido con cabeceras que declaran poco pero con un flujo enorme, o con millones de
+    miembros diminutos, se corta aqui y no al final. Guarda una cola con los ultimos bytes
+    entregados para volver a leer desde una posicion ya consumida sin abrir el flujo de nuevo."""
 
     def __init__(self, base: io.BufferedIOBase | io.BytesIO, tope: int, fin: float) -> None:
         self._base = base
         self._tope = tope
         self._fin = fin
         self._leidos = 0
+        self._cola = bytearray()
 
     def read(self, n: int | None = -1) -> bytes:
         _plazo(self._fin)
@@ -250,7 +299,22 @@ class _Lector:
         self._leidos += len(bloque)
         if self._leidos > self._tope:
             raise _Falla("comprimido_demasiado_grande")
+        self._cola.extend(bloque)
+        if len(self._cola) > 32 * 1024:
+            del self._cola[: len(self._cola) - 32 * 1024]
         return bloque
+
+    def bytes_desde(self, posicion: int, cuantos: int) -> bytes:
+        """Bytes desde `posicion` (absoluta en el flujo): primero de la cola; si no alcanzan, se
+        leen mas de la base."""
+        while self._leidos < posicion + cuantos:
+            bloque = self.read(posicion + cuantos - self._leidos)
+            if not bloque:
+                break
+        inicio = self._leidos - len(self._cola)
+        if posicion < inicio:
+            raise _Falla("comprimido_corrupto")
+        return bytes(self._cola[posicion - inicio : posicion - inicio + cuantos])
 
 
 def _abrir_base(datos: bytes, tipo: str) -> io.BufferedIOBase | io.BytesIO:
@@ -262,10 +326,26 @@ def _abrir_base(datos: bytes, tipo: str) -> io.BufferedIOBase | io.BytesIO:
     return crudo
 
 
-def _abrir_tar(datos: bytes, tipo: str, limites: Limites, fin: float) -> tarfile.TarFile:
-    """Tar en modo flujo (`r|`) sobre el contenido descomprimido por nosotros y acotado en bytes."""
-    tope = limites.comprimido_bytes + (limites.comprimido_archivos + 2) * 1536 + 20 * 1024
-    return tarfile.open(fileobj=_Lector(_abrir_base(datos, tipo), tope, fin), mode="r|")  # type: ignore[call-overload]
+def _tope_flujo(limites: Limites) -> int:
+    """Tope de bytes del flujo descomprimido de un tar (miembros + cabeceras + relleno)."""
+    return limites.comprimido_bytes + (limites.comprimido_archivos + 2) * 1536 + 20 * 1024
+
+
+def _comprobar_fin_de_tar(lector: _Lector, desde: int) -> None:
+    """Desde `desde` (donde acaba el ultimo miembro) tiene que venir el marcador de fin (dos bloques
+    de 512 bytes en cero) o, sin marcador, solo ceros: otro byte es un tar cortado o danado. Lo que
+    siga a un marcador completo no se mira, como hace GNU tar. Usa el _Lector de la pasada de
+    listado, sin abrir el flujo otra vez."""
+    if any(lector.bytes_desde(desde, 2 * 512)):
+        raise _Falla("comprimido_corrupto")
+
+
+def _nuevo_lector(datos: bytes, tipo: str, limites: Limites, fin: float) -> _Lector:
+    return _Lector(_abrir_base(datos, tipo), _tope_flujo(limites), fin)
+
+
+def _abrir_tar(lector: _Lector) -> tarfile.TarFile:
+    return tarfile.open(fileobj=lector, mode="r|")  # type: ignore[call-overload]
 
 
 _ERRORES_TAR = (tarfile.TarError, OSError, EOFError, zlib.error)
@@ -280,7 +360,8 @@ def _extraer_tar(datos: bytes, tipo: str, destino: Path, limites: Limites,
     omitidos: dict[str, str] = {}
     total = [0]
     try:
-        with _abrir_tar(datos, tipo, limites, fin) as tar:
+        lector = _nuevo_lector(datos, tipo, limites, fin)
+        with _abrir_tar(lector) as tar:
             for indice, m in enumerate(tar):
                 _plazo(fin)
                 if indice >= limites.comprimido_archivos:  # directorios incluidos: tambien cuestan
@@ -289,7 +370,8 @@ def _extraer_tar(datos: bytes, tipo: str, destino: Path, limites: Limites,
                     raise _Falla("comprimido_corrupto")
                 ruta = _ruta_segura(m.name)
                 if m.isdir():
-                    if ruta is None and m.name not in (".", "./"):  # la raiz `./` es normal en un tar
+                    if ruta is None and m.name not in (".", "./"):
+                        # la raiz `./` es normal en un tar
                         raise _Falla("ruta_insegura")
                     continue
                 if not m.isreg():  # enlaces, dispositivos, fifos y tipos desconocidos
@@ -298,19 +380,21 @@ def _extraer_tar(datos: bytes, tipo: str, destino: Path, limites: Limites,
                     raise _Falla("ruta_insegura")
                 if _aceptar(ruta, m.size, vistos, omitidos, total, limites):
                     validas[indice] = ruta
+            _comprobar_fin_de_tar(lector, tar.offset)
         return _copiar_tar(datos, tipo, destino, limites, fin, validas, omitidos)
     except _ERRORES_TAR as e:
-        raise _Falla("comprimido_corrupto") from e
+        raise _Falla(_aviso_de_falla(e)) from e
 
 
 def _copiar_tar(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: float,
-                validas: dict[int, str], omitidos: dict[str, str]) -> tuple[list[str], dict[str, str]]:
+                validas: dict[int, str], omitidos: dict[str, str]
+                ) -> tuple[list[str], dict[str, str]]:
     escritas: list[str] = []
     real = 0
     if not validas:
         return escritas, omitidos
     ultimo = max(validas)
-    with _abrir_tar(datos, tipo, limites, fin) as tar:
+    with _abrir_tar(_nuevo_lector(datos, tipo, limites, fin)) as tar:
         for indice, m in enumerate(tar):
             if indice > ultimo:
                 break
@@ -326,7 +410,9 @@ def _copiar_tar(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: f
             try:  # un nombre que este sistema no admite no tumba el resto
                 salida.parent.mkdir(parents=True, exist_ok=True)
                 f = open(salida, "xb")
-            except OSError:
+            except OSError as e:
+                if _es_fallo_de_escritura(e) and not salida.is_dir():
+                    raise _Falla("sin_espacio_temporal") from e
                 omitidos[ruta] = "no_extraido"
                 continue
             leido = 0
@@ -348,8 +434,9 @@ def _copiar_tar(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: f
 
 
 def _nombre_unico(nombre: str) -> str:
-    """Nombre del archivo de un `.gz`/`.bz2` simple: el del comprimido sin su ultimo sufijo. Si queda
-    vacio, oculto o inseguro, `contenido`."""
+    """Nombre del archivo de un `.gz`/`.bz2` simple: el comprimido sin su ultimo sufijo.
+
+    Si queda vacio, oculto o inseguro, `contenido`."""
     base = os.path.splitext(nombre)[0] if nombre else ""
     ruta = _ruta_segura(base) if base else None
     if ruta is None or "/" in ruta or ruta.startswith("."):
@@ -359,7 +446,7 @@ def _nombre_unico(nombre: str) -> str:
 
 def _extraer_comprimido_simple(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: float,
                                nombre: str) -> tuple[list[str], dict[str, str]]:
-    """`.gz`/`.bz2`: si lo descomprimido empieza como tar se expande como tar; si no, es un archivo unico."""
+    """`.gz`/`.bz2`: se expande como tar si lo descomprimido lo es; si no, es un archivo unico."""
     try:
         with _abrir_base(datos, tipo) as lector:
             cabecera = lector.read(512)
@@ -367,7 +454,7 @@ def _extraer_comprimido_simple(datos: bytes, tipo: str, destino: Path, limites: 
             return _extraer_tar(datos, tipo, destino, limites, fin)
         return _extraer_un_archivo(datos, tipo, destino, limites, fin, nombre)
     except (OSError, EOFError, zlib.error) as e:
-        raise _Falla("comprimido_corrupto") from e
+        raise _Falla(_aviso_de_falla(e)) from e
 
 
 def _extraer_un_archivo(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: float,
@@ -459,10 +546,17 @@ def _es_enlace(entrada: dict[str, str]) -> bool:
     return False
 
 
-def extraer_volumenes(partes: list[Path], tipo: str, destino: Path, limites: Limites, fin: float) -> Extraccion:
+def extraer_volumenes(
+    partes: list[Path], tipo: str, destino: Path, limites: Limites, fin: float
+) -> Extraccion:
     """Las partes ya estan en una carpeta privada exclusiva del grupo."""
     try:
-        destino.mkdir(parents=True, exist_ok=True)
+        try:
+            destino.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            if _es_fallo_de_escritura(e):
+                raise _Falla("sin_espacio_temporal") from e
+            raise
         _plazo(fin)
         if not partes or tipo not in ("rar", "7z"):
             raise _Falla("comprimido_corrupto")
@@ -472,7 +566,8 @@ def extraer_volumenes(partes: list[Path], tipo: str, destino: Path, limites: Lim
     except (_Falla, OSError, ValueError) as falla:
         if destino.is_dir():
             _vaciar(destino)
-        return Extraccion([], {}, str(falla) if isinstance(falla, _Falla) else "comprimido_corrupto")
+        return Extraccion(
+            [], {}, str(falla) if isinstance(falla, _Falla) else "comprimido_corrupto")
 
 
 def _volumenes_usados(info: dict[str, str], partes: list[Path]) -> int:
@@ -502,7 +597,8 @@ def _volumenes_usados(info: dict[str, str], partes: list[Path]) -> int:
 
 
 def _extraer_con_7zip(archivo: Path, destino: Path, limites: Limites, fin: float, *,
-                      permitir_volumenes: bool, partes: list[Path] | None = None) -> tuple[list[str], dict[str, str], int]:
+                      permitir_volumenes: bool, partes: list[Path] | None = None
+                      ) -> tuple[list[str], dict[str, str], int]:
     programa = buscar_7zip()
     if programa is None:
         raise _Falla("requiere_7zip")
@@ -522,7 +618,8 @@ def _extraer_con_7zip(archivo: Path, destino: Path, limites: Limites, fin: float
     for entrada in entradas:
         _plazo(fin)
         if not entrada.get("path"):
-            raise _Falla("comprimido_corrupto")  # un bloque sin ruta es un listado que no se entiende
+            # un bloque sin ruta es un listado que no se entiende
+            raise _Falla("comprimido_corrupto")
         ruta = _ruta_segura(entrada["path"])
         if ruta is None:
             raise _Falla("ruta_insegura")
@@ -546,7 +643,9 @@ def _extraer_con_7zip(archivo: Path, destino: Path, limites: Limites, fin: float
     return archivos, {**omitidos, **faltan}, usados
 
 
-def _revisar_destino(destino: Path, validas: list[str], limites: Limites) -> tuple[list[str], dict[str, str]]:
+def _revisar_destino(
+    destino: Path, validas: list[str], limites: Limites
+) -> tuple[list[str], dict[str, str]]:
     """Revisa lo que 7-Zip dejo en disco: solo archivos regulares y carpetas dentro de `destino`,
     dentro de los limites. Borra los duplicados que un sistema sensible a mayusculas guardo."""
     raiz = destino.resolve()

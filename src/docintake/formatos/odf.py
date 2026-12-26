@@ -157,10 +157,12 @@ def _texto(el: Element, st: _Estado) -> str:
         elif hijo.tag == _IMG:
             partes.append(st.imagen(hijo))
         elif hijo.tag == _NOTA:
+            st.notas.append("")
+            indice = len(st.notas)
             cuerpo = hijo.find(_CUERPO_NOTA)
             texto = " ".join(_parrafos(cuerpo, st)) if cuerpo is not None else ""
-            st.notas.append(texto)
-            partes.append(f"[{len(st.notas)}]")
+            st.notas[indice - 1] = texto
+            partes.append(f"[{indice}]")
         else:
             partes.append(_texto(hijo, st))
         partes.append(hijo.tail or "")
@@ -196,11 +198,16 @@ def _lista(el: Element, st: _Estado, nivel: int = 0) -> list[str]:
     return lineas
 
 
-def _celdas(fila: Element, st: _Estado) -> tuple[list[str], bool]:
-    """(celdas, columnas_truncadas). Las vacias repetidas son una cuenta pendiente."""
+def _celdas(
+    fila: Element, st: _Estado
+) -> tuple[list[str], bool, bool]:
+    """(celdas, columnas_truncadas, sin_presupuesto). Las vacias repetidas son una cuenta pendiente.
+    `columnas_truncadas` solo es True por el maximo de columnas por fila (MAX_COLUMNAS); cuando se
+    agota el presupuesto se devuelve `sin_presupuesto=True` y el llamador corta por filas."""
     celdas: list[str] = []
     pend = 0
     trunc = False
+    sin_presupuesto = False
     for c in fila:
         if c.tag not in (_CELDA, _CELDA_CUBIERTA):
             continue
@@ -220,18 +227,22 @@ def _celdas(fila: Element, st: _Estado) -> tuple[list[str], bool]:
             break
         costo = len(texto) + _COSTO_CELDA
         if st.restante < pend * _COSTO_CELDA + costo:  # el relleno tambien se cobra
-            trunc = True
+            sin_presupuesto = True
             break
         st.restante -= pend * _COSTO_CELDA
         celdas.extend([""] * pend)
         pend = 0
-        n = min(rep, MAX_COLUMNAS - len(celdas), max(st.restante // costo, 0))
-        trunc = trunc or rep > n
+        espacio = MAX_COLUMNAS - len(celdas)
+        n = min(rep, espacio, max(st.restante // costo, 0))
+        if rep > espacio:
+            trunc = True
+        if n < min(rep, espacio):
+            sin_presupuesto = True
         st.restante -= n * costo
         celdas.extend([texto] * n)
         if n < rep:
             break
-    return celdas, trunc
+    return celdas, trunc, sin_presupuesto
 
 
 def _filas_xml(tabla: Element) -> Iterator[Element]:
@@ -255,8 +266,11 @@ def _tabla_filas(tabla: Element, st: _Estado, tope: int) -> tuple[list[list[str]
             f_trunc = True
             break
         rep = _entero(fila.get(_FILAS_REP))
-        celdas, ct = _celdas(fila, st)
+        celdas, ct, sin_presupuesto = _celdas(fila, st)
         c_trunc = c_trunc or ct
+        if sin_presupuesto:
+            f_trunc = True
+            break
         if not celdas:
             pend += rep
             continue
@@ -286,11 +300,13 @@ def _ajustar_al_render(
 ) -> tuple[list[list[str]], bool]:
     """`tabla_markdown` rellena cada fila hasta el ancho maximo: se cobra lo que de verdad se
     renderiza (filas x ancho x _COSTO_CELDA + texto + _COSTO_FILA) contra el presupuesto que tenia
-    la tabla al empezar, y se recortan las filas finales que no caben. Deja `st.restante` exacto."""
+    la tabla al empezar, y se recortan las filas finales que no caben. Deja `st.restante` exacto.
+    Cada "|" escapado en una celda cuenta 1 mas, y se cobra la fila separadora "| --- | ... |"
+    (6 x ancho + 2 con su salto de linea) una sola vez por tabla (solo si hay filas)."""
     ancho = max((len(f) for f in filas), default=0)
-    gasto = 0
+    gasto = 6 * ancho + 2 if ancho > 0 else 0  # fila separadora (una sola vez por tabla)
     for i, f in enumerate(filas):
-        costo = sum(map(len, f)) + ancho * _COSTO_CELDA + _COSTO_FILA
+        costo = sum(len(c) + c.count("|") for c in f) + ancho * _COSTO_CELDA + _COSTO_FILA
         if gasto + costo > inicio:
             st.restante = 0
             return filas[:i], True
@@ -448,14 +464,17 @@ def convertir_odt(datos: bytes, contexto: Contexto) -> Conversion:
     estado, extras = incrustadas.avisos_y_estado(lectura, total, md)
     lista = sorted(avisos) + extras
     # En ODT un titulo breve por si solo tampoco basta como cuerpo legible.
-    if total and not lectura.textos and sum(c.isalnum() for c in md.replace(_IMAGEN, "")) < imagen._MIN_ALNUM:
+    if (total and not lectura.textos
+            and sum(c.isalnum() for c in md.replace(_IMAGEN, "")) < imagen._MIN_ALNUM):
         return Conversion(
-            estado="requiere_ocr", tramos=[], avisos=lista, paginas=None, hojas=None, metadatos=crudos
+            estado="requiere_ocr", tramos=[], avisos=lista, paginas=None, hojas=None,
+            metadatos=crudos
         )
     if not tramos:
-        return _vacio(["sin_texto"])
+        return _vacio(["sin_texto"] + sorted(avisos))
     return Conversion(
-        estado="parcial" if avisos else estado, tramos=tramos, avisos=lista, paginas=None, hojas=None, metadatos=crudos
+        estado="parcial" if avisos else estado, tramos=tramos, avisos=lista, paginas=None,
+        hojas=None, metadatos=crudos
     )
 
 
@@ -559,7 +578,8 @@ def convertir_odp(datos: bytes, contexto: Contexto) -> Conversion:
         lista.append("diapositivas_sin_texto:[" + ",".join(map(str, sin_texto)) + "]")
     if not tramos and sin_texto:
         return Conversion(
-            estado="requiere_ocr", tramos=[], avisos=lista, paginas=len(paginas), hojas=None, metadatos=crudos
+            estado="requiere_ocr", tramos=[], avisos=lista, paginas=len(paginas), hojas=None,
+            metadatos=crudos
         )
     return Conversion(
         estado="parcial" if avisos or sin_texto or lectura.incompleto else "ok",

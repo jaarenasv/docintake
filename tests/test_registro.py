@@ -74,12 +74,15 @@ def test_firma_fuera_de_rango(firma):
 
 
 def test_extension_sin_punto():
-    with pytest.raises(ValueError, match="cada extension debe ser str que empiece por '.' y tenga al menos 2 caracteres"):
+    with pytest.raises(
+            ValueError,
+            match="cada extension debe ser str que empiece por '.' y tenga al menos 2 caracteres"):
         registro.registrar("ext_tipo", cp.texto_como_tramo, extensiones=["dwg"])
 
 
 def test_reemplazar_interno_con_extensiones():
-    with pytest.raises(ValueError, match="los tipos internos no admiten extensiones ni firma personalizadas"):
+    with pytest.raises(
+            ValueError, match="los tipos internos no admiten extensiones ni firma personalizadas"):
         registro.registrar("pdf", cp.dwg_de_prueba, reemplazar=True, extensiones=[".pdf2"])
 
 

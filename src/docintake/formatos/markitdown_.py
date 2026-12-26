@@ -38,16 +38,24 @@ def _crear(extension: str):
     return md
 
 
-def _a_markdown(datos: bytes, extension: str, charset: str | None = None, *, conservar_imagenes: bool = False) -> str:
+def _a_markdown(
+    datos: bytes, extension: str, charset: str | None = None, *,
+    conservar_imagenes: bool = False,
+) -> str:
     from markitdown import StreamInfo
 
     md = _crear(extension)
     info = StreamInfo(extension=extension, charset=charset)
-    return md.convert_stream(io.BytesIO(datos), stream_info=info, keep_data_uris=conservar_imagenes).markdown
+    return md.convert_stream(
+        io.BytesIO(datos), stream_info=info, keep_data_uris=conservar_imagenes).markdown
 
 
-def _una_seccion(texto: str, estado="ok", avisos: list[str] | None = None, metadatos: dict | None = None) -> Conversion:
-    return Conversion(estado=estado, tramos=[Tramo("seccion:1", texto)], avisos=avisos or [], paginas=None, hojas=None, metadatos=metadatos)
+def _una_seccion(
+    texto: str, estado="ok", avisos: list[str] | None = None, metadatos: dict | None = None
+) -> Conversion:
+    return Conversion(
+        estado=estado, tramos=[Tramo("seccion:1", texto)], avisos=avisos or [], paginas=None,
+        hojas=None, metadatos=metadatos)
 
 
 def _decodificar_imagen(uri: str, tope: int) -> bytes:
@@ -70,7 +78,9 @@ def _decodificar_imagen(uri: str, tope: int) -> bytes:
     return datos if len(datos) <= tope else b""
 
 
-def _con_imagenes(md: str, contexto: Contexto, embebidas: int = 0, metadatos: dict | None = None) -> Conversion:
+def _con_imagenes(
+    md: str, contexto: Contexto, embebidas: int = 0, metadatos: dict | None = None
+) -> Conversion:
     marcador = "\0imagen\0"
     while marcador in md:
         marcador += "\0"
@@ -90,7 +100,8 @@ def _con_imagenes(md: str, contexto: Contexto, embebidas: int = 0, metadatos: di
     estado, avisos = incrustadas.avisos_y_estado(lectura, total, cuerpo)
     if estado == "requiere_ocr":
         return Conversion(estado=estado, tramos=[], avisos=avisos, metadatos=metadatos)
-    return _una_seccion(incrustadas.reemplazar(md, marcador, lectura.textos), estado, avisos, metadatos)
+    return _una_seccion(
+        incrustadas.reemplazar(md, marcador, lectura.textos), estado, avisos, metadatos)
 
 
 def convertir_docx(datos: bytes, contexto: Contexto) -> Conversion:
@@ -107,11 +118,13 @@ def convertir_docx(datos: bytes, contexto: Contexto) -> Conversion:
                 z, zip_bytes, contexto._extra.get("metadatos") == "completos"
             )
         except Exception:
-            return Conversion(estado="no_soportado", tramos=[], avisos=["docx_ilegible"], metadatos=crudos)
+            return Conversion(
+                estado="no_soportado", tramos=[], avisos=["docx_ilegible"], metadatos=crudos)
     try:
         md = _a_markdown(cuerpo, ".docx", conservar_imagenes=contexto.limites.imagenes_ocr > 0)
     except Exception:
-        return Conversion(estado="no_soportado", tramos=[], avisos=["docx_ilegible"], metadatos=crudos)
+        return Conversion(
+            estado="no_soportado", tramos=[], avisos=["docx_ilegible"], metadatos=crudos)
     resultado = _con_imagenes(md, contexto, medios, crudos)
     avisos = resultado.avisos.copy()
     if cambios:

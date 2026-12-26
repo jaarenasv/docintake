@@ -41,7 +41,8 @@ def _huella(raiz: Path) -> dict[str, tuple[str, int]]:
         for n in dn + fn:
             p = Path(dp) / n
             st = p.lstat()
-            h = hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() and not p.is_symlink() else ""
+            h = (hashlib.sha256(p.read_bytes()).hexdigest()
+                 if p.is_file() and not p.is_symlink() else "")
             out[str(p.relative_to(raiz))] = (h, st.st_mtime_ns)
     return out
 
@@ -50,7 +51,8 @@ def _origen(tmp_path: Path) -> Path:
     o = tmp_path / "origen"
     (o / "sub").mkdir(parents=True)
     (o / "a.csv").write_text("x,y\n1,2\n", encoding="utf-8")
-    (o / "sub" / "b.html").write_text("<!DOCTYPE html><html><body><h1>Hola</h1><p>mundo</p></body></html>", encoding="utf-8")
+    (o / "sub" / "b.html").write_text(
+        "<!DOCTYPE html><html><body><h1>Hola</h1><p>mundo</p></body></html>", encoding="utf-8")
     return o
 
 
@@ -249,7 +251,8 @@ def test_manifiesto_previo_malicioso_no_borra_fuera(tmp_path):
     victima = tmp_path / "victima.md"
     victima.write_text("x", encoding="utf-8")
     man = json.loads((d / "manifiesto.json").read_text(encoding="utf-8"))
-    man["archivos"]["fantasma.csv"] = {"sha256": "a", "estado": "ok", "avisos": [], "md": "../victima.md"}
+    man["archivos"]["fantasma.csv"] = {
+        "sha256": "a", "estado": "ok", "avisos": [], "md": "../victima.md"}
     (d / "manifiesto.json").write_text(json.dumps(man), encoding="utf-8")
     convertir_carpeta(o, d, procesos=2)
     assert victima.exists()
@@ -326,7 +329,8 @@ def test_archivo_y_carpeta_con_nombre_de_salida_igual(tmp_path):
     (o / "a.csv.md" / "q.csv").write_text("x,y\n1,2\n", encoding="utf-8")
     (o / "a.csv").write_text("x,y\n1,2\n", encoding="utf-8")
     m = convertir_carpeta(o, d, procesos=2)
-    assert {k: e["estado"] for k, e in m["archivos"].items()} == {"a.csv": "ok", "a.csv.md/q.csv": "ok"}
+    assert {k: e["estado"] for k, e in m["archivos"].items()} == {
+        "a.csv": "ok", "a.csv.md/q.csv": "ok"}
     mds = [e["md"] for e in m["archivos"].values()]
     assert all((d / x).is_file() for x in mds)
     _viejo(d)
@@ -615,3 +619,45 @@ def test_progreso_que_lanza_cancela(tmp_path):
     with pytest.raises(RuntimeError, match="cancelado"):
         convertir_carpeta(_origen(tmp_path), tmp_path / "d", progreso=parar)
     assert not (tmp_path / "d" / "manifiesto.json").exists()
+
+
+@pytest.mark.parametrize("servidor", [True, False])
+def test_workers_ignoran_ctrl_c_solo_en_el_servidor(tmp_path, monkeypatch, servidor):
+    """En el servidor MCP solo el proceso principal decide la salida por Ctrl+C: un worker que
+    muriera por SIGINT romperia el pool y la corrida anotaria fallos falsos. En la CLI, no."""
+    import multiprocessing
+    import signal
+    from concurrent.futures import ProcessPoolExecutor
+
+    from docintake import _temporales, carpeta
+    from docintake.aislamiento import ejecutar_aislado
+
+    usados: list[dict] = []
+
+    def espia(*args, **kwargs):
+        usados.append(kwargs)
+        return ProcessPoolExecutor(*args, **kwargs)
+
+    monkeypatch.setattr(carpeta, "ProcessPoolExecutor", espia)
+    monkeypatch.setattr(_temporales, "servidor", servidor, raising=False)
+    # Si pytest arranco con SIGINT ignorado, los procesos que lance lo heredarian: se fija el
+    # manejador normal mientras dura la prueba.
+    guardado = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        convertir_carpeta(_origen(tmp_path), tmp_path / "d", procesos=1)
+        assert len(usados) == 1
+        # Un pool nuevo con el mismo arranque que el de la corrida, para leer el manejador del
+        # worker.
+        with ProcessPoolExecutor(
+            max_workers=1, mp_context=multiprocessing.get_context("spawn"),
+            initializer=usados[0]["initializer"], initargs=usados[0]["initargs"],
+        ) as pool:
+            manejador = pool.submit(signal.getsignal, signal.SIGINT).result(timeout=60)
+            # El hijo aislado que lanza el worker para convertir.
+            del_hijo = pool.submit(
+                ejecutar_aislado, signal.getsignal, signal.SIGINT, segundos=60, memoria_bytes=None,
+            ).result(timeout=120)
+    finally:
+        signal.signal(signal.SIGINT, guardado)
+    assert (manejador == signal.SIG_IGN) is servidor
+    assert (del_hijo == signal.SIG_IGN) is servidor

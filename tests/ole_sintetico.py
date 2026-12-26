@@ -118,7 +118,8 @@ def crear_ole(entradas: dict[str, bytes]) -> bytes:
     mf_inicio = reservar(mf_datos) if minifat else _FIN
     mf_cuenta = _sectores(len(mf_datos), _SECTOR)
     entradas_dir = [_entrada(n) for n in nodos]
-    vacia = b"\x00" * 64 + struct.pack("<HBBIII", 0, 0, 0, _NINGUNO, _NINGUNO, _NINGUNO) + b"\x00" * 56
+    vacia = (b"\x00" * 64 + struct.pack("<HBBIII", 0, 0, 0, _NINGUNO, _NINGUNO, _NINGUNO)
+             + b"\x00" * 56)
     while len(entradas_dir) % 4:
         entradas_dir.append(vacia)
     dir_inicio = reservar(b"".join(entradas_dir))

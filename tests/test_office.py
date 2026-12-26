@@ -1,10 +1,13 @@
 import io
+import types
 import zipfile
 
 import pytest
 from ocr_falso import textos
 
 from docintake import Limites, convertir
+from docintake.formatos import imagen, incrustadas, markitdown_
+from docintake.registro import Contexto
 from docintake.zipguard import revisar_zip
 
 
@@ -225,12 +228,30 @@ def test_imagenes_ocr_cero_apaga(falsos, monkeypatch):
     assert "[imagen]" in r.markdown and not any(a.startswith("ocr_imagenes") for a in r.avisos)
 
 
-def test_plazo_deja_parcial_e_incompleto(falsos, monkeypatch):
-    monkeypatch.setenv("FALSO_DEMORA", "3")
-    textos(monkeypatch, p1="Plano de planta escala 1:100 nivel 2")
-    r = convertir(_docx_con_imagen("Texto", 25), "a.docx", limites=Limites(segundos=8))
-    assert r.estado == "parcial" and "ocr_imagenes_incompleto" in r.avisos and "tiempo" not in r.avisos
-    assert "Texto" in r.markdown
+def test_plazo_deja_parcial_e_incompleto(monkeypatch):
+    # En proceso: el tope del proceso hijo no corre aqui. Lo cubren
+    # test_incrustadas.py::test_plazo_correo (imagenes lentas) y test_aislamiento.py::test_tiempo.
+    # Reloj falso: el primer lote de OCR agota el plazo, sin depender de la carga de la maquina.
+    reloj = {"valor": 0.0}
+    monkeypatch.setattr(
+        incrustadas, "time", types.SimpleNamespace(monotonic=lambda: reloj["valor"]))
+    segundos_recibidos = []
+
+    def falso_ocr_pdf(lote, paginas, *, segundos, trabajo):
+        segundos_recibidos.append(segundos)
+        reloj["valor"] += 100
+        return {1: "Plano de planta escala 1:100 nivel 2"}
+
+    monkeypatch.setattr(incrustadas.ocr, "_disponible_en", lambda restante: True)
+    monkeypatch.setattr(incrustadas.ocr, "ocr_pdf", falso_ocr_pdf)
+
+    r = markitdown_.convertir_docx(_docx_con_imagen("Texto", 25), Contexto(Limites(segundos=8)))
+
+    assert segundos_recibidos == [8 - imagen._MARGEN_OCR]
+    assert r.estado == "parcial", r.avisos
+    assert "ocr_imagenes_incompleto" in r.avisos and "tiempo" not in r.avisos
+    markdown = "\n".join(tramo.texto for tramo in r.tramos)
+    assert "Texto" in markdown and "> [imagen 1] Plano de planta" in markdown
 
 
 @pytest.mark.parametrize("rara", ["emf", "wmf", "svg", "corrupta", "vacia", "gigante"])
@@ -244,9 +265,11 @@ def test_imagen_rara_queda_marcador(falsos, monkeypatch, rara):
     if rara == "gigante":
         Image.new("1", (7000, 7000)).save(buf, format="PNG")
     salida = io.BytesIO()
-    with zipfile.ZipFile(io.BytesIO(_docx_con_imagen("Cuerpo"))) as z, zipfile.ZipFile(salida, "w") as nuevo:
+    with (zipfile.ZipFile(io.BytesIO(_docx_con_imagen("Cuerpo"))) as z,
+          zipfile.ZipFile(salida, "w") as nuevo):
         for nombre in z.namelist():
-            contenido = datos.get(rara, buf.getvalue()) if nombre.startswith("word/media/") else z.read(nombre)
+            contenido = (datos.get(rara, buf.getvalue())
+                         if nombre.startswith("word/media/") else z.read(nombre))
             nuevo.writestr(nombre, contenido)
     r = convertir(salida.getvalue(), "a.docx")
     assert r.estado in ("ok", "parcial") and "[imagen]" in r.markdown and "Cuerpo" in r.markdown

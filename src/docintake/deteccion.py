@@ -26,9 +26,10 @@ _GZ = b"\x1f\x8b"
 
 
 def detectar_tipo(datos: bytes, extension: str = "") -> str:
-    """Devuelve pdf|docx|xlsx|pptx|odt|ods|odp|eml|html|csv|rtf|texto|json|xml|imagen|msg|ole|zip|rar|7z|tar|gz|bz2|zip_volumenes|desconocido.
-    Nunca lanza: un
-    documento mutado o raro es `desconocido`.
+    """Devuelve el tipo detectado del documento; nunca lanza.
+
+    Tipos: pdf|docx|xlsx|pptx|odt|ods|odp|eml|html|csv|rtf|texto|json|xml|imagen|msg|ole|zip|
+    rar|7z|tar|gz|bz2|zip_volumenes|desconocido. Un documento mutado o raro es `desconocido`.
 
     Orden de deteccion:
     1. Firmas registradas (la mas larga primero) con ``datos.startswith``.
@@ -223,7 +224,8 @@ def _es_csv(texto: str, *, cortado: bool = False) -> bool:
 
 
 def _es_bz2(datos: bytes) -> bool:
-    return datos.startswith(b"BZh") and datos[3:4] in (b"1", b"2", b"3", b"4", b"5", b"6", b"7", b"8", b"9")
+    return datos.startswith(b"BZh") and datos[3:4] in (
+        b"1", b"2", b"3", b"4", b"5", b"6", b"7", b"8", b"9")
 
 
 def _es_tar(datos: bytes) -> bool:
@@ -247,6 +249,7 @@ def es_comprimido_por_firma(cabecera: bytes) -> bool:
         return True
     if cabecera.startswith(b"7z\xbc\xaf\x27\x1c"):
         return True
-    if cabecera.startswith(b"PK\x03\x04") or cabecera.startswith(b"PK\x05\x06") or cabecera.startswith(b"PK\x07\x08"):
+    if (cabecera.startswith(b"PK\x03\x04") or cabecera.startswith(b"PK\x05\x06")
+            or cabecera.startswith(b"PK\x07\x08")):
         return True
     return False

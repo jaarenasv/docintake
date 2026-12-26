@@ -173,7 +173,8 @@ def test_plazo_correo(extension, falsos, monkeypatch):
 
     monkeypatch.setenv("FALSO_DEMORA", "20")
     uri = base64.b64encode(_png()).decode()
-    html = f'<html><body>Contenido suficientemente largo<img src="data:image/png;base64,{uri}"></body></html>'
+    html = ('<html><body>Contenido suficientemente largo'
+            f'<img src="data:image/png;base64,{uri}"></body></html>')
     msg = EmailMessage()
     msg["Subject"] = "Informe"
     msg.set_content(html, subtype="html")
@@ -197,7 +198,8 @@ def test_sin_base64(monkeypatch, ext):
         return real(self, *args, **kw)
 
     monkeypatch.setattr(MarkItDown, "convert_stream", observar)
-    html = b'<html><body>Contenido suficientemente largo<img src="data:image/png;base64,AAAA"></body></html>'
+    html = (b'<html><body>Contenido suficientemente largo'
+            b'<img src="data:image/png;base64,AAAA"></body></html>')
     contexto = Contexto(Limites(imagenes_ocr=0))
     if ext == "html":
         r = convertir_html(html, contexto)

@@ -66,7 +66,7 @@ read it, then run it. Do not pipe a download straight into a shell.
 Linux and macOS:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.sh
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.1/scripts/instalar-ocr.sh
 bash instalar-ocr.sh
 ```
 
@@ -74,7 +74,7 @@ Windows (PowerShell):
 
 ```
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.1/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
@@ -529,6 +529,19 @@ running to completion and holds the lock meanwhile, so later calls wait. Rejecti
 allowed, invalid input) arrive as tool errors, with the message in English. File system errors
 arrive as `file system error:` followed by the operating system's description, without the path.
 
+`convertir_carpeta` and `convertir_comprimido` report progress (how many files of how many, never
+their names) when the client asks for it. An unexpected failure reaches the agent only as
+`Error executing tool <name>`.
+
+Ctrl+C ends the server with code 130. Before exiting, it terminates the isolated child process
+that the server process started for the conversion in progress, together with that child's own
+children (ocrmypdf, LibreOffice, 7-Zip). It also terminates the conversion workers of
+`convertir_carpeta`, which ignore Ctrl+C while the server runs, waiting about 2 seconds before
+killing them. Then it deletes the temporary work folders that the server process created. What a
+worker started on its own (its isolated child, and ocrmypdf, LibreOffice or 7-Zip under it) is
+not terminated and may keep running, so the temporary folders of a worker, and whatever such a
+process still holds open, may be left behind.
+
 If the Markdown of `convertir` is longer than 200 000 characters, it is cut to that length (before
 wrapping) and the warning `respuesta_truncada` is added. The `estado` does not change, so check
 `avisos`.
@@ -599,7 +612,7 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 | `parte_ilegible` | An unreadable or oversized auxiliary DOCX part was skipped. |
 | `docx_ilegible` | The DOCX could not be read (`no_soportado`). |
 | `titulos_no_disponibles` | PDF font measurement failed. The text is preserved. |
-| `sin_espacio_temporal` | The working directory could not be created (disk full or no permission): `rechazado`. |
+| `sin_espacio_temporal` | Cannot write work or extracted files (disk full, denied): `rechazado`. |
 | `cuerpo_html_fallido` | The HTML body of an email could not be converted. |
 | `adjunto_<estado>:<n>` | Attachment `n` of an email came out with that status. |
 | `adjunto:<n>:<aviso>` | Internal warning of attachment `n`. |
@@ -637,6 +650,9 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 | `volumen_faltante` | A volume of a multi-volume set is missing: part 1 `no_soportado`. |
 | `demasiados_volumenes` | More volumes than `comprimido_archivos`: part 1 `no_soportado`. |
 | `respuesta_truncada` | MCP `convertir`: the Markdown was cut at 200 000 characters. |
+
+`sin_espacio_temporal` is not detected when 7-Zip itself writes the content of a 7z or rar:
+that comes out as `comprimido_corrupto` or `volumen_faltante`.
 
 ## Limits
 

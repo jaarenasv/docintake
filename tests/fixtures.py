@@ -95,8 +95,8 @@ def pdf_con_clave(texto: str = "contenido cifrado", clave: str = "clave-secreta-
 def _fuente_ocr():
     from PIL import ImageFont
 
-    # Una fuente TrueType real en cada sistema: con la de respaldo de Pillow, Tesseract no detecta la
-    # orientacion de una pagina girada (fallaba en macOS).
+    # Una fuente TrueType real en cada sistema: con la de respaldo de Pillow, Tesseract no detecta
+    # la orientacion de una pagina girada (fallaba en macOS).
     for ruta in (
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/dejavu/DejaVuSans.ttf",
@@ -148,7 +148,9 @@ def pdf_escaneado(textos: list[str], clave: str | None = None) -> bytes:
     return bytes(pdf.output())
 
 
-def pdf_pagina_escaneada_con_sello(texto: str, sello: str = "Firmado digitalmente por Fulano de Tal") -> bytes:
+def pdf_pagina_escaneada_con_sello(
+    texto: str, sello: str = "Firmado digitalmente por Fulano de Tal"
+) -> bytes:
     """Una pagina cuya imagen cubre toda la hoja (escaneo) y que ademas trae una linea de texto
     real encima (sello de firma): el texto extraido es corto pero la pagina es una imagen."""
     from fpdf import FPDF

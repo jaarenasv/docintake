@@ -66,7 +66,7 @@ class _Lector:
         self._fijas: dict[int, bytes] | None = None
 
     def leer(self, ruta: list[str]) -> bytes | None:
-        """Bytes del stream, None si no existe o no se puede leer; `_Tope` si pasa del presupuesto."""
+        """Bytes del stream, None si no existe o no se lee; `_Tope` si pasa del presupuesto."""
         try:
             if not self.ole.exists(ruta) or self.ole.get_type(ruta) != olefile.STGTY_STREAM:
                 return None
@@ -129,7 +129,9 @@ class _Lector:
             return None
 
 
-def _cuerpo(lector: _Lector, registro_: dict, limites: Limites, ctx: dict) -> tuple[str, list[str], bool]:
+def _cuerpo(
+    lector: _Lector, registro_: dict, limites: Limites, ctx: dict
+) -> tuple[str, list[str], bool]:
     """(texto, avisos, hubo_cuerpo_declarado)."""
     avisos: list[str] = []
     plano = lector.texto(0x1000)
@@ -213,7 +215,8 @@ def _mensaje(
         es_msg = False
         contenido: bytes | None = None
         try:
-            es_msg = bool(ole.exists(incrustado)) and ole.get_type(incrustado) == olefile.STGTY_STORAGE
+            es_msg = (bool(ole.exists(incrustado))
+                      and ole.get_type(incrustado) == olefile.STGTY_STORAGE)
         except Exception:  # noqa: BLE001
             es_msg = False
         agotado = False
@@ -353,7 +356,8 @@ def convertir_msg(datos: bytes, contexto: Contexto) -> Conversion:
         avisos.append(f"adjuntos_omitidos:{ctx['omitidos']}")
     if ctx["anidacion"]:
         avisos.append("anidacion")
-    return Conversion(estado=estado, tramos=tramos, avisos=avisos, paginas=None, hojas=None, metadatos=crudos)
+    return Conversion(
+        estado=estado, tramos=tramos, avisos=avisos, paginas=None, hojas=None, metadatos=crudos)
 
 
 registrar("msg", convertir_msg)

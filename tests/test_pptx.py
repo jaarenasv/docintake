@@ -1,4 +1,5 @@
 import io
+import types
 import zipfile
 
 from ocr_falso import textos
@@ -7,6 +8,9 @@ from pptx import Presentation
 from pptx.util import Inches
 
 from docintake import Limites, convertir
+from docintake.formatos import imagen, incrustadas
+from docintake.formatos import pptx as conversor_pptx
+from docintake.registro import Contexto
 
 
 def _png() -> bytes:
@@ -121,7 +125,8 @@ def test_pptx_objeto_no_extraible_es_parcial():
     s2 = prs.slides.add_slide(prs.slide_layouts[6])
     g = s2.shapes.add_group_shape()
     g.shapes.add_textbox(0, 0, Inches(2), Inches(1)).text_frame.text = "Rotulo"
-    s2.shapes.add_ole_object(io.BytesIO(b"datos"), "Excel.Sheet.12", 0, Inches(2), Inches(1), Inches(1))
+    s2.shapes.add_ole_object(
+        io.BytesIO(b"datos"), "Excel.Sheet.12", 0, Inches(2), Inches(1), Inches(1))
     r = convertir(_guardar(prs), "a.pptx")
     assert r.estado == "parcial"
     assert "contenido_no_extraido:[2]" in r.avisos
@@ -161,17 +166,40 @@ def test_pptx_imagen_leida(falsos, monkeypatch):
     assert "ocr_imagenes:[1]" in r.avisos
 
 
-def test_pptx_imagenes_lentas_parcial_no_rechazado(falsos, monkeypatch):
-    monkeypatch.setenv("FALSO_DEMORA", "3")
-    textos(monkeypatch, p1="Plano de planta escala 1:100 nivel 2")
+def test_pptx_imagenes_lentas_no_se_rechazan_en_el_conversor(monkeypatch):
+    # En proceso: el tope del proceso hijo no corre aqui. Lo cubren
+    # test_incrustadas.py::test_plazo_correo (imagenes lentas) y test_aislamiento.py::test_tiempo.
     prs = Presentation()
-    for _ in range(200):
-        s = prs.slides.add_slide(prs.slide_layouts[6])
+    for _ in range(30):
+        s = _con_titulo(prs, "Diapositiva")
         s.shapes.add_picture(io.BytesIO(_png()), 0, 0)
-    r = convertir(_guardar(prs), "a.pptx", limites=Limites(segundos=8))
+    datos = _guardar(prs)
+
+    reloj = {"valor": 0.0}
+
+    def monotonic():
+        return reloj["valor"]
+
+    monkeypatch.setattr(incrustadas, "time", types.SimpleNamespace(monotonic=monotonic))
+
+    segundos_recibidos = []
+
+    def falso_ocr_pdf(lote, paginas, *, segundos, trabajo):
+        segundos_recibidos.append(segundos)
+        reloj["valor"] += 100
+        return {1: "Plano de planta escala 1:100 nivel 2"}
+
+    monkeypatch.setattr(incrustadas.ocr, "_disponible_en", lambda restante: True)
+    monkeypatch.setattr(incrustadas.ocr, "ocr_pdf", falso_ocr_pdf)
+
+    r = conversor_pptx.convertir_pptx(datos, Contexto(Limites(segundos=8)))
+
+    assert len(segundos_recibidos) == 1
+    assert segundos_recibidos[0] == 8 - imagen._MARGEN_OCR
     assert r.estado == "parcial", r.avisos
     assert "ocr_imagenes_incompleto" in r.avisos
     assert "tiempo" not in r.avisos
+    assert "> [imagen 1] Plano de planta" in r.tramos[0].texto
 
 
 def test_pptx_imagen_hostil_queda_marcador(falsos, monkeypatch):

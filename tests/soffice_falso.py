@@ -1,4 +1,4 @@
-"""LibreOffice (`soffice`) falso para probar el conversor de formatos antiguos sin el binario real."""
+"""LibreOffice (`soffice`) falso para probar los formatos antiguos sin el binario real."""
 
 import os
 
@@ -18,14 +18,17 @@ if os.environ.get("FALSO_DORMIR"):
 if os.environ.get("FALSO_PERFIL"):
     from urllib.request import url2pathname
     from urllib.parse import urlparse
-    uri = next(a for a in args if a.startswith("-env:UserInstallation="))[len("-env:UserInstallation="):]
+    uri = next(a for a in args if a.startswith("-env:UserInstallation="))\
+[len("-env:UserInstallation="):]
     p = urlparse(uri)
-    shutil.copy(os.path.join(url2pathname(p.netloc + p.path), "user", "registrymodifications.xcu"), os.environ["FALSO_PERFIL"])
+    shutil.copy(os.path.join(url2pathname(p.netloc + p.path), "user", \
+"registrymodifications.xcu"), os.environ["FALSO_PERFIL"])
 formato = args[args.index("--convert-to") + 1]
 salida = args[args.index("--outdir") + 1]
 entrada = args[-1]
 base = os.path.splitext(os.path.basename(entrada))[0]
-if os.environ.get("FALSO_DOCX") and (not os.environ.get("FALSO_SOLO_SI") or os.environ["FALSO_SOLO_SI"].encode() in open(entrada, "rb").read()):
+if os.environ.get("FALSO_DOCX") and (not os.environ.get("FALSO_SOLO_SI") \
+or os.environ["FALSO_SOLO_SI"].encode() in open(entrada, "rb").read()):
     shutil.copy(os.environ["FALSO_DOCX"], os.path.join(salida, base + "." + formato))
 '''
 

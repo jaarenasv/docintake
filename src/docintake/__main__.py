@@ -1,6 +1,7 @@
-"""`python -m docintake doctor [--json]`: diagnostico del OCR y ademas informa LibreOffice y 7-Zip,
-que no cambian el codigo de salida. Codigo de salida de `doctor` = `Diagnostico.codigo` (0 ok, 1 falta algo
-obligatorio, 2 solo falta osd); uso incorrecto = 64.
+"""`python -m docintake doctor [--json]`: diagnostico del OCR, e informa LibreOffice y 7-Zip.
+
+LibreOffice y 7-Zip no cambian el codigo de salida. Codigo de salida de `doctor` =
+`Diagnostico.codigo` (0 ok, 1 falta algo obligatorio, 2 solo falta osd); uso incorrecto = 64.
 
 `python -m docintake convertir <archivo|carpeta|comprimido> --salida <dir> [--json] [--silencioso]`:
 una linea por archivo con estado, ruta y avisos. Sale con 0 si todo quedo `ok` o `parcial`, 1 si no,
@@ -22,6 +23,7 @@ import argparse
 import contextlib
 import json
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -33,7 +35,9 @@ from docintake import (
     convertir_comprimido,
     trocear,
 )
+from docintake import _temporales
 from docintake._saneado import visible as _visible
+from docintake._temporales import borrar_vivas
 from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
 from docintake.doctor import SCRIPT_WINDOWS, URL_SCRIPT_WINDOWS, Diagnostico, diagnosticar
 
@@ -64,7 +68,8 @@ def _texto(d: Diagnostico) -> str:
     lineas = [f"{_ETIQUETA[c.estado]:<10} {c.nombre:<{ancho}}  {c.detalle}" for c in d.componentes]
     comandos = list(dict.fromkeys(c.comando for c in d.componentes if c.comando))
     if comandos:
-        # En Windows cada comando es "<script>  (or manually: <manual>)": el script se muestra una vez.
+        # En Windows cada comando es "<script>  (or manually: <manual>)":
+        # el script se muestra una sola vez.
         manuales: list[str] = []
         sueltos: list[str] = []
         for cmd in comandos:
@@ -77,7 +82,8 @@ def _texto(d: Diagnostico) -> str:
         lineas += ["", "To install:"]
         if manuales:
             lineas += [
-                "  Download the installer script for this version, read it, then run it (PowerShell):",
+                "  Download the installer script for this version, read it, then run it "
+                "(PowerShell):",
                 *(f"    {c}" for c in _descarga_windows()),
                 f"  From a clone of the repository: {SCRIPT_WINDOWS}",
                 "Or manually:",
@@ -90,12 +96,18 @@ def _texto(d: Diagnostico) -> str:
 def _parser() -> argparse.ArgumentParser:
     p = _Parser(prog="python -m docintake")
     sub = p.add_subparsers(dest="comando", required=True, metavar="{doctor,convertir,trocear,mcp}")
-    doc = sub.add_parser("doctor", help="check the OCR components, LibreOffice and 7-Zip, and show how to install what is missing")
+    doc = sub.add_parser(
+        "doctor",
+        help="check the OCR components, LibreOffice and 7-Zip, and show how to install "
+        "what is missing",
+    )
     doc.add_argument("--json", action="store_true", help="print the diagnosis as JSON")
     conv = sub.add_parser("convertir", help="convert a file, archive or folder to Markdown")
     conv.add_argument("entrada", type=Path, help="file, archive or folder to convert")
     conv.add_argument("--salida", type=Path, required=True, help="output folder for the .md files")
-    conv.add_argument("--json", action="store_true", help="print the result (file) or the manifest (folder/archive) as JSON")
+    conv.add_argument(
+        "--json", action="store_true",
+        help="print the result (file) or the manifest (folder/archive) as JSON")
     conv.add_argument("--metadatos", choices=["ninguno", "basicos", "completos"], default="basicos",
                       help="document metadata mode (default: basicos)")
     conv.add_argument("--silencioso", action="store_true", help="do not show progress")
@@ -140,7 +152,7 @@ def _escribir(ruta: Path, texto: str) -> None:
 
 
 def _mostrar_manifiesto(manifiesto: dict, como_json: bool) -> int:
-    """Imprime el manifiesto (JSON o lineas) y devuelve el codigo de salida (0 si todo ok/parcial)."""
+    """Imprime el manifiesto (JSON o lineas) y devuelve el codigo (0 si todo ok/parcial)."""
     archivos = manifiesto["archivos"]
     if como_json:
         print(_json(manifiesto, ordenar=True))
@@ -152,8 +164,10 @@ def _mostrar_manifiesto(manifiesto: dict, como_json: bool) -> int:
 
 
 def _es_comprimido(ruta: Path) -> bool:
-    """zip, rar, 7z, tar, gz o bz2. Un .docx tambien empieza con PK: si la firma coincide se mira el archivo entero
-    (hasta el tope de comprimidos; uno mas grande lo rechaza `convertir_comprimido`)."""
+    """zip, rar, 7z, tar, gz o bz2, segun la firma y el contenido.
+
+    Un .docx tambien empieza con PK: si la firma coincide se mira el archivo entero (hasta el tope
+    de comprimidos; uno mas grande lo rechaza `convertir_comprimido`)."""
     with ruta.open("rb") as f:
         cabecera = f.read(512)
         if not es_comprimido_por_firma(cabecera):
@@ -168,12 +182,23 @@ def _es_comprimido(ruta: Path) -> bool:
 def _progreso(silencioso: bool):
     """Entrega una funcion de progreso o None si no hay terminal o modo silencioso."""
     escribio = False
+    roto = False
+    devnull = None
+    stderr_original = sys.stderr
 
     def progreso(hechos: int, total: int) -> None:
-        nonlocal escribio
+        nonlocal escribio, roto, devnull
+        if roto:
+            return
         escribio = True
-        sys.stderr.write(f"\r[{hechos}/{total}]")
-        sys.stderr.flush()
+        try:
+            sys.stderr.write(f"\r[{hechos}/{total}]")
+            sys.stderr.flush()
+        except OSError:
+            roto = True
+            if devnull is None:
+                devnull = open(os.devnull, "w", encoding="utf-8")
+                sys.stderr = devnull
 
     if silencioso or not sys.stderr.isatty():
         yield None
@@ -181,8 +206,15 @@ def _progreso(silencioso: bool):
         try:
             yield progreso
         finally:
-            if escribio:
-                sys.stderr.write("\n")
+            if sys.stderr is not stderr_original:
+                sys.stderr = stderr_original
+                if devnull is not None:
+                    devnull.close()
+            if escribio and not roto:
+                try:
+                    sys.stderr.write("\n")
+                except OSError:
+                    pass
 
 
 def _convertir(args: argparse.Namespace) -> int:
@@ -195,7 +227,9 @@ def _convertir(args: argparse.Namespace) -> int:
         try:
             comprimido = _es_comprimido(entrada)
         except OSError as e:
-            print(f"python -m docintake: error: cannot read {_visible(str(entrada))}: {e.strerror}", file=sys.stderr)
+            print(
+                f"python -m docintake: error: cannot read {_visible(str(entrada))}: {e.strerror}",
+                file=sys.stderr)
             return 1
         if comprimido:
             try:
@@ -211,7 +245,9 @@ def _convertir(args: argparse.Namespace) -> int:
         try:
             r = convertir(entrada, entrada.name, metadatos=args.metadatos)
         except OSError as e:
-            print(f"python -m docintake: error: cannot read {_visible(str(entrada))}: {e.strerror}", file=sys.stderr)
+            print(
+                f"python -m docintake: error: cannot read {_visible(str(entrada))}: {e.strerror}",
+                file=sys.stderr)
             return 1
         md = salida / f"{entrada.name}.md"
         try:
@@ -277,7 +313,8 @@ def _trocear(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     for flujo in (sys.stdout, sys.stderr):
-        try:  # una consola o un redirect en cp1252 no tumba la salida por un nombre con otros caracteres
+        # una consola o un redirect en cp1252 no tumba la salida por un nombre con otros caracteres
+        try:
             flujo.reconfigure(errors="backslashreplace")
         except (AttributeError, ValueError):
             pass
@@ -300,7 +337,7 @@ def _mcp(args: argparse.Namespace) -> int:
     """Ejecuta el servidor MCP por stdio.
 
     Primero valida las carpetas con `Carpetas.crear` (ValueError -> error 64) y solo despues
-    importa el SDK de MCP (dentro del try/except ImportError -> error 1, sin traceback).
+    importa el SDK de MCP (dentro del try/except ModuleNotFoundError -> error 1, sin traceback).
     """
     from docintake.herramientas_mcp import Carpetas
 
@@ -310,14 +347,44 @@ def _mcp(args: argparse.Namespace) -> int:
         return _error(str(e))
     try:
         from docintake import servidor_mcp
-    except ImportError:
+    except ModuleNotFoundError as e:
+        if e.name != "mcp" and not (e.name or "").startswith("mcp."):
+            raise
         print(
             'python -m docintake: error: the MCP server needs the extra: '
             'pip install "docintake[mcp]"',
             file=sys.stderr,
         )
         return 1
-    servidor_mcp.servir(carpetas)
+    # El hilo que lee stdin no se puede cancelar: asyncio solo cancela la tarea
+    # principal al llegar SIGINT y queda esperando ese hilo, por lo que nunca se
+    # alcanza el except KeyboardInterrupt. Se instala un manejador propio que
+    # termina el proceso con codigo 130.
+    anterior = None
+    if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+
+        def salir(numero, marco):
+            # os._exit no corre los finally que terminan los hijos aislados y borran las
+            # carpetas de trabajo.
+            with contextlib.suppress(OSError, RuntimeError, ValueError):
+                borrar_vivas()
+            with contextlib.suppress(OSError, RuntimeError, ValueError):
+                sys.stdout.flush()
+            with contextlib.suppress(OSError, RuntimeError, ValueError):
+                sys.stderr.flush()
+            os._exit(130)
+
+        anterior = signal.signal(signal.SIGINT, salir)
+    # Los workers y los hijos aislados que se lancen desde ahora ignoran SIGINT.
+    _temporales.servidor = True
+    try:
+        servidor_mcp.servir(carpetas)
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        _temporales.servidor = False
+        if anterior is not None:
+            signal.signal(signal.SIGINT, anterior)
     return 0
 
 

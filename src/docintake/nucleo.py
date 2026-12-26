@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from docintake import registro
+from docintake._temporales import olvidar, registrar
 from docintake.aislamiento import MEMORIA_POR_DEFECTO, Falla, ejecutar_aislado, verificar_guarda
 from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
 from docintake.metadatos import aplicar, Modo, validar_modo
@@ -83,13 +84,15 @@ def convertir(
     contrasena: str | None = None,
     metadatos: Modo = "basicos",
 ) -> Resultado:
-    """Convierte un documento a Markdown con procedencia. Los problemas del documento salen
-    como `estado`; solo el mal uso de los argumentos lanza excepcion.
+    """Convierte un documento a Markdown con procedencia.
+
+    Los problemas del documento salen como `estado`; solo el mal uso de argumentos lanza excepcion.
 
     Cada conversion corre en un proceso hijo iniciado con `spawn` en todos los sistemas, que vuelve
     a importar el script principal: el script que llama necesita la guarda
-    `if __name__ == "__main__":`. Sin ella, el hijo lanza RuntimeError con ese mensaje (sale por stderr)
-    al reimportar el script y cada archivo sale `rechazado` + `arranque_fallido` en el acto."""
+    `if __name__ == "__main__":`. Sin ella, el hijo lanza RuntimeError con ese mensaje
+    (sale por stderr) al reimportar el script y cada archivo sale
+    `rechazado` + `arranque_fallido` en el acto."""
     verificar_guarda()
     if not isinstance(nombre, str):
         raise TypeError("nombre debe ser str")
@@ -159,7 +162,9 @@ def convertir(
         trabajo = tempfile.mkdtemp(prefix="docintake-")
     except OSError:  # disco lleno o sin permisos
         return _final(nombre, sha, tipo, len(contenido), inicio,
-                      "rechazado", [*avisos, "sin_espacio_temporal"], metadatos=metadatos)  # fmt: skip
+                      "rechazado", [*avisos, "sin_espacio_temporal"],
+                      metadatos=metadatos)  # fmt: skip
+    registrar(trabajo)
     try:
         contexto = registro.Contexto(
             limites=limites,
@@ -182,6 +187,7 @@ def convertir(
         )  # fmt: skip
     finally:
         shutil.rmtree(trabajo, ignore_errors=True)
+        olvidar(trabajo)
     if isinstance(salida, Falla):
         estado, codigo = _FALLAS.get(salida.codigo, ("no_soportado", "conversion_fallida"))
         return _final(nombre, sha, tipo, len(contenido), inicio, estado, [*avisos, codigo],
@@ -209,7 +215,8 @@ def _final(
         markdown, bloques = "", ()  # sin entregas a medias (spec 4.1 y 4.3)
     _log.info(
         "convertido sha=%s nombre=%s tipo=%s bytes=%d estado=%s duracion_s=%.2f avisos=%s",
-        sha[:12], _nombre_log(nombre), tipo, tamano, estado, time.monotonic() - inicio, ",".join(a.split(":", 1)[0] for a in avisos),
+        sha[:12], _nombre_log(nombre), tipo, tamano, estado, time.monotonic() - inicio,
+        ",".join(a.split(":", 1)[0] for a in avisos),
     )
     return Resultado(
         estado=estado,

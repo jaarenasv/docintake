@@ -63,7 +63,9 @@ def _texto(parte: Message) -> str:
         return (parte.get_payload(decode=True) or b"").decode("utf-8", "replace")
 
 
-def _html_a_texto(html: str, registro_: dict, limites: Limites, ctx: dict, avisos: list[str]) -> str:
+def _html_a_texto(
+    html: str, registro_: dict, limites: Limites, ctx: dict, avisos: list[str]
+) -> str:
     fn = registro_.get("html") or registro.obtener("html")
     contexto = registro.Contexto(limites, _fin=ctx["fin"], trabajo=ctx["trabajo"])
     salida = fn(('<meta charset="utf-8">' + html).encode("utf-8"), contexto)
@@ -166,7 +168,8 @@ def _mensaje(
         else:
             contenido = parte.get_payload(decode=True) or b""
             es_eml = False
-        if (es_eml or detectar_tipo(contenido) in ("eml", "msg")) and profundidad + 1 > limites.anidacion:
+        if ((es_eml or detectar_tipo(contenido) in ("eml", "msg"))
+                and profundidad + 1 > limites.anidacion):
             ctx["anidacion"] = True
             parcial = True
             continue
@@ -240,7 +243,8 @@ def convertir_eml(datos: bytes, contexto: registro.Contexto) -> Conversion:
         avisos.append(f"adjuntos_omitidos:{ctx['omitidos']}")
     if ctx["anidacion"]:
         avisos.append("anidacion")
-    return Conversion(estado=estado, tramos=tramos, avisos=avisos, paginas=None, hojas=None, metadatos=crudos)
+    return Conversion(
+        estado=estado, tramos=tramos, avisos=avisos, paginas=None, hojas=None, metadatos=crudos)
 
 
 registrar("eml", convertir_eml)
