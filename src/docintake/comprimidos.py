@@ -168,7 +168,12 @@ def extraer(datos: bytes, tipo: str, destino: Path, trabajo: Path, limites: Limi
             archivos, omitidos = _extraer_comprimido_simple(datos, tipo, destino, limites, fin, nombre)
         else:
             archivo = trabajo / f"entrada.{tipo}"
-            archivo.write_bytes(datos)
+            try:
+                archivo.write_bytes(datos)
+            except OSError as e:
+                if _es_fallo_de_escritura(e):
+                    raise _Falla("sin_espacio_temporal") from e
+                raise
             archivos, omitidos, _ = _extraer_con_7zip(archivo, destino, limites, fin, permitir_volumenes=False)
     except _Falla as falla:
         _vaciar(destino)
@@ -257,22 +262,41 @@ def _extraer_zip_abierto(z: zipfile.ZipFile, destino: Path, limites: Limites,
 class _Lector:
     """Envuelve el flujo ya descomprimido de un tar y lo acota: cuenta los bytes que `tarfile` consume
     (tambien los que salta) y vigila el plazo. Un tar comprimido con cabeceras que declaran poco pero
-    con un flujo enorme, o con millones de miembros diminutos, se corta aqui y no al final."""
+    con un flujo enorme, o con millones de miembros diminutos, se corta aqui y no al final.
+    Guarda una cola con los ultimos bytes entregados para poder volver a leer desde una posicion
+    ya consumida sin abrir el flujo otra vez."""
 
     def __init__(self, base: io.BufferedIOBase | io.BytesIO, tope: int, fin: float) -> None:
         self._base = base
         self._tope = tope
         self._fin = fin
         self._leidos = 0
+        self._cola = bytearray()
 
     def read(self, n: int | None = -1) -> bytes:
         _plazo(self._fin)
-        n = _BLOQUE if n is None or n < 0 else min(n, _BLOQUE)
+        if n is None or n < 0:
+            n = _BLOQUE
+        else:
+            n = min(n, _BLOQUE)
         bloque = self._base.read(n)
         self._leidos += len(bloque)
         if self._leidos > self._tope:
             raise _Falla("comprimido_demasiado_grande")
+        self._cola.extend(bloque)
+        if len(self._cola) > 32 * 1024:
+            del self._cola[: len(self._cola) - 32 * 1024]
         return bloque
+
+    def bytes_desde(self, posicion: int, cuantos: int) -> bytes:
+        """Bytes desde `posicion` (absoluta en el flujo): primero de la cola; si no alcanzan, se leen
+        mas de la base."""
+        while self._leidos < posicion + cuantos:
+            bloque = self.read(posicion + cuantos - self._leidos)
+            if not bloque:
+                break
+        inicio = self._leidos - len(self._cola)
+        return bytes(self._cola[posicion - inicio : posicion - inicio + cuantos])
 
 
 def _abrir_base(datos: bytes, tipo: str) -> io.BufferedIOBase | io.BytesIO:
@@ -289,34 +313,21 @@ def _tope_flujo(limites: Limites) -> int:
     return limites.comprimido_bytes + (limites.comprimido_archivos + 2) * 1536 + 20 * 1024
 
 
-def _comprobar_fin_de_tar(datos: bytes, tipo: str, desde: int, limites: Limites, fin: float) -> None:
+def _comprobar_fin_de_tar(lector: _Lector, desde: int) -> None:
     """Desde `desde` (donde acaba el ultimo miembro) tiene que venir el marcador de fin (dos bloques
     de 512 bytes en cero) o, sin marcador, solo ceros: otro byte es un tar cortado o danado. Lo que
-    siga a un marcador completo no se mira, como hace GNU tar."""
-    base = _abrir_base(datos, tipo)
-    lector = _Lector(base, _tope_flujo(limites), fin)
-    try:
-        while desde > 0:
-            bloque = lector.read(min(desde, _BLOQUE))
-            if not bloque:
-                return
-            desde -= len(bloque)
-        marcador = 2 * 512
-        while marcador > 0:
-            bloque = lector.read(marcador)
-            if not bloque:
-                return
-            if any(bloque):
-                raise _Falla("comprimido_corrupto")
-            marcador -= len(bloque)
-    finally:
-        base.close()
+    siga a un marcador completo no se mira, como hace GNU tar. Usa el _Lector de la pasada de
+    listado, sin abrir el flujo otra vez."""
+    if any(lector.bytes_desde(desde, 2 * 512)):
+        raise _Falla("comprimido_corrupto")
 
 
-def _abrir_tar(datos: bytes, tipo: str, limites: Limites, fin: float) -> tarfile.TarFile:
-    """Tar en modo flujo (`r|`) sobre el contenido descomprimido por nosotros y acotado en bytes."""
-    return tarfile.open(fileobj=_Lector(_abrir_base(datos, tipo), _tope_flujo(limites), fin),
-                        mode="r|")  # type: ignore[call-overload]
+def _nuevo_lector(datos: bytes, tipo: str, limites: Limites, fin: float) -> _Lector:
+    return _Lector(_abrir_base(datos, tipo), _tope_flujo(limites), fin)
+
+
+def _abrir_tar(lector: _Lector) -> tarfile.TarFile:
+    return tarfile.open(fileobj=lector, mode="r|")  # type: ignore[call-overload]
 
 
 _ERRORES_TAR = (tarfile.TarError, OSError, EOFError, zlib.error)
@@ -331,7 +342,8 @@ def _extraer_tar(datos: bytes, tipo: str, destino: Path, limites: Limites,
     omitidos: dict[str, str] = {}
     total = [0]
     try:
-        with _abrir_tar(datos, tipo, limites, fin) as tar:
+        lector = _nuevo_lector(datos, tipo, limites, fin)
+        with _abrir_tar(lector) as tar:
             for indice, m in enumerate(tar):
                 _plazo(fin)
                 if indice >= limites.comprimido_archivos:  # directorios incluidos: tambien cuestan
@@ -340,7 +352,7 @@ def _extraer_tar(datos: bytes, tipo: str, destino: Path, limites: Limites,
                     raise _Falla("comprimido_corrupto")
                 ruta = _ruta_segura(m.name)
                 if m.isdir():
-                    if ruta is None and m.name not in (".", "./"):  # la raiz `./` es normal en un tar
+                    if ruta is None and m.name not in (".", "./"):  # raiz `./` normal en un tar
                         raise _Falla("ruta_insegura")
                     continue
                 if not m.isreg():  # enlaces, dispositivos, fifos y tipos desconocidos
@@ -349,20 +361,21 @@ def _extraer_tar(datos: bytes, tipo: str, destino: Path, limites: Limites,
                     raise _Falla("ruta_insegura")
                 if _aceptar(ruta, m.size, vistos, omitidos, total, limites):
                     validas[indice] = ruta
-        _comprobar_fin_de_tar(datos, tipo, tar.offset, limites, fin)
-        return _copiar_tar(datos, tipo, destino, limites, fin, validas, omitidos)
+            _comprobar_fin_de_tar(lector, tar.offset)
+            return _copiar_tar(datos, tipo, destino, limites, fin, validas, omitidos)
     except _ERRORES_TAR as e:
         raise _Falla(_aviso_de_falla(e)) from e
 
 
 def _copiar_tar(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: float,
-                validas: dict[int, str], omitidos: dict[str, str]) -> tuple[list[str], dict[str, str]]:
+                validas: dict[int, str], omitidos: dict[str, str]
+                ) -> tuple[list[str], dict[str, str]]:
     escritas: list[str] = []
     real = 0
     if not validas:
         return escritas, omitidos
     ultimo = max(validas)
-    with _abrir_tar(datos, tipo, limites, fin) as tar:
+    with _abrir_tar(_nuevo_lector(datos, tipo, limites, fin)) as tar:
         for indice, m in enumerate(tar):
             if indice > ultimo:
                 break

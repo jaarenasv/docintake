@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+import docintake.comprimidos as comprimidos
 from docintake.comprimidos import Extraccion, _falla_de_salida, _ruta_segura, buscar_7zip, extraer
 from docintake.tipos import Limites
 from rar_sintetico import crear_rar5
@@ -772,7 +773,6 @@ def test_archivo_sobre_carpeta_sigue_no_extraido(tmp_path, tipo):
         datos = _zip([("a/x.txt", b"A"), ("a", b""), ("b.txt", b"B")])
     else:
         import tarfile
-        from io import BytesIO
         buf = BytesIO()
         with tarfile.open(fileobj=buf, mode="w") as t:
             info = tarfile.TarInfo("a/x.txt")
@@ -855,3 +855,68 @@ def test_tar_grande_cortado_en_encabezado_es_corrupto(tmp_path, tipo):
     res = _llamar(datos, tipo, tmp_path)
     assert res.aviso == "comprimido_corrupto"
     assert not any((tmp_path / "dest").iterdir())
+
+
+@pytest.mark.parametrize("tipo", ["7z", "rar"])
+def test_7z_rar_escritura_falla_es_sin_espacio_temporal(tmp_path, monkeypatch, tipo):
+    write_original = Path.write_bytes
+
+    def write_bytes_parcheado(self, datos):
+        if self.name.startswith("entrada"):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return write_original(self, datos)
+
+    monkeypatch.setattr(Path, "write_bytes", write_bytes_parcheado)
+    res = _llamar(b"x", tipo, tmp_path)
+    assert res.aviso == "sin_espacio_temporal"
+    assert list((tmp_path / "dest").iterdir()) == []
+
+
+@pytest.mark.parametrize("tipo", ["gz", "bz2"])
+@pytest.mark.parametrize("n", [1, 9216, 9728, 10240, 20000])
+@pytest.mark.parametrize("basura", [False, True])
+def test_tar_comprimido_abre_base_veces_correctas(tmp_path, monkeypatch, tipo, n, basura):
+    llamadas = {"n": 0}
+    abrir_original = comprimidos._abrir_base
+
+    def abrir_espiado(datos, t):
+        llamadas["n"] += 1
+        return abrir_original(datos, t)
+
+    monkeypatch.setattr(comprimidos, "_abrir_base", abrir_espiado)
+
+    t = _tar({"a.bin": b"a" * n})
+    fin = 512 + (n + 511) // 512 * 512
+    if basura:
+        datos_tar = t[:fin] + b"\x55" * 512
+    else:
+        datos_tar = t
+    if tipo == "gz":
+        datos = gzip.compress(datos_tar)
+    else:
+        import bz2
+
+        datos = bz2.compress(datos_tar)
+
+    res = _llamar(datos, tipo, tmp_path)
+    if basura:
+        assert res.aviso == "comprimido_corrupto"
+        assert llamadas["n"] == 2
+    else:
+        assert res.aviso is None
+        assert res.archivos == ["a.bin"]
+        assert llamadas["n"] == 3
+
+
+@pytest.mark.parametrize("error_en_close", [False, True])
+@pytest.mark.parametrize("tipo", ["zip", "tar", "gz"])
+def test_disco_lleno_es_sin_espacio(tmp_path, monkeypatch, error_en_close, tipo):
+    _monkeypatch_escritura(monkeypatch, tmp_path, error_en_close=error_en_close)
+    if tipo == "gz":
+        datos = gzip.compress(b"hola")
+    elif tipo == "tar":
+        datos = _tar({"a.txt": b"A"})
+    else:
+        datos = _zip([("a.txt", b"A")])
+    res = _llamar(datos, tipo, tmp_path)
+    assert res.aviso == "sin_espacio_temporal"
