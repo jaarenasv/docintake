@@ -302,9 +302,9 @@ def _ajustar_al_render(
     renderiza (filas x ancho x _COSTO_CELDA + texto + _COSTO_FILA) contra el presupuesto que tenia
     la tabla al empezar, y se recortan las filas finales que no caben. Deja `st.restante` exacto.
     Cada "|" escapado en una celda cuenta 1 mas, y se cobra la fila separadora "| --- | ... |"
-    una sola vez por tabla (solo si hay filas)."""
+    (6 x ancho + 2 con su salto de linea) una sola vez por tabla (solo si hay filas)."""
     ancho = max((len(f) for f in filas), default=0)
-    gasto = ancho * 4 + 2 if ancho > 0 else 0  # fila separadora (una sola vez por tabla)
+    gasto = 6 * ancho + 2 if ancho > 0 else 0  # fila separadora (una sola vez por tabla)
     for i, f in enumerate(filas):
         costo = sum(len(c) + c.count("|") for c in f) + ancho * _COSTO_CELDA + _COSTO_FILA
         if gasto + costo > inicio:

@@ -621,3 +621,20 @@ def test_odt_sin_tramos_conserva_el_aviso_de_truncado(monkeypatch):
     assert c.estado == "no_soportado"
     assert c.tramos == []
     assert c.avisos == ["sin_texto", "filas_truncadas:tabla"]
+
+
+def test_odt_tablas_anchas_de_una_fila_respetan_el_tope(monkeypatch):
+    # La fila separadora "| --- | ... |" mide 6 x ancho + 2 con su salto de linea: si se cobra de
+    # menos, muchas tablas anchas de una sola fila pasan el tope por mucho mas que una fila.
+    tabla = "<table:table><table:table-row>" + _celda("x") * 50 + "</table:table-row></table:table>"
+    xml = _doc("<office:text><text:p>Texto inicial</text:p>" + tabla * 400 + "</office:text>")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:  # sin comprimir: comprimido pareceria un zip bomba
+        z.writestr("mimetype", ODT)
+        z.writestr("content.xml", xml)
+    c = _convertir_con_presupuesto(monkeypatch, 20_000, buf.getvalue())
+    assert "filas_truncadas:tabla" in c.avisos
+    lineas = [linea for t in c.tramos for linea in t.texto.split("\n") if linea.startswith("|")]
+    largo = sum(len(linea) + 1 for linea in lineas)
+    fila = max(len(linea) + 1 for linea in lineas)
+    assert largo <= 20_000 + fila, f"{largo} caracteres de tabla"
