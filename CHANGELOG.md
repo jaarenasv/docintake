@@ -31,6 +31,9 @@
   gzip and bzip2 (and to copying volumes of a split archive), not to 7z or rar.
 - ODT, ODS and ODP rows cut by the table size cap are reported as `filas_truncadas`, not as
   `columnas_truncadas`.
+- When an ODT yields no text, `convertir_odt` returns the table cap warnings
+  (`filas_truncadas:tabla`, `columnas_truncadas:tabla`) after `sin_texto`. Before, it returned
+  only `sin_texto`.
 - MCP tool descriptions are now in English.
 - The development dependency `ruff` is pinned to `==0.15.20`.
 
