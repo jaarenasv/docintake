@@ -893,3 +893,78 @@ def test_disco_lleno_es_sin_espacio(tmp_path, monkeypatch, error_en_close, tipo)
         datos = _zip([("a.txt", b"A")])
     res = _llamar(datos, tipo, tmp_path)
     assert res.aviso == "sin_espacio_temporal"
+
+
+# --- Pruebas nuevas: fin de tar y fallos de escritura ---
+
+@pytest.mark.parametrize("tipo", ["tar", "gz", "bz2"])
+def test_tar_segundo_bloque_fuera_del_registro_es_corrupto(tmp_path, tipo):
+    t = _tar({"a.bin": b"a" * 9216})
+    datos_tar = t[:9728] + bytes(512) + b"\x55" * 512
+    if tipo == "gz":
+        datos = gzip.compress(datos_tar)
+    elif tipo == "bz2":
+        datos = bz2.compress(datos_tar)
+    else:
+        datos = datos_tar
+    res = _llamar(datos, tipo, tmp_path)
+    assert res.aviso == "comprimido_corrupto"
+    assert list((tmp_path / "dest").iterdir()) == []
+
+
+def test_lector_cola_lee_hasta_el_final_y_luego_corrupto():
+    lector = comprimidos._Lector(BytesIO(bytes(100_000)), 200_000, _fin())
+    while lector.read():
+        pass
+    with pytest.raises(comprimidos._Falla, match="comprimido_corrupto"):
+        lector.bytes_desde(0, 10)
+
+
+def _parchear_mkdir_solo_nombre(monkeypatch, nombre_fallo, fallar_en_primera=False):
+    mkdir_original = Path.mkdir
+    llamadas = {"n": 0}
+
+    def mkdir_parcheado(self, *args, **kwargs):
+        if self.name == nombre_fallo:
+            llamadas["n"] += 1
+            if fallar_en_primera or llamadas["n"] == 2:  # 2da = la de extraer, despues de _llamar
+                raise OSError(errno.ENOSPC, "No space left on device")
+        return mkdir_original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir_parcheado)
+
+
+def test_extraer_mkdir_dest_falla_es_sin_espacio_temporal(tmp_path, monkeypatch):
+    _parchear_mkdir_solo_nombre(monkeypatch, "dest")
+    res = _llamar(_zip([("a.txt", b"A")]), "zip", tmp_path)
+    assert res.aviso == "sin_espacio_temporal"
+
+
+def test_extraer_mkdir_trabajo_falla_es_sin_espacio_temporal(tmp_path, monkeypatch):
+    _parchear_mkdir_solo_nombre(monkeypatch, "trabajo")
+    res = _llamar(_zip([("a.txt", b"A")]), "zip", tmp_path)
+    assert res.aviso == "sin_espacio_temporal"
+
+
+def test_extraer_volumenes_mkdir_dest_falla_es_sin_espacio_temporal(tmp_path, monkeypatch):
+    from docintake.comprimidos import extraer_volumenes
+    _parchear_mkdir_solo_nombre(monkeypatch, "dest", fallar_en_primera=True)
+    parte = tmp_path / "x.7z.001"
+    parte.write_bytes(b"x")
+    res = extraer_volumenes([parte], "7z", tmp_path / "dest", Limites(), _fin())
+    assert res.aviso == "sin_espacio_temporal"
+
+
+@pytest.mark.parametrize("tipo", ["7z", "rar"])
+def test_7z_rar_error_no_escritura_se_propaga(tmp_path, monkeypatch, tipo):
+    write_original = Path.write_bytes
+
+    def write_bytes_parcheado(self, datos):
+        if self.name.startswith("entrada"):
+            raise OSError(errno.EIO, "I/O error")
+        return write_original(self, datos)
+
+    monkeypatch.setattr(Path, "write_bytes", write_bytes_parcheado)
+    with pytest.raises(OSError) as excinfo:
+        _llamar(b"x", tipo, tmp_path)
+    assert excinfo.value.errno == errno.EIO
