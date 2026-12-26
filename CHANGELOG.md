@@ -15,9 +15,12 @@
 - In the MCP server, library warnings no longer go through `logging`'s last-resort handler.
 - A write failure when extracting from a compressed archive (disk full, no permission, read-only,
   quota) is reported as `sin_espacio_temporal` instead of as a corrupt archive. This applies to
-  zip, tar, gzip and bzip2 (and to copying volumes of a split archive), not to 7z or rar.
+  zip, tar, gzip and bzip2, to copying volumes of a split archive, and to the temporary copy of a
+  7z or rar before calling 7-Zip; not to what 7-Zip itself writes when extracting, which comes out
+  as `comprimido_corrupto` or `volumen_faltante`.
 - A tar cut inside a header, or with garbage before the end marker, is rejected as
   `comprimido_corrupto`.
+- A tar.gz or tar.bz2 is no longer decompressed a third time to check the end marker.
 - RTF text no longer includes the binary data of `\binN` or of `\pict` images, and scanning large
   files is much faster.
 - Nested ODT notes come out in order.
@@ -28,7 +31,9 @@
 ### Changed
 
 - `sin_espacio_temporal` now also covers writing what was extracted. This applies to zip, tar,
-  gzip and bzip2 (and to copying volumes of a split archive), not to 7z or rar.
+  gzip and bzip2, to copying volumes of a split archive, and to the temporary copy of a 7z or rar
+  before calling 7-Zip; not to what 7-Zip itself writes when extracting, which comes out as
+  `comprimido_corrupto` or `volumen_faltante`.
 - ODT, ODS and ODP rows cut by the table size cap are reported as `filas_truncadas`, not as
   `columnas_truncadas`.
 - When an ODT yields no text, `convertir_odt` returns the table cap warnings

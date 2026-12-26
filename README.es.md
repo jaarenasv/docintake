@@ -616,7 +616,7 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `parte_ilegible` | Se omitió una parte auxiliar del DOCX ilegible o demasiado grande. |
 | `docx_ilegible` | No se pudo leer el DOCX (`no_soportado`). |
 | `titulos_no_disponibles` | Falló la medición de fuentes del PDF. Se conserva el texto. |
-| `sin_espacio_temporal` | Falló escribir temporales o extraídos (disco, permiso): `rechazado`. |
+| `sin_espacio_temporal` | No se pudo escribir (disco lleno o sin permiso): `rechazado`. No se detecta cuando es 7-Zip quien escribe el contenido de un 7z o rar: sale `comprimido_corrupto` o `volumen_faltante`. |
 | `cuerpo_html_fallido` | No se pudo convertir el cuerpo HTML de un correo. |
 | `adjunto_<estado>:<n>` | El adjunto `n` de un correo salió con ese estado. |
 | `adjunto:<n>:<aviso>` | Aviso interno del adjunto `n`. |

@@ -603,7 +603,7 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 | `parte_ilegible` | An unreadable or oversized auxiliary DOCX part was skipped. |
 | `docx_ilegible` | The DOCX could not be read (`no_soportado`). |
 | `titulos_no_disponibles` | PDF font measurement failed. The text is preserved. |
-| `sin_espacio_temporal` | Cannot write work or extracted files (disk full, denied): `rechazado`. |
+| `sin_espacio_temporal` | Cannot write work or extracted files (disk full, denied): `rechazado`. Not detected when 7-Zip itself writes the content of a 7z or rar: `comprimido_corrupto` or `volumen_faltante`. |
 | `cuerpo_html_fallido` | The HTML body of an email could not be converted. |
 | `adjunto_<estado>:<n>` | Attachment `n` of an email came out with that status. |
 | `adjunto:<n>:<aviso>` | Internal warning of attachment `n`. |
