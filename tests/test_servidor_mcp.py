@@ -833,6 +833,42 @@ def test_ctrl_c_termina_el_hijo_aislado_en_curso(tmp_path, monkeypatch):
     assert _temporales._procesos == set()
 
 
+def test_ctrl_c_termina_tambien_los_nietos_del_hijo_aislado(tmp_path, monkeypatch):
+    """Ctrl+C mata el arbol del hijo aislado (ocrmypdf, LibreOffice o 7-Zip bajo el), no solo al
+    hijo: terminar los hijos de multiprocessing uno por uno dejaria vivo al nieto."""
+    import threading
+    import time
+
+    import conversores_prueba as cp
+    from docintake.aislamiento import ejecutar_aislado
+    from docintake.registro import Contexto
+    from docintake.tipos import Limites
+    from procesos import esperar_muertos
+
+    monkeypatch.setattr(_temporales, "_procesos", set(), raising=False)
+    pids = tmp_path / "pids.txt"
+
+    def aislar():
+        ejecutar_aislado(
+            cp.dormir_con_nieto, b"", Contexto(Limites(), _extra={"pids": str(pids)}),
+            segundos=30, memoria_bytes=None)
+
+    def llamada(ctrl_c):
+        hilo = threading.Thread(target=aislar)
+        hilo.start()
+        hasta = time.monotonic() + 20
+        while not pids.exists() and hilo.is_alive() and time.monotonic() < hasta:
+            time.sleep(0.05)
+        ctrl_c()
+        hilo.join(40)
+
+    assert _con_manejador_de_ctrl_c(tmp_path, monkeypatch, llamada) == [130]
+    assert pids.exists(), "el hijo no llego a lanzar el nieto"
+    vivos = [int(p) for p in pids.read_text(encoding="utf-8").split()]
+    assert len(vivos) == 2
+    assert esperar_muertos(vivos) == [], "quedaron procesos vivos"
+
+
 def test_mcp_marca_el_modo_servidor_mientras_sirve(tmp_path, monkeypatch):
     """Los hijos ignoran SIGINT solo mientras corre `python -m docintake mcp`."""
     vistos: list[bool] = []
