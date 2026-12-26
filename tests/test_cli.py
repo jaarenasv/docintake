@@ -337,6 +337,34 @@ def test_progreso_con_stderr_roto_no_cancela(tmp_path, monkeypatch, fallo):
     assert err.intentos_write == 1
 
 
+@pytest.mark.parametrize("fallo", ["write", "flush"])
+def test_progreso_stderr_roto_se_sustituye(monkeypatch, fallo):
+    import docintake.__main__ as main_mod
+
+    class _Roto(io.StringIO):
+        def isatty(self):
+            return True
+
+        def write(self, datos):
+            if fallo == "write":
+                raise BrokenPipeError("stderr roto")
+            return super().write(datos)
+
+        def flush(self):
+            if fallo == "flush":
+                raise BrokenPipeError("stderr roto")
+            return super().flush()
+
+    roto = _Roto()
+    monkeypatch.setattr(sys, "stderr", roto)
+    with main_mod._progreso(False) as progreso:
+        progreso(0, 2)
+        assert sys.stderr is not roto
+        sys.stderr.write("x")
+        sys.stderr.flush()
+    assert sys.stderr is roto
+
+
 def test_sin_progreso_si_no_es_terminal(tmp_path, monkeypatch):
     origen = tmp_path / "o"
     origen.mkdir()

@@ -171,9 +171,11 @@ def _progreso(silencioso: bool):
     """Entrega una funcion de progreso o None si no hay terminal o modo silencioso."""
     escribio = False
     roto = False
+    devnull = None
+    stderr_original = sys.stderr
 
     def progreso(hechos: int, total: int) -> None:
-        nonlocal escribio, roto
+        nonlocal escribio, roto, devnull
         if roto:
             return
         escribio = True
@@ -182,6 +184,9 @@ def _progreso(silencioso: bool):
             sys.stderr.flush()
         except OSError:
             roto = True
+            if devnull is None:
+                devnull = open(os.devnull, "w", encoding="utf-8")
+                sys.stderr = devnull
 
     if silencioso or not sys.stderr.isatty():
         yield None
@@ -189,6 +194,10 @@ def _progreso(silencioso: bool):
         try:
             yield progreso
         finally:
+            if sys.stderr is not stderr_original:
+                sys.stderr = stderr_original
+                if devnull is not None:
+                    devnull.close()
             if escribio and not roto:
                 try:
                     sys.stderr.write("\n")
