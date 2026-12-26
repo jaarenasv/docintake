@@ -58,5 +58,6 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 
 [tool.ruff]
+required-version = "==0.15.20"
 line-length = 100
 target-version = "py312"
