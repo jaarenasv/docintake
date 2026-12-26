@@ -209,3 +209,20 @@ def test_rtf_imagen_20mb_es_rapida():
     assert duracion < 0.5, f"tardo {duracion:.3f}s"
     assert len(imagenes) == 1 and "fin" in texto
     assert "imagenes_no_extraidas:1" in convertir(datos, "a.rtf").avisos
+
+
+@pytest.mark.parametrize("prefijo", [b"a", b" "], ids=["texto", "espacios"])
+def test_rtf_muchos_pict_en_un_grupo_es_lineal(prefijo):
+    import time
+
+    from docintake.formatos.rtf import _imagenes
+
+    # Un grupo con 512 KB de prefijo y luego 512 KB de `\pict` sueltos: decidir si cada `\pict`
+    # es lo primero de su grupo no debe volver a mirar el prefijo (antes tardaba ~20 s).
+    cantidad = 512 * 1024 // len(rb"\pict ")
+    datos = b"{\\rtf1 {" + prefijo * (512 * 1024) + rb"\pict " * cantidad + b"}}"
+    inicio = time.perf_counter()
+    imagenes = _imagenes(datos)
+    duracion = time.perf_counter() - inicio
+    assert duracion < 1.0, f"tardo {duracion:.3f}s"
+    assert len(imagenes) == cantidad

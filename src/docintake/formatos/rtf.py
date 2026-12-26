@@ -17,6 +17,7 @@ _U_FUERA_DE_RANGO = re.compile(r"\\u-?\d{7,}\??")
 _MIN_ALNUM = 20
 # Copias de respaldo que Word escribe junto a cada imagen: no son imagenes distintas.
 _COPIAS = (b"nonshppict", b"shprslt")
+_VACIO, _ASTERISCO, _OTRO = 0, 1, 2
 
 
 def _recorrer(
@@ -37,6 +38,9 @@ def _recorrer(
     roto = None  # inicio de un `\bin` imposible dentro de una copia
     abiertos: list[tuple[int, int, bool]] = []  # (profundidad, inicio, es_grupo) de cada pict
     llaves: list[int] = []  # posicion de cada "{" abierta
+    # Por cada "{" abierta, lo visto desde ella: _VACIO, _ASTERISCO (solo `\*` y espacios) u
+    # _OTRO. Asi saber si un `\pict` es lo primero de su grupo no vuelve a mirar el grupo.
+    vistos: list[int] = []
     picts: list[tuple[int, int]] = []
     bins: list[tuple[int, int]] = []
     while i < n:
@@ -45,9 +49,14 @@ def _recorrer(
             break
         j = m.start()
         c = datos[j : j + 1]
+        if vistos and vistos[-1] != _OTRO and datos[i:j].strip():
+            vistos[-1] = _OTRO
         if c == b"{":
             profundidad += 1
+            if vistos:
+                vistos[-1] = _OTRO
             llaves.append(j)
+            vistos.append(_VACIO)
             i = j + 1
         elif c == b"}":
             while abiertos and abiertos[-1][0] == profundidad:
@@ -61,18 +70,24 @@ def _recorrer(
             profundidad -= 1
             if llaves:
                 llaves.pop()
+                vistos.pop()
             i = j + 1
         else:  # c == b"\\"
             cm = _CONTROL.match(datos, j)
             if cm is None:  # escape de un solo caracter: \\ \{ \} \' etc.
+                if vistos:
+                    asterisco = vistos[-1] == _VACIO and datos[j + 1 : j + 2] == b"*"
+                    vistos[-1] = _ASTERISCO if asterisco else _OTRO
                 i = j + 2
                 continue
             nombre = cm.group(1)
             i = cm.end()
+            es_grupo = bool(vistos) and vistos[-1] != _OTRO
+            if vistos:
+                vistos[-1] = _OTRO
             if nombre in _COPIAS and copia is None:
                 copia = profundidad
             elif nombre == b"pict" and (copia is None or incluir_copias):
-                es_grupo = bool(llaves) and datos[llaves[-1] + 1 : j].strip() in (b"", rb"\*")
                 abiertos.append((profundidad, llaves[-1] if es_grupo else j, es_grupo))
             elif nombre == b"bin":
                 fin = _fin_bin(cm)
