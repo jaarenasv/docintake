@@ -461,3 +461,112 @@ def test_comentario_odt(modo):
     assert ("Ana" in str(r)) == (modo == "completos")
     if modo == "completos":
         assert "(Ana)" in r.markdown
+
+
+def test_odt_nota_anidada_en_orden():
+    xml = _doc(
+        "<office:text>"
+        '<text:p>Texto<text:note text:note-class="footnote">'
+        "<text:note-citation>1</text:note-citation>"
+        "<text:note-body><text:p>Madre<text:note text:note-class=\"footnote\">"
+        "<text:note-citation>2</text:note-citation>"
+        "<text:note-body><text:p>Hija</text:p></text:note-body></text:note>"
+        "</text:p></text:note-body></text:note></text:p>"
+        "</office:text>"
+    )
+    r = convertir(_odf(ODT, xml), "a.odt")
+    lineas = r.markdown.split("\n")
+    assert "Texto[1]" in r.markdown
+    notas = [l for l in lineas if l.startswith("[")]
+    assert notas[0] == "[1] Madre[2]"
+    assert notas[1] == "[2] Hija"
+
+
+def test_odt_tabla_con_barras_respeta_el_tope(monkeypatch):
+    from types import SimpleNamespace
+
+    from docintake import Limites
+    from docintake.formatos import odf
+
+    monkeypatch.setattr(odf, "_PRESUPUESTO", 2000)
+    filas = [
+        "<table:table-row>" + "".join(
+            '<table:table-cell><text:p>a|b|c|d</text:p></table:table-cell>' for _ in range(3)
+        ) + "</table:table-row>"
+        for _ in range(200)
+    ]
+    xml = _doc("<office:text><table:table>" + "".join(filas) + "</table:table></office:text>")
+    c = odf.convertir_odt(_odf(ODT, xml), SimpleNamespace(limites=Limites()))
+    texto = "\n".join(t.texto for t in c.tramos)
+    bloque = "\n".join(linea for linea in texto.split("\n") if linea.startswith("|"))
+    fila = max(len(linea) for linea in bloque.split("\n"))
+    assert len(bloque) <= 2000 + fila
+    assert "filas_truncadas:tabla" in c.avisos
+
+
+def test_odt_tope_corta_filas_no_columnas(monkeypatch):
+    from types import SimpleNamespace
+
+    from docintake import Limites
+    from docintake.formatos import odf
+
+    monkeypatch.setattr(odf, "_PRESUPUESTO", 2000)
+    filas = [
+        "<table:table-row>" + "".join(
+            '<table:table-cell><text:p>x</text:p></table:table-cell>' for _ in range(3)
+        ) + "</table:table-row>"
+        for _ in range(200)
+    ]
+    xml = _doc("<office:text><table:table>" + "".join(filas) + "</table:table></office:text>")
+    c = odf.convertir_odt(_odf(ODT, xml), SimpleNamespace(limites=Limites()))
+    texto = "\n".join(t.texto for t in c.tramos)
+    assert "filas_truncadas:tabla" in c.avisos
+    assert "columnas_truncadas:tabla" not in c.avisos
+    lineas_datos = [
+        linea
+        for linea in texto.split("\n")
+        if linea.startswith("|") and not linea.startswith("| ---")
+    ]
+    assert 1 <= len(lineas_datos) < 200
+    for linea in lineas_datos:
+        assert linea == "| x | x | x |"
+
+
+def test_odt_tabla_pequena_sin_cambios():
+    from docintake.formatos.tablas import tabla_markdown
+
+    filas = [["A", "B", "C"], ["1", "2", "3"]]
+    xml = _doc(
+        "<office:text><table:table>"
+        "<table:table-row><table:table-cell><text:p>A</text:p></table:table-cell>"
+        "<table:table-cell><text:p>B</text:p></table:table-cell>"
+        "<table:table-cell><text:p>C</text:p></table:table-cell></table:table-row>"
+        "<table:table-row><table:table-cell><text:p>1</text:p></table:table-cell>"
+        "<table:table-cell><text:p>2</text:p></table:table-cell>"
+        "<table:table-cell><text:p>3</text:p></table:table-cell></table:table-row>"
+        "</table:table></office:text>"
+    )
+    r = convertir(_odf(ODT, xml), "a.odt")
+    assert not any("truncada" in a for a in r.avisos)
+    lineas = r.markdown.split("\n")
+    inicio = next(i for i, l in enumerate(lineas) if l.startswith("|"))
+    assert "\n".join(lineas[inicio:]).rstrip("\n") == tabla_markdown(filas)[0]
+
+
+def test_odt_celda_repetida_sin_presupuesto_no_es_columnas(monkeypatch):
+    from types import SimpleNamespace
+
+    from docintake import Limites
+    from docintake.formatos import odf
+
+    monkeypatch.setattr(odf, "_PRESUPUESTO", 1000)
+    filas = [
+        "<table:table-row>"
+        '<table:table-cell table:number-columns-repeated="500"><text:p>x</text:p></table:table-cell>'
+        "</table:table-row>"
+        for _ in range(200)
+    ]
+    xml = _doc("<office:text><table:table>" + "".join(filas) + "</table:table></office:text>")
+    c = odf.convertir_odt(_odf(ODT, xml), SimpleNamespace(limites=Limites()))
+    assert "filas_truncadas:tabla" in c.avisos
+    assert "columnas_truncadas:tabla" not in c.avisos
