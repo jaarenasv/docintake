@@ -9,7 +9,8 @@ procesos que los PDF escaneados).
 - Orientacion: se aplica EXIF Orientation a cada cuadro antes de pasarlo al PDF.
 - Resolucion: la del archivo (`dpi`) si es creible (50 a 4800); si no hay, `_DPI_POR_DEFECTO`
   (300, la de un escaneo de oficina). Solo fija el tamano de pagina del PDF temporal.
-- Cuadros (solo TIFF de varias paginas; MPO y APNG cuentan como una): uno por pagina, `pagina:<n>`. Mas de `limites.pdf_paginas`:
+- Cuadros (solo TIFF de varias paginas; MPO y APNG cuentan como una): uno por pagina,
+  `pagina:<n>`. Mas de `limites.pdf_paginas`:
   los sobrantes no se procesan (`paginas_truncadas:<total>`, estado `parcial`).
 - Un cuadro con >= 20 caracteres alfanumericos tras el OCR cuenta como texto (aviso `ocr:[n,...]`).
   Nada legible en todo el documento: `requiere_ocr` con `ocr_sin_resultado`; algunos cuadros:
@@ -82,7 +83,9 @@ def _unir_paginas(paginas: list[bytes]) -> bytes:
     return salida.getvalue()
 
 
-def _a_pdf(datos: bytes, limites: Limites, *, primera: bool = False) -> tuple[str, bytes | None, int]:
+def _a_pdf(
+    datos: bytes, limites: Limites, *, primera: bool = False
+) -> tuple[str, bytes | None, int]:
     """("ok", pdf, total_cuadros) | ("imagen_grande"|"imagen_corrupta", None, 0).
 
     Con primera=True se trata la imagen incrustada como una sola pagina.
@@ -134,8 +137,11 @@ def convertir_imagen(datos: bytes, contexto: Contexto) -> Conversion:
                        trabajo=contexto.trabajo)
     if isinstance(resultado, str):
         if resultado == "tiempo":
-            return Conversion(estado="rechazado", tramos=[], avisos=["tiempo"], paginas=total, hojas=None)
-        return Conversion(estado="requiere_ocr", tramos=[], avisos=[resultado], paginas=total, hojas=None)  # ocr_no_disponible | ocr_fallido
+            return Conversion(
+                estado="rechazado", tramos=[], avisos=["tiempo"], paginas=total, hojas=None)
+        return Conversion(
+            estado="requiere_ocr", tramos=[], avisos=[resultado], paginas=total,
+            hojas=None)  # ocr_no_disponible | ocr_fallido
     tramos: list[Tramo] = []
     leidas: list[int] = []
     for n in range(1, procesadas + 1):
@@ -153,9 +159,12 @@ def convertir_imagen(datos: bytes, contexto: Contexto) -> Conversion:
     if total > procesadas:
         avisos.append(f"paginas_truncadas:{total}")
     if not leidas:
-        return Conversion(estado="requiere_ocr", tramos=[], avisos=avisos, paginas=total, hojas=None)
+        return Conversion(
+            estado="requiere_ocr", tramos=[], avisos=avisos, paginas=total, hojas=None)
     parcial = bool(sin_texto) or total > procesadas
-    return Conversion(estado="parcial" if parcial else "ok", tramos=tramos, avisos=avisos, paginas=total, hojas=None)
+    return Conversion(
+        estado="parcial" if parcial else "ok", tramos=tramos, avisos=avisos, paginas=total,
+        hojas=None)
 
 
 registrar("imagen", convertir_imagen)

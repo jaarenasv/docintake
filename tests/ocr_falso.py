@@ -1,6 +1,6 @@
-"""Binarios falsos de ocrmypdf, tesseract y Ghostscript (generados en un directorio temporal y puestos
-en el PATH) para probar la orquestacion del OCR sin binarios reales. Compartido por test_ocr,
-test_imagen y test_doctor."""
+"""Binarios falsos de ocrmypdf, tesseract y Ghostscript (generados en un directorio temporal y
+puestos en el PATH) para probar la orquestacion del OCR sin binarios reales. Compartido por
+test_ocr, test_imagen y test_doctor."""
 
 import glob
 import json
@@ -121,4 +121,5 @@ def aislar(d, tmp_path, monkeypatch):
 
 
 def textos(monkeypatch, **por_pagina):
-    monkeypatch.setenv("FALSO_TEXTOS", json.dumps({k.lstrip("p"): v for k, v in por_pagina.items()}))
+    monkeypatch.setenv(
+        "FALSO_TEXTOS", json.dumps({k.lstrip("p"): v for k, v in por_pagina.items()}))

@@ -21,7 +21,8 @@ class Limites:
     adjuntos: int = 20
     anidacion: int = 2
     segundos: int = 120
-    comprimido_entrada_bytes: int = 500 * 2**20  # tamano del propio comprimido (.zip/.rar/.7z/.tar/.gz/.bz2/.tgz/.tbz2)
+    # tamano del propio comprimido (.zip/.rar/.7z/.tar/.gz/.bz2/.tgz/.tbz2)
+    comprimido_entrada_bytes: int = 500 * 2**20
     comprimido_bytes: int = 2 * 2**30  # total descomprimido
     comprimido_archivos: int = 5_000  # numero de entradas
     imagenes_ocr: int = 50

@@ -464,14 +464,17 @@ def convertir_odt(datos: bytes, contexto: Contexto) -> Conversion:
     estado, extras = incrustadas.avisos_y_estado(lectura, total, md)
     lista = sorted(avisos) + extras
     # En ODT un titulo breve por si solo tampoco basta como cuerpo legible.
-    if total and not lectura.textos and sum(c.isalnum() for c in md.replace(_IMAGEN, "")) < imagen._MIN_ALNUM:
+    if (total and not lectura.textos
+            and sum(c.isalnum() for c in md.replace(_IMAGEN, "")) < imagen._MIN_ALNUM):
         return Conversion(
-            estado="requiere_ocr", tramos=[], avisos=lista, paginas=None, hojas=None, metadatos=crudos
+            estado="requiere_ocr", tramos=[], avisos=lista, paginas=None, hojas=None,
+            metadatos=crudos
         )
     if not tramos:
         return _vacio(["sin_texto"] + sorted(avisos))
     return Conversion(
-        estado="parcial" if avisos else estado, tramos=tramos, avisos=lista, paginas=None, hojas=None, metadatos=crudos
+        estado="parcial" if avisos else estado, tramos=tramos, avisos=lista, paginas=None,
+        hojas=None, metadatos=crudos
     )
 
 
@@ -575,7 +578,8 @@ def convertir_odp(datos: bytes, contexto: Contexto) -> Conversion:
         lista.append("diapositivas_sin_texto:[" + ",".join(map(str, sin_texto)) + "]")
     if not tramos and sin_texto:
         return Conversion(
-            estado="requiere_ocr", tramos=[], avisos=lista, paginas=len(paginas), hojas=None, metadatos=crudos
+            estado="requiere_ocr", tramos=[], avisos=lista, paginas=len(paginas), hojas=None,
+            metadatos=crudos
         )
     return Conversion(
         estado="parcial" if avisos or sin_texto or lectura.incompleto else "ok",

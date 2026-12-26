@@ -122,7 +122,8 @@ def test_pptx_objeto_no_extraible_es_parcial():
     s2 = prs.slides.add_slide(prs.slide_layouts[6])
     g = s2.shapes.add_group_shape()
     g.shapes.add_textbox(0, 0, Inches(2), Inches(1)).text_frame.text = "Rotulo"
-    s2.shapes.add_ole_object(io.BytesIO(b"datos"), "Excel.Sheet.12", 0, Inches(2), Inches(1), Inches(1))
+    s2.shapes.add_ole_object(
+        io.BytesIO(b"datos"), "Excel.Sheet.12", 0, Inches(2), Inches(1), Inches(1))
     r = convertir(_guardar(prs), "a.pptx")
     assert r.estado == "parcial"
     assert "contenido_no_extraido:[2]" in r.avisos

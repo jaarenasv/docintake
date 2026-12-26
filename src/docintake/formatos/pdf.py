@@ -138,7 +138,9 @@ def convertir_pdf(datos: bytes, contexto: Contexto) -> Conversion:
             if not _contrasena_mala(exc):
                 raise
     if pdf is None:
-        return Conversion(estado="no_soportado", tramos=[], avisos=["requiere_contrasena"], paginas=None, hojas=None)
+        return Conversion(
+            estado="no_soportado", tramos=[], avisos=["requiere_contrasena"], paginas=None,
+            hojas=None)
     with pdf:
         crudos = de_pdf(pdf)
         avisos: list[str] = []
@@ -208,7 +210,9 @@ def convertir_pdf(datos: bytes, contexto: Contexto) -> Conversion:
         )  # fmt: skip
         if isinstance(resultado, str):
             if resultado == "tiempo":
-                return Conversion(estado="rechazado", tramos=[], avisos=[*avisos, "tiempo"], paginas=total, hojas=None, metadatos=crudos)
+                return Conversion(
+                    estado="rechazado", tramos=[], avisos=[*avisos, "tiempo"], paginas=total,
+                    hojas=None, metadatos=crudos)
             avisos.append(resultado)  # ocr_no_disponible | ocr_fallido
             sin_texto.extend(n for n in escaneos if n not in sin_texto)  # no se pudo leer
             sin_texto.sort()
@@ -221,7 +225,8 @@ def convertir_pdf(datos: bytes, contexto: Contexto) -> Conversion:
                     mejor = alnum >= _MIN_ALNUM
                 if mejor:
                     leidas.append(n)
-                    tramos[:] = [t for t in tramos if t.ref != f"pagina:{n}"]  # un bloque por pagina
+                    # un bloque por pagina
+                    tramos[:] = [t for t in tramos if t.ref != f"pagina:{n}"]
                     tramos.append(Tramo(f"pagina:{n}", texto))
             tramos.sort(key=lambda t: int(t.ref.split(":")[1]))
             sin_texto = [n for n in sin_texto if n not in leidas]
@@ -234,9 +239,13 @@ def convertir_pdf(datos: bytes, contexto: Contexto) -> Conversion:
     if aproximadas:
         avisos.append("tablas_aproximadas")
     if procesadas and len(sin_texto) == procesadas:
-        return Conversion(estado="requiere_ocr", tramos=[], avisos=avisos, paginas=total, hojas=None, metadatos=crudos)
+        return Conversion(
+            estado="requiere_ocr", tramos=[], avisos=avisos, paginas=total, hojas=None,
+            metadatos=crudos)
     parcial = bool(sin_texto) or total > procesadas
-    return Conversion(estado="parcial" if parcial else "ok", tramos=tramos, avisos=avisos, paginas=total, hojas=None, metadatos=crudos)
+    return Conversion(
+        estado="parcial" if parcial else "ok", tramos=tramos, avisos=avisos, paginas=total,
+        hojas=None, metadatos=crudos)
 
 
 registrar("pdf", convertir_pdf)

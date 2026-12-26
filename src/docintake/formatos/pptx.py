@@ -68,7 +68,9 @@ def _grafico(chart) -> str:
     return f"{titulo}\n\n{tabla}" if titulo else tabla
 
 
-def _diapositiva(slide, marcador: str, imagenes: list[bytes], tope: int) -> tuple[str, bool, dict[int, int]]:
+def _diapositiva(
+    slide, marcador: str, imagenes: list[bytes], tope: int
+) -> tuple[str, bool, dict[int, int]]:
     """Markdown, graficos perdidos y superficie por indice global de imagen."""
     from pptx.shapes.graphfrm import GraphicFrame
 
@@ -137,7 +139,8 @@ def convertir_pptx(datos: bytes, contexto: Contexto) -> Conversion:
     tramos = []
     sin_texto = []
     no_extraido = []
-    for n, ((original, perdido, superficies), texto) in enumerate(zip(slides, md.split(separador)), 1):
+    for n, ((original, perdido, superficies), texto) in enumerate(
+            zip(slides, md.split(separador)), 1):
         tiene_texto = bool(original.replace(marcador, "").strip())
         cubierta = sum(a for i, a in superficies.items() if i not in lectura.textos)
         if perdido or (tiene_texto and area > 0 and cubierta >= area / 2):

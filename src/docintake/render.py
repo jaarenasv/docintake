@@ -40,7 +40,8 @@ def _escala_para(ancho_pt: float, alto_pt: float, dpi: int, max_pixeles: int) ->
 
 
 def _renderizar(datos: bytes, paginas: list[int], dpi: int, max_pixeles: int) -> tuple:
-    """Corre en el hijo. Devuelve ("ok", [png]) | ("pagina_inexistente",) | ("no_se_pudo_abrir",)."""
+    """Corre en el hijo. Devuelve ("ok", [png]) | ("pagina_inexistente",) |
+    ("no_se_pudo_abrir",)."""
     import pypdfium2 as pdfium
 
     try:

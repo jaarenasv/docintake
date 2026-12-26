@@ -21,15 +21,17 @@ MENSAJE_GUARDA = (
     "principal. Pon la llamada dentro de la guarda:\n\n"
     'if __name__ == "__main__":\n'
     "    ...\n\n"
-    "docintake runs each conversion in a child process started with 'spawn', which re-imports the main "
+    "docintake runs each conversion in a child process started with 'spawn', which re-imports "
+    "the main "
     "script. Put the call inside the guard shown above."
 )
 
 
 def verificar_guarda() -> None:
-    """Lanza RuntimeError si se llama mientras un hijo `spawn` reimporta el script principal: el script
-    no tiene la guarda `if __name__ == "__main__":` y, sin ella, cada conversion se colgaria hasta el
-    tope de tiempo. Es el mismo indicador que usa `multiprocessing` para su propio aviso."""
+    """Lanza RuntimeError si se llama mientras un hijo `spawn` reimporta el script principal: el
+    script no tiene la guarda `if __name__ == "__main__":` y, sin ella, cada conversion se colgaria
+    hasta el tope de tiempo. Es el mismo indicador que usa `multiprocessing` para su propio
+    aviso."""
     if getattr(mp.current_process(), "_inheriting", False):
         raise RuntimeError(MENSAJE_GUARDA)
 

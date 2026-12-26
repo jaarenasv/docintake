@@ -23,7 +23,8 @@ _NS = (
 
 def _doc(cuerpo: str) -> str:
     return (
-        f'<?xml version="1.0" encoding="UTF-8"?><office:document-content {_NS} office:version="1.3">'
+        f'<?xml version="1.0" encoding="UTF-8"?>'
+        f'<office:document-content {_NS} office:version="1.3">'
         f"<office:body>{cuerpo}</office:body></office:document-content>"
     )
 
@@ -46,7 +47,8 @@ def _png_pequeno() -> bytes:
 
 def _odt_con_imagen(href: str, datos: bytes | None) -> bytes:
     content = _doc(
-        f'<office:text><text:p>Detalle del informe de obra <draw:frame><draw:image xlink:href="{href}"/></draw:frame></text:p></office:text>'
+        '<office:text><text:p>Detalle del informe de obra <draw:frame>'
+        f'<draw:image xlink:href="{href}"/></draw:frame></text:p></office:text>'
     )
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
@@ -81,7 +83,8 @@ DOS_SECCIONES = _doc(
 )
 
 SOLO_IMAGEN = _doc(
-    '<office:text><text:p><draw:frame><draw:image xlink:href="Pictures/a.png"/></draw:frame></text:p></office:text>'
+    '<office:text><text:p><draw:frame><draw:image xlink:href="Pictures/a.png"/>'
+    '</draw:frame></text:p></office:text>'
 )
 
 HOJA_CON_REPETIDAS = _doc(
@@ -89,7 +92,8 @@ HOJA_CON_REPETIDAS = _doc(
     "<table:table-row><table:table-cell><text:p>a</text:p></table:table-cell>"
     "<table:table-cell><text:p>b</text:p></table:table-cell>"
     "<table:table-cell><text:p>c</text:p></table:table-cell></table:table-row>"
-    '<table:table-row><table:table-cell table:number-columns-repeated="3"><text:p>x</text:p></table:table-cell>'
+    '<table:table-row><table:table-cell table:number-columns-repeated="3"><text:p>x</text:p>'
+    "</table:table-cell>"
     "</table:table-row></table:table></office:spreadsheet>"
 )
 
@@ -97,16 +101,19 @@ MILLON_DE_FILAS_VACIAS = _doc(
     '<office:spreadsheet><table:table table:name="Precios">'
     "<table:table-row><table:table-cell><text:p>a</text:p></table:table-cell>"
     '<table:table-cell table:number-columns-repeated="1048576"/></table:table-row>'
-    '<table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="16384"/>'
+    '<table:table-row table:number-rows-repeated="1048576">'
+    '<table:table-cell table:number-columns-repeated="16384"/>'
     "</table:table-row>"
-    '<table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="16384"/>'
+    '<table:table-row table:number-rows-repeated="1048576">'
+    '<table:table-cell table:number-columns-repeated="16384"/>'
     "</table:table-row></table:table></office:spreadsheet>"
 )
 
 CINCO_FILAS = _doc(
     '<office:spreadsheet><table:table table:name="Precios">'
     + "".join(
-        f"<table:table-row><table:table-cell><text:p>f{i}</text:p></table:table-cell></table:table-row>"
+        f"<table:table-row><table:table-cell><text:p>f{i}</text:p></table:table-cell>"
+        "</table:table-row>"
         for i in range(5)
     )
     + "</table:table></office:spreadsheet>"
@@ -116,9 +123,11 @@ DOS_DIAPOSITIVAS = _doc(
     "<office:presentation>"
     '<draw:page draw:name="p1"><draw:frame presentation:class="title"><draw:text-box>'
     "<text:p>Titulo uno</text:p></draw:text-box></draw:frame>"
-    "<presentation:notes><draw:frame><draw:text-box><text:p>Nota uno</text:p></draw:text-box></draw:frame>"
+    "<presentation:notes><draw:frame><draw:text-box><text:p>Nota uno</text:p></draw:text-box>"
+    "</draw:frame>"
     "</presentation:notes></draw:page>"
-    '<draw:page draw:name="p2"><draw:frame><draw:text-box><text:p>Titulo dos</text:p></draw:text-box></draw:frame>'
+    '<draw:page draw:name="p2"><draw:frame><draw:text-box><text:p>Titulo dos</text:p>'
+    "</draw:text-box></draw:frame>"
     "</draw:page></office:presentation>"
 )
 
@@ -176,7 +185,8 @@ def test_odt_ya_no_se_expande_como_zip(tmp_path):
 def test_ods_columnas_repetidas_no_vacias_se_truncan():
     xml = _doc(
         '<office:spreadsheet><table:table table:name="H"><table:table-row>'
-        '<table:table-cell table:number-columns-repeated="5000"><text:p>x</text:p></table:table-cell>'
+        '<table:table-cell table:number-columns-repeated="5000"><text:p>x</text:p>'
+        "</table:table-cell>"
         "</table:table-row></table:table></office:spreadsheet>"
     )
     r = convertir(_odf(ODS, xml), "a.ods")
@@ -241,15 +251,18 @@ def test_odf_anidamiento_profundo_no_lanza():
             ODS,
             "a.ods",
             _doc(
-                '<office:spreadsheet><table:table table:name="H"><table:table-row><table:table-cell>'
-                f"<text:p>{_anidado(n)}</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet>"
+                '<office:spreadsheet><table:table table:name="H"><table:table-row>'
+                "<table:table-cell>"
+                f"<text:p>{_anidado(n)}</text:p></table:table-cell></table:table-row>"
+                "</table:table></office:spreadsheet>"
             ),
         ),
         (
             ODP,
             "a.odp",
             _doc(
-                f"<office:presentation><draw:page><text:p>{_anidado(n)}</text:p></draw:page></office:presentation>"
+                f"<office:presentation><draw:page><text:p>{_anidado(n)}</text:p></draw:page>"
+                "</office:presentation>"
             ),
         ),
     )
@@ -261,7 +274,8 @@ def test_odf_anidamiento_profundo_no_lanza():
 def _hoja_larga(nombre: str, texto: str, cols: int, filas: int) -> str:
     return (
         f'<table:table table:name="{nombre}"><table:table-row table:number-rows-repeated="{filas}">'
-        f'<table:table-cell table:number-columns-repeated="{cols}"><text:p>{texto}</text:p></table:table-cell>'
+        f'<table:table-cell table:number-columns-repeated="{cols}"><text:p>{texto}</text:p>'
+        "</table:table-cell>"
         "</table:table-row></table:table>"
     )
 
@@ -298,8 +312,10 @@ def test_ods_presupuesto_de_documento_con_varias_hojas(monkeypatch):
 
 def test_odt_ignora_cambios_registrados_borrados():
     xml = _doc(
-        "<office:text><text:tracked-changes><text:changed-region><text:deletion><office:change-info/>"
-        "<text:p>Texto secreto borrado</text:p></text:deletion></text:changed-region></text:tracked-changes>"
+        "<office:text><text:tracked-changes><text:changed-region><text:deletion>"
+        "<office:change-info/>"
+        "<text:p>Texto secreto borrado</text:p></text:deletion></text:changed-region>"
+        "</text:tracked-changes>"
         "<text:p>Texto vigente del documento final</text:p></office:text>"
     )
     r = convertir(_odf(ODT, xml), "a.odt")
@@ -308,8 +324,10 @@ def test_odt_ignora_cambios_registrados_borrados():
 
 def test_odp_notas_al_pie_se_emiten():
     xml = _doc(
-        "<office:presentation><draw:page><draw:frame><draw:text-box><text:p>Hola<text:note><text:note-citation>1"
-        "</text:note-citation><text:note-body><text:p>Pie de la diapositiva</text:p></text:note-body></text:note>"
+        "<office:presentation><draw:page><draw:frame><draw:text-box><text:p>Hola<text:note>"
+        "<text:note-citation>1"
+        "</text:note-citation><text:note-body><text:p>Pie de la diapositiva</text:p>"
+        "</text:note-body></text:note>"
         "</text:p></draw:text-box></draw:frame></draw:page></office:presentation>"
     )
     r = convertir(_odf(ODP, xml), "a.odp")
@@ -340,7 +358,9 @@ def test_ods_filas_estrechas_con_una_ancha_se_cobran_al_ancho_final(monkeypatch)
 
     from docintake.formatos import odf
 
-    ancha = '<table:table-row><table:table-cell table:number-columns-repeated="900"><text:p>w</text:p></table:table-cell></table:table-row>'
+    ancha = (
+        '<table:table-row><table:table-cell table:number-columns-repeated="900"><text:p>w</text:p>'
+        "</table:table-cell></table:table-row>")
     estrecha = (
         "<table:table-row><table:table-cell><text:p>n</text:p></table:table-cell></table:table-row>"
     )
@@ -452,7 +472,9 @@ def test_odt_imagen_en_celda(falsos, monkeypatch):
 
 @pytest.mark.parametrize("modo", ["basicos", "completos"])
 def test_comentario_odt(modo):
-    xml = _doc("""<office:text><text:p>Antes<office:annotation xmlns:dc="http://purl.org/dc/elements/1.1/">
+    xml = _doc(
+        """<office:text><text:p>Antes<office:annotation \
+xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:creator>Ana</dc:creator><dc:date>2019-01-10</dc:date><text:p>Revisar</text:p>
     </office:annotation> despues<office:annotation-end/></text:p></office:text>""")
     r = convertir(_odf(ODT, xml), "a.odt", metadatos=modo)

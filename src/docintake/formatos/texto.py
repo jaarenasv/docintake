@@ -30,9 +30,11 @@ def cerco(texto: str, lenguaje: str) -> str:
 def _convertir(datos: bytes, lenguaje: str | None) -> Conversion:
     texto = _decodificar(datos)
     if not texto.strip():
-        return Conversion(estado="no_soportado", tramos=[], avisos=["sin_texto"], paginas=None, hojas=None)
+        return Conversion(
+            estado="no_soportado", tramos=[], avisos=["sin_texto"], paginas=None, hojas=None)
     cuerpo = texto if lenguaje is None else cerco(texto.strip("\r\n"), lenguaje)
-    return Conversion(estado="ok", tramos=[Tramo("seccion:1", cuerpo)], avisos=[], paginas=None, hojas=None)
+    return Conversion(
+        estado="ok", tramos=[Tramo("seccion:1", cuerpo)], avisos=[], paginas=None, hojas=None)
 
 
 def convertir_texto(datos: bytes, contexto: Contexto) -> Conversion:

@@ -1,6 +1,6 @@
-"""Diagnostico del OCR con binarios falsos (tesseract, ocrmypdf y Ghostscript generados aqui). El PATH
-queda solo con los falsos y `ProgramFiles` apunta a una carpeta vacia: un Tesseract o un Ghostscript
-reales instalados en la maquina no cambian el resultado."""
+"""Diagnostico del OCR con binarios falsos (tesseract, ocrmypdf y Ghostscript generados aqui). El
+PATH queda solo con los falsos y `ProgramFiles` apunta a una carpeta vacia: un Tesseract o un
+Ghostscript reales instalados en la maquina no cambian el resultado."""
 
 import json
 import os
@@ -30,7 +30,8 @@ def _por_nombre(d: Diagnostico) -> dict[str, Componente]:
 
 def test_todo_presente_codigo_0(bin_falso):
     d = diagnosticar_ocr()
-    assert [c.nombre for c in d.componentes] == ["tesseract", "spa", "eng", "osd", "ocrmypdf", "ghostscript"]
+    assert [c.nombre for c in d.componentes] == [
+        "tesseract", "spa", "eng", "osd", "ocrmypdf", "ghostscript"]
     assert all(c.estado == "ok" for c in d.componentes), d
     assert all(c.comando is None for c in d.componentes)
     assert d.codigo == 0

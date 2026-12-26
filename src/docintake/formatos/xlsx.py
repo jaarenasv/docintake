@@ -92,7 +92,8 @@ def convertir_xlsx(datos: bytes, contexto: Contexto) -> Conversion:
             if not hasattr(wb_val[nombre], "iter_rows"):  # chartsheet u otra hoja sin celdas
                 avisos.append(f"contenido_no_extraido:{nombre}")
                 continue
-            filas, truncada, sin_valor, cols = _hoja(wb_val[nombre], wb_form[nombre], contexto.limites.filas_hoja)
+            filas, truncada, sin_valor, cols = _hoja(
+                wb_val[nombre], wb_form[nombre], contexto.limites.filas_hoja)
             if truncada:
                 avisos.append(f"filas_truncadas:{nombre}")
             if cols:
@@ -104,7 +105,9 @@ def convertir_xlsx(datos: bytes, contexto: Contexto) -> Conversion:
     finally:
         wb_val.close()
         wb_form.close()
-    return Conversion(estado="parcial" if avisos else "ok", tramos=tramos, avisos=avisos, paginas=None, hojas=nombres, metadatos=crudos)
+    return Conversion(
+        estado="parcial" if avisos else "ok", tramos=tramos, avisos=avisos, paginas=None,
+        hojas=nombres, metadatos=crudos)
 
 
 registrar("xlsx", convertir_xlsx)

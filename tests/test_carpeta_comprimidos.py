@@ -178,7 +178,8 @@ def test_cli_convertir_zip(tmp_path):
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     result = subprocess.run(
         [sys.executable, "-m", "docintake", "convertir", str(zip_path), "--salida", str(out_dir)],
-        capture_output=True, text=True, encoding="utf-8", env=env, stdin=subprocess.DEVNULL, timeout=120,
+        capture_output=True, text=True, encoding="utf-8", env=env, stdin=subprocess.DEVNULL,
+        timeout=120,
     )
     assert result.returncode == 0, result.stderr
     manifiesto_path = out_dir / "manifiesto.json"
@@ -316,7 +317,13 @@ def _docx_grande(tamano: int) -> bytes:
     import io
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as z:
-        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+        z.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Override PartName="/word/document.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml'
+            '.document.main+xml"/></Types>')
         z.writestr("word/document.xml", "<w:document/>")
         z.writestr("relleno.bin", os.urandom(tamano))
     return buf.getvalue()
@@ -337,7 +344,8 @@ def test_docx_grande_respeta_archivo_bytes(tmp_path):
 
 
 def test_anidados_comparten_el_tope_del_comprimido_de_arriba(tmp_path):
-    # z1 trae 600 bytes propios y z2.zip, que trae otros 600: con un tope de 1000 el anidado ya no cabe.
+    # z1 trae 600 bytes propios y z2.zip, que trae otros 600: con un tope de 1000 el anidado ya no
+    # cabe.
     from docintake import Limites
     z2 = _zip({"b.csv": b"x,y\n" + b"1,2\n" * 150})
     z1 = _zip({"a.csv": b"x,y\n" + b"1,2\n" * 150, "z2.zip": z2})
@@ -438,7 +446,8 @@ def test_listar_excluye_temporales_de_la_corrida(tmp_path):
     (tmp_path / "docintake-comprimido-x").mkdir()
     (tmp_path / "docintake-comprimido-x" / "a.csv").write_text("x", encoding="utf-8")
     (tmp_path / "b.csv").write_text("x", encoding="utf-8")
-    archivos, _, _ = carpeta._listar(tmp_path, frozenset({(tmp_path / "docintake-comprimido-x").resolve()}))
+    archivos, _, _ = carpeta._listar(
+        tmp_path, frozenset({(tmp_path / "docintake-comprimido-x").resolve()}))
     assert archivos == ["b.csv"]
 
 
@@ -452,7 +461,8 @@ def test_carpeta_docintake_tmp_del_usuario_no_se_toca(tmp_path, monkeypatch):
     m = convertir_carpeta(o, d)
     assert m["archivos"]["b.zip/a.csv"]["estado"] == "ok"
     assert (d / ".docintake-tmp" / "mio.txt").read_text(encoding="utf-8") == "x"
-    assert [p.name for p in d.iterdir() if p.name.startswith(".docintake-tmp")] == [".docintake-tmp"]
+    assert [p.name for p in d.iterdir() if p.name.startswith(".docintake-tmp")] == [
+        ".docintake-tmp"]
 
 
 def _tar(entradas: dict[str, bytes], modo: str = "w") -> bytes:
@@ -467,7 +477,8 @@ def _tar(entradas: dict[str, bytes], modo: str = "w") -> bytes:
     return buf.getvalue()
 
 
-@pytest.mark.parametrize(("nombre", "modo"), [("b.tar.gz", "w:gz"), ("b.tgz", "w:gz"), ("b.tar", "w"),
+@pytest.mark.parametrize(("nombre", "modo"), [("b.tar.gz", "w:gz"), ("b.tgz", "w:gz"),
+                                              ("b.tar", "w"),
                                               ("b.tar.bz2", "w:bz2")])
 def test_tar_se_expande(tmp_path, nombre, modo):
     o, d = tmp_path / "o", tmp_path / "d"
@@ -524,7 +535,8 @@ def _volumenes(o):
     o.mkdir()
     csv = o.parent / "a.csv"
     csv.write_bytes(b"a,b\n" + b"1,2\n" * 767)
-    subprocess.run([carpeta.comprimidos.buscar_7zip(), "a", "-mx=0", "-v1k", str(o / "b.7z"), str(csv)],
+    subprocess.run([carpeta.comprimidos.buscar_7zip(), "a", "-mx=0", "-v1k", str(o / "b.7z"),
+                    str(csv)],
                    check=True, capture_output=True)
 
 
@@ -568,8 +580,11 @@ def test_parte_suelta_sigue_por_volumenes(tmp_path):
 
 
 def test_grupos_de_volumenes():
-    assert carpeta._grupos_de_volumenes(["x/b.7z.002", "x/b.7z.001", "x/c.part1.rar", "x/c.part2.rar", "y.7z"]) == {
-        "x/b.7z.001": ["x/b.7z.001", "x/b.7z.002"], "x/c.part1.rar": ["x/c.part1.rar", "x/c.part2.rar"]}
+    assert carpeta._grupos_de_volumenes(
+        ["x/b.7z.002", "x/b.7z.001", "x/c.part1.rar", "x/c.part2.rar", "y.7z"]
+    ) == {
+        "x/b.7z.001": ["x/b.7z.001", "x/b.7z.002"],
+        "x/c.part1.rar": ["x/c.part1.rar", "x/c.part2.rar"]}
     assert carpeta._grupos_de_volumenes(["x/B.7Z.001", "x/b.7z.003", "X/b.7z.002"]) == {
         "x/B.7Z.001": ["x/B.7Z.001", "x/b.7z.003"]}
 
@@ -586,8 +601,12 @@ def test_volumenes_tope_total(tmp_path):
 def test_volumenes_rar_revisan_lo_extraido(tmp_path, monkeypatch):
     from sietez_falso import instalar_7z
     instalar_7z(tmp_path, monkeypatch)
-    monkeypatch.setenv("FALSO_LISTADO", "Type = Rar5\nMultivolume = +\nVolumes = 2\n----------\nPath = a.csv\nSize = 1\n")
-    monkeypatch.setenv("FALSO_CREAR", json.dumps([["a.csv", "archivo"], ["otro.csv", "archivo"], ["c.csv", "archivo"]]))
+    monkeypatch.setenv(
+        "FALSO_LISTADO",
+        "Type = Rar5\nMultivolume = +\nVolumes = 2\n----------\nPath = a.csv\nSize = 1\n")
+    monkeypatch.setenv(
+        "FALSO_CREAR",
+        json.dumps([["a.csv", "archivo"], ["otro.csv", "archivo"], ["c.csv", "archivo"]]))
     o = tmp_path / "o"
     o.mkdir()
     (o / "B.PART01.RAR").write_bytes(b"Rar!\x1a\x07\x01\x00")
@@ -604,7 +623,8 @@ def test_volumenes_no_copia_si_superan_tope(tmp_path):
     trabajo = tmp_path / "trabajo"
     trabajo.mkdir()
     with pytest.raises(carpeta.comprimidos._Falla, match="comprimido_demasiado_grande"):
-        carpeta._copiar_volumenes(partes, trabajo, Limites(comprimido_entrada_bytes=100), fin=float("inf"))
+        carpeta._copiar_volumenes(
+            partes, trabajo, Limites(comprimido_entrada_bytes=100), fin=float("inf"))
     assert not list(trabajo.iterdir())
 
 

@@ -93,7 +93,8 @@ def test_subdirectorio_ilegible_no_aborta(tmp_path):
 
 
 def _res(markdown: str) -> Resultado:
-    return Resultado("ok", markdown, Procedencia("a.pdf", "ab" * 32, "pdf", 1, 1, None, "0"), (), ())
+    return Resultado(
+        "ok", markdown, Procedencia("a.pdf", "ab" * 32, "pdf", 1, 1, None, "0"), (), ())
 
 
 def test_como_dato_rapido_sin_etiquetas():

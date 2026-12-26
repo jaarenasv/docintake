@@ -40,7 +40,8 @@ def _docx(caso):
                 ref.set(f"{{{_W}}}id", "1")
                 p.add_run()._r.append(ref)
                 xml = f"""<w:{nombre}s xmlns:w="{_W}">
-                <w:{nombre} w:id="0" w:type="separator"><w:p><w:r><w:t>Omitir</w:t></w:r></w:p></w:{nombre}>
+                <w:{nombre} w:id="0" w:type="separator"><w:p><w:r><w:t>Omitir</w:t></w:r></w:p>\
+</w:{nombre}>
                 <w:{nombre} w:id="1"><w:p><w:r><w:t>{texto}</w:t></w:r></w:p></w:{nombre}>
                 </w:{nombre}s>"""
                 tipo = (

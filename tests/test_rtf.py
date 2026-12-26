@@ -2,7 +2,8 @@ import pytest
 
 from docintake import convertir
 
-_RTF = rb"{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Arial;}}\f0 Hola \'f1and\'fa\par Segunda l\'ednea\par}"
+_RTF = (rb"{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Arial;}}"
+        rb"\f0 Hola \'f1and\'fa\par Segunda l\'ednea\par}")
 
 
 def test_rtf_texto():

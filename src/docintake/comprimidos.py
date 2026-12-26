@@ -32,7 +32,8 @@ _BLOQUE = 64 * 1024
 _RE_LETRA_UNIDAD = re.compile(r"^[A-Za-z]:")
 _RE_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _MODOS_PELIGROSOS = {0o120000, 0o020000, 0o060000, 0o010000, 0o140000}
-_ERRORES_ZIP = (zipfile.BadZipFile, OSError, NotImplementedError, RuntimeError, zlib.error, EOFError)
+_ERRORES_ZIP = (
+    zipfile.BadZipFile, OSError, NotImplementedError, RuntimeError, zlib.error, EOFError)
 
 
 @dataclass(frozen=True)
@@ -57,7 +58,8 @@ class _Falla(Exception):
 def buscar_7zip() -> str | None:
     """Busca 7-Zip: `DOCINTAKE_7Z` (vacia = ninguno); en Windows `NanaZipC` en el PATH y
     `7-Zip\\7z.exe` en Program Files; despues `7zz` y `7z` en el PATH. Una `DOCINTAKE_7Z` que no es
-    ruta absoluta se ignora (como si no hubiera 7-Zip): no se resuelve contra el directorio actual."""
+    ruta absoluta se ignora (como si no hubiera 7-Zip): no se resuelve contra el directorio
+    actual."""
     elegido = os.environ.get("DOCINTAKE_7Z")
     if elegido is not None:
         return elegido if elegido and os.path.isabs(elegido) else None
@@ -104,7 +106,8 @@ _RESERVADOS = frozenset(
 
 
 def _es_reservado(parte: str) -> bool:
-    """Nombre de dispositivo de Windows (`NUL`, `com1.txt`, `Aux .pdf`): escribirlo va al dispositivo.
+    """Nombre de dispositivo de Windows (`NUL`, `com1.txt`, `Aux .pdf`): escribirlo va al
+    dispositivo.
     Se rechaza en todos los sistemas para que un comprimido de el mismo resultado en todos."""
     return parte.split(".", 1)[0].rstrip(" .").casefold() in _RESERVADOS
 
@@ -152,7 +155,8 @@ def extraer(datos: bytes, tipo: str, destino: Path, trabajo: Path, limites: Limi
             nombre: str = "contenido") -> Extraccion:
     """Extrae `datos` (tipo "zip", "rar", "7z", "tar", "gz" o "bz2") en `destino`. `trabajo` es una
     carpeta privada para el comprimido de entrada; `fin` es un plazo absoluto de `time.monotonic()`;
-    `nombre` es el del comprimido: da nombre al archivo unico de un `.gz`/`.bz2` que no es un tar."""
+    `nombre` es el del comprimido: da nombre al archivo unico de un `.gz`/`.bz2` que no es un
+    tar."""
     try:
         destino.mkdir(parents=True, exist_ok=True)
         trabajo.mkdir(parents=True, exist_ok=True)
@@ -170,7 +174,8 @@ def extraer(datos: bytes, tipo: str, destino: Path, trabajo: Path, limites: Limi
         elif tipo == "tar":
             archivos, omitidos = _extraer_tar(datos, tipo, destino, limites, fin)
         elif tipo in ("gz", "bz2"):
-            archivos, omitidos = _extraer_comprimido_simple(datos, tipo, destino, limites, fin, nombre)
+            archivos, omitidos = _extraer_comprimido_simple(
+                datos, tipo, destino, limites, fin, nombre)
         else:
             archivo = trabajo / f"entrada.{tipo}"
             try:
@@ -179,7 +184,8 @@ def extraer(datos: bytes, tipo: str, destino: Path, trabajo: Path, limites: Limi
                 if _es_fallo_de_escritura(e):
                     raise _Falla("sin_espacio_temporal") from e
                 raise
-            archivos, omitidos, _ = _extraer_con_7zip(archivo, destino, limites, fin, permitir_volumenes=False)
+            archivos, omitidos, _ = _extraer_con_7zip(
+                archivo, destino, limites, fin, permitir_volumenes=False)
     except _Falla as falla:
         _vaciar(destino)
         return Extraccion([], {}, str(falla))
@@ -204,7 +210,9 @@ def _aceptar(ruta: str, tamano: int, vistos: set[str], omitidos: dict[str, str],
 # --- zip: biblioteca estandar, sin programa externo ---------------------------------------------
 
 
-def _extraer_zip(datos: bytes, destino: Path, limites: Limites, fin: float) -> tuple[list[str], dict[str, str]]:
+def _extraer_zip(
+    datos: bytes, destino: Path, limites: Limites, fin: float
+) -> tuple[list[str], dict[str, str]]:
     try:
         with zipfile.ZipFile(io.BytesIO(datos)) as z:
             return _extraer_zip_abierto(z, destino, limites, fin)
@@ -236,7 +244,9 @@ def _extraer_zip_abierto(z: zipfile.ZipFile, destino: Path, limites: Limites,
     escritas: list[str] = []
     for info, ruta in validas:
         salida = destino / ruta
-        try:  # un nombre que este sistema no admite (`?` en Windows, choque archivo/carpeta) no tumba el resto
+        # un nombre que este sistema no admite (`?` en Windows, choque archivo/carpeta) no tumba el
+        # resto
+        try:
             salida.parent.mkdir(parents=True, exist_ok=True)
             f = open(salida, "xb")
         except OSError as e:
@@ -265,8 +275,9 @@ def _extraer_zip_abierto(z: zipfile.ZipFile, destino: Path, limites: Limites,
 
 
 class _Lector:
-    """Envuelve el flujo ya descomprimido de un tar y lo acota: cuenta los bytes que `tarfile` consume
-    (tambien los que salta) y vigila el plazo. Un tar comprimido con cabeceras que declaran poco pero
+    """Envuelve el flujo ya descomprimido de un tar y lo acota: cuenta los bytes que `tarfile`
+    consume (tambien los que salta) y vigila el plazo. Un tar comprimido con cabeceras que declaran
+    poco pero
     con un flujo enorme, o con millones de miembros diminutos, se corta aqui y no al final.
     Guarda una cola con los ultimos bytes entregados para poder volver a leer desde una posicion
     ya consumida sin abrir el flujo otra vez."""
@@ -420,7 +431,8 @@ def _copiar_tar(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: f
 
 
 def _nombre_unico(nombre: str) -> str:
-    """Nombre del archivo de un `.gz`/`.bz2` simple: el del comprimido sin su ultimo sufijo. Si queda
+    """Nombre del archivo de un `.gz`/`.bz2` simple: el del comprimido sin su ultimo sufijo. Si
+    queda
     vacio, oculto o inseguro, `contenido`."""
     base = os.path.splitext(nombre)[0] if nombre else ""
     ruta = _ruta_segura(base) if base else None
@@ -431,7 +443,8 @@ def _nombre_unico(nombre: str) -> str:
 
 def _extraer_comprimido_simple(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: float,
                                nombre: str) -> tuple[list[str], dict[str, str]]:
-    """`.gz`/`.bz2`: si lo descomprimido empieza como tar se expande como tar; si no, es un archivo unico."""
+    """`.gz`/`.bz2`: si lo descomprimido empieza como tar se expande como tar; si no, es un archivo
+    unico."""
     try:
         with _abrir_base(datos, tipo) as lector:
             cabecera = lector.read(512)
@@ -531,7 +544,9 @@ def _es_enlace(entrada: dict[str, str]) -> bool:
     return False
 
 
-def extraer_volumenes(partes: list[Path], tipo: str, destino: Path, limites: Limites, fin: float) -> Extraccion:
+def extraer_volumenes(
+    partes: list[Path], tipo: str, destino: Path, limites: Limites, fin: float
+) -> Extraccion:
     """Las partes ya estan en una carpeta privada exclusiva del grupo."""
     try:
         try:
@@ -549,7 +564,8 @@ def extraer_volumenes(partes: list[Path], tipo: str, destino: Path, limites: Lim
     except (_Falla, OSError, ValueError) as falla:
         if destino.is_dir():
             _vaciar(destino)
-        return Extraccion([], {}, str(falla) if isinstance(falla, _Falla) else "comprimido_corrupto")
+        return Extraccion(
+            [], {}, str(falla) if isinstance(falla, _Falla) else "comprimido_corrupto")
 
 
 def _volumenes_usados(info: dict[str, str], partes: list[Path]) -> int:
@@ -579,7 +595,8 @@ def _volumenes_usados(info: dict[str, str], partes: list[Path]) -> int:
 
 
 def _extraer_con_7zip(archivo: Path, destino: Path, limites: Limites, fin: float, *,
-                      permitir_volumenes: bool, partes: list[Path] | None = None) -> tuple[list[str], dict[str, str], int]:
+                      permitir_volumenes: bool, partes: list[Path] | None = None
+                      ) -> tuple[list[str], dict[str, str], int]:
     programa = buscar_7zip()
     if programa is None:
         raise _Falla("requiere_7zip")
@@ -599,7 +616,8 @@ def _extraer_con_7zip(archivo: Path, destino: Path, limites: Limites, fin: float
     for entrada in entradas:
         _plazo(fin)
         if not entrada.get("path"):
-            raise _Falla("comprimido_corrupto")  # un bloque sin ruta es un listado que no se entiende
+            # un bloque sin ruta es un listado que no se entiende
+            raise _Falla("comprimido_corrupto")
         ruta = _ruta_segura(entrada["path"])
         if ruta is None:
             raise _Falla("ruta_insegura")
@@ -623,7 +641,9 @@ def _extraer_con_7zip(archivo: Path, destino: Path, limites: Limites, fin: float
     return archivos, {**omitidos, **faltan}, usados
 
 
-def _revisar_destino(destino: Path, validas: list[str], limites: Limites) -> tuple[list[str], dict[str, str]]:
+def _revisar_destino(
+    destino: Path, validas: list[str], limites: Limites
+) -> tuple[list[str], dict[str, str]]:
     """Revisa lo que 7-Zip dejo en disco: solo archivos regulares y carpetas dentro de `destino`,
     dentro de los limites. Borra los duplicados que un sistema sensible a mayusculas guardo."""
     raiz = destino.resolve()

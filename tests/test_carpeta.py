@@ -41,7 +41,8 @@ def _huella(raiz: Path) -> dict[str, tuple[str, int]]:
         for n in dn + fn:
             p = Path(dp) / n
             st = p.lstat()
-            h = hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() and not p.is_symlink() else ""
+            h = (hashlib.sha256(p.read_bytes()).hexdigest()
+                 if p.is_file() and not p.is_symlink() else "")
             out[str(p.relative_to(raiz))] = (h, st.st_mtime_ns)
     return out
 
@@ -50,7 +51,8 @@ def _origen(tmp_path: Path) -> Path:
     o = tmp_path / "origen"
     (o / "sub").mkdir(parents=True)
     (o / "a.csv").write_text("x,y\n1,2\n", encoding="utf-8")
-    (o / "sub" / "b.html").write_text("<!DOCTYPE html><html><body><h1>Hola</h1><p>mundo</p></body></html>", encoding="utf-8")
+    (o / "sub" / "b.html").write_text(
+        "<!DOCTYPE html><html><body><h1>Hola</h1><p>mundo</p></body></html>", encoding="utf-8")
     return o
 
 
@@ -249,7 +251,8 @@ def test_manifiesto_previo_malicioso_no_borra_fuera(tmp_path):
     victima = tmp_path / "victima.md"
     victima.write_text("x", encoding="utf-8")
     man = json.loads((d / "manifiesto.json").read_text(encoding="utf-8"))
-    man["archivos"]["fantasma.csv"] = {"sha256": "a", "estado": "ok", "avisos": [], "md": "../victima.md"}
+    man["archivos"]["fantasma.csv"] = {
+        "sha256": "a", "estado": "ok", "avisos": [], "md": "../victima.md"}
     (d / "manifiesto.json").write_text(json.dumps(man), encoding="utf-8")
     convertir_carpeta(o, d, procesos=2)
     assert victima.exists()
@@ -326,7 +329,8 @@ def test_archivo_y_carpeta_con_nombre_de_salida_igual(tmp_path):
     (o / "a.csv.md" / "q.csv").write_text("x,y\n1,2\n", encoding="utf-8")
     (o / "a.csv").write_text("x,y\n1,2\n", encoding="utf-8")
     m = convertir_carpeta(o, d, procesos=2)
-    assert {k: e["estado"] for k, e in m["archivos"].items()} == {"a.csv": "ok", "a.csv.md/q.csv": "ok"}
+    assert {k: e["estado"] for k, e in m["archivos"].items()} == {
+        "a.csv": "ok", "a.csv.md/q.csv": "ok"}
     mds = [e["md"] for e in m["archivos"].values()]
     assert all((d / x).is_file() for x in mds)
     _viejo(d)

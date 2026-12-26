@@ -1,6 +1,6 @@
 """`python -m docintake doctor [--json]`: diagnostico del OCR y ademas informa LibreOffice y 7-Zip,
-que no cambian el codigo de salida. Codigo de salida de `doctor` = `Diagnostico.codigo` (0 ok, 1 falta algo
-obligatorio, 2 solo falta osd); uso incorrecto = 64.
+que no cambian el codigo de salida. Codigo de salida de `doctor` = `Diagnostico.codigo` (0 ok,
+1 falta algo obligatorio, 2 solo falta osd); uso incorrecto = 64.
 
 `python -m docintake convertir <archivo|carpeta|comprimido> --salida <dir> [--json] [--silencioso]`:
 una linea por archivo con estado, ruta y avisos. Sale con 0 si todo quedo `ok` o `parcial`, 1 si no,
@@ -66,7 +66,8 @@ def _texto(d: Diagnostico) -> str:
     lineas = [f"{_ETIQUETA[c.estado]:<10} {c.nombre:<{ancho}}  {c.detalle}" for c in d.componentes]
     comandos = list(dict.fromkeys(c.comando for c in d.componentes if c.comando))
     if comandos:
-        # En Windows cada comando es "<script>  (or manually: <manual>)": el script se muestra una vez.
+        # En Windows cada comando es "<script>  (or manually: <manual>)": el script se muestra una
+        # vez.
         manuales: list[str] = []
         sueltos: list[str] = []
         for cmd in comandos:
@@ -79,7 +80,8 @@ def _texto(d: Diagnostico) -> str:
         lineas += ["", "To install:"]
         if manuales:
             lineas += [
-                "  Download the installer script for this version, read it, then run it (PowerShell):",
+                "  Download the installer script for this version, read it, then run it "
+                "(PowerShell):",
                 *(f"    {c}" for c in _descarga_windows()),
                 f"  From a clone of the repository: {SCRIPT_WINDOWS}",
                 "Or manually:",
@@ -92,12 +94,18 @@ def _texto(d: Diagnostico) -> str:
 def _parser() -> argparse.ArgumentParser:
     p = _Parser(prog="python -m docintake")
     sub = p.add_subparsers(dest="comando", required=True, metavar="{doctor,convertir,trocear,mcp}")
-    doc = sub.add_parser("doctor", help="check the OCR components, LibreOffice and 7-Zip, and show how to install what is missing")
+    doc = sub.add_parser(
+        "doctor",
+        help="check the OCR components, LibreOffice and 7-Zip, and show how to install "
+        "what is missing",
+    )
     doc.add_argument("--json", action="store_true", help="print the diagnosis as JSON")
     conv = sub.add_parser("convertir", help="convert a file, archive or folder to Markdown")
     conv.add_argument("entrada", type=Path, help="file, archive or folder to convert")
     conv.add_argument("--salida", type=Path, required=True, help="output folder for the .md files")
-    conv.add_argument("--json", action="store_true", help="print the result (file) or the manifest (folder/archive) as JSON")
+    conv.add_argument(
+        "--json", action="store_true",
+        help="print the result (file) or the manifest (folder/archive) as JSON")
     conv.add_argument("--metadatos", choices=["ninguno", "basicos", "completos"], default="basicos",
                       help="document metadata mode (default: basicos)")
     conv.add_argument("--silencioso", action="store_true", help="do not show progress")
@@ -142,7 +150,8 @@ def _escribir(ruta: Path, texto: str) -> None:
 
 
 def _mostrar_manifiesto(manifiesto: dict, como_json: bool) -> int:
-    """Imprime el manifiesto (JSON o lineas) y devuelve el codigo de salida (0 si todo ok/parcial)."""
+    """Imprime el manifiesto (JSON o lineas) y devuelve el codigo de salida (0 si todo
+    ok/parcial)."""
     archivos = manifiesto["archivos"]
     if como_json:
         print(_json(manifiesto, ordenar=True))
@@ -154,8 +163,9 @@ def _mostrar_manifiesto(manifiesto: dict, como_json: bool) -> int:
 
 
 def _es_comprimido(ruta: Path) -> bool:
-    """zip, rar, 7z, tar, gz o bz2. Un .docx tambien empieza con PK: si la firma coincide se mira el archivo entero
-    (hasta el tope de comprimidos; uno mas grande lo rechaza `convertir_comprimido`)."""
+    """zip, rar, 7z, tar, gz o bz2. Un .docx tambien empieza con PK: si la firma coincide se mira
+    el archivo entero (hasta el tope de comprimidos; uno mas grande lo rechaza
+    `convertir_comprimido`)."""
     with ruta.open("rb") as f:
         cabecera = f.read(512)
         if not es_comprimido_por_firma(cabecera):
@@ -215,7 +225,9 @@ def _convertir(args: argparse.Namespace) -> int:
         try:
             comprimido = _es_comprimido(entrada)
         except OSError as e:
-            print(f"python -m docintake: error: cannot read {_visible(str(entrada))}: {e.strerror}", file=sys.stderr)
+            print(
+                f"python -m docintake: error: cannot read {_visible(str(entrada))}: {e.strerror}",
+                file=sys.stderr)
             return 1
         if comprimido:
             try:
@@ -231,7 +243,9 @@ def _convertir(args: argparse.Namespace) -> int:
         try:
             r = convertir(entrada, entrada.name, metadatos=args.metadatos)
         except OSError as e:
-            print(f"python -m docintake: error: cannot read {_visible(str(entrada))}: {e.strerror}", file=sys.stderr)
+            print(
+                f"python -m docintake: error: cannot read {_visible(str(entrada))}: {e.strerror}",
+                file=sys.stderr)
             return 1
         md = salida / f"{entrada.name}.md"
         try:
@@ -297,7 +311,8 @@ def _trocear(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     for flujo in (sys.stdout, sys.stderr):
-        try:  # una consola o un redirect en cp1252 no tumba la salida por un nombre con otros caracteres
+        # una consola o un redirect en cp1252 no tumba la salida por un nombre con otros caracteres
+        try:
             flujo.reconfigure(errors="backslashreplace")
         except (AttributeError, ValueError):
             pass

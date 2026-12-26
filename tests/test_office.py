@@ -229,7 +229,8 @@ def test_plazo_deja_parcial_e_incompleto(falsos, monkeypatch):
     monkeypatch.setenv("FALSO_DEMORA", "3")
     textos(monkeypatch, p1="Plano de planta escala 1:100 nivel 2")
     r = convertir(_docx_con_imagen("Texto", 25), "a.docx", limites=Limites(segundos=8))
-    assert r.estado == "parcial" and "ocr_imagenes_incompleto" in r.avisos and "tiempo" not in r.avisos
+    assert (r.estado == "parcial" and "ocr_imagenes_incompleto" in r.avisos
+            and "tiempo" not in r.avisos)
     assert "Texto" in r.markdown
 
 
@@ -244,9 +245,11 @@ def test_imagen_rara_queda_marcador(falsos, monkeypatch, rara):
     if rara == "gigante":
         Image.new("1", (7000, 7000)).save(buf, format="PNG")
     salida = io.BytesIO()
-    with zipfile.ZipFile(io.BytesIO(_docx_con_imagen("Cuerpo"))) as z, zipfile.ZipFile(salida, "w") as nuevo:
+    with (zipfile.ZipFile(io.BytesIO(_docx_con_imagen("Cuerpo"))) as z,
+          zipfile.ZipFile(salida, "w") as nuevo):
         for nombre in z.namelist():
-            contenido = datos.get(rara, buf.getvalue()) if nombre.startswith("word/media/") else z.read(nombre)
+            contenido = (datos.get(rara, buf.getvalue())
+                         if nombre.startswith("word/media/") else z.read(nombre))
             nuevo.writestr(nombre, contenido)
     r = convertir(salida.getvalue(), "a.docx")
     assert r.estado in ("ok", "parcial") and "[imagen]" in r.markdown and "Cuerpo" in r.markdown

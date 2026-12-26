@@ -1,5 +1,5 @@
-"""`.doc`, `.xls` y `.ppt` (contenedor OLE) a traves de LibreOffice, con un `soffice` falso y, si esta
-instalado, con el real."""
+"""`.doc`, `.xls` y `.ppt` (contenedor OLE) a traves de LibreOffice, con un `soffice` falso y, si
+esta instalado, con el real."""
 
 import io
 import json
@@ -125,7 +125,8 @@ def test_soffice_del_directorio_actual_no_cuenta(tmp_path, monkeypatch):
     _binario(actual)
     (actual / "soffice.bat").write_text("", encoding="utf-8")
     (actual / "soffice.cmd").write_text("", encoding="utf-8")
-    _sin_soffice_en_sistema(tmp_path, monkeypatch, str(tmp_path / "vacia") + __import__("os").pathsep + ".")
+    _sin_soffice_en_sistema(
+        tmp_path, monkeypatch, str(tmp_path / "vacia") + __import__("os").pathsep + ".")
     monkeypatch.chdir(actual)
     assert buscar_soffice() is None
 
@@ -137,7 +138,8 @@ def test_soffice_en_path(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(("nombre", "formato"), [("plantilla.dot", "docx"), ("libro.xlt", "xlsx"),
-                                                 ("show.pps", "pptx"), ("modelo.pot", "pptx")])  # fmt: skip
+                                                 ("show.pps", "pptx"),
+                                                 ("modelo.pot", "pptx")])  # fmt: skip
 def test_variantes_ole(tmp_path, monkeypatch, nombre, formato):
     registro = tmp_path / "argv.json"
     instalar_soffice(tmp_path, monkeypatch)

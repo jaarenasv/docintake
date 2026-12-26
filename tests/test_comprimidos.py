@@ -39,7 +39,10 @@ def _zip(entradas: list[tuple[str, bytes]], **kw) -> bytes:
     return buf.getvalue()
 
 
-def _llamar(datos: bytes, tipo: str, tmp_path: Path, limites: Limites | None = None, fin: float | None = None) -> Extraccion:
+def _llamar(
+    datos: bytes, tipo: str, tmp_path: Path, limites: Limites | None = None,
+    fin: float | None = None,
+) -> Extraccion:
     """Helper para llamar a extraer con carpetas temporales."""
     if limites is None:
         limites = Limites()
@@ -54,7 +57,8 @@ def _llamar(datos: bytes, tipo: str, tmp_path: Path, limites: Limites | None = N
 
 
 # --- Tests de _ruta_segura ---
-@pytest.mark.parametrize("entrada", ["../x.txt", "/abs.txt", "C:/x.txt", "a:b.txt", "a\x01.txt", "a.txt.", "dir /x.txt"])
+@pytest.mark.parametrize(
+    "entrada", ["../x.txt", "/abs.txt", "C:/x.txt", "a:b.txt", "a\x01.txt", "a.txt.", "dir /x.txt"])
 def test_ruta_segura_rechaza(entrada: str):
     assert _ruta_segura(entrada) is None
 
@@ -77,7 +81,9 @@ def test_zip_extrae_arbol(tmp_path: Path):
     assert (tmp_path / "dest" / "sub" / "b.txt").read_bytes() == b"B"
 
 
-@pytest.mark.parametrize("malo", ["../x.txt", "/abs.txt", "C:/x.txt", "a:b.txt", "a\x01.txt", "a.txt.", "dir /x.txt", "NUL", "sub/com1.txt", "Aux .pdf", "lpt\u00b9.doc"])
+@pytest.mark.parametrize("malo", [
+    "../x.txt", "/abs.txt", "C:/x.txt", "a:b.txt", "a\x01.txt", "a.txt.", "dir /x.txt", "NUL",
+    "sub/com1.txt", "Aux .pdf", "lpt\u00b9.doc"])
 def test_zip_rutas_inseguras(tmp_path: Path, malo: str):
     datos = _zip([(malo, b"x")])
     res = _llamar(datos, "zip", tmp_path)
@@ -131,7 +137,8 @@ def test_zip_tamano_mentiroso(tmp_path: Path):
         info.file_size = 10
         zf.writestr(info, b"x" * 4096)
     datos = bytearray(buf.getvalue())
-    # Parchear el tamano sin comprimir en la cabecera local (offset 22, 4 bytes LE) y central (offset 24, 4 bytes LE)
+    # Parchear el tamano sin comprimir en la cabecera local (offset 22, 4 bytes LE) y central
+    # (offset 24, 4 bytes LE)
     for i in range(len(datos) - 22):
         if datos[i:i+4] == b"PK\x03\x04":  # local
             datos[i+22:i+26] = (10).to_bytes(4, "little")
@@ -203,7 +210,10 @@ def test_buscar_7zip_no_usa_directorio_actual(tmp_path: Path, monkeypatch: pytes
 def test_7z_falso_volumenes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from sietez_falso import instalar_7z
     instalar_7z(tmp_path, monkeypatch)
-    monkeypatch.setenv("FALSO_LISTADO", "Path = archivo.7z\nType = 7z\nMultivolume = +\n----------\n\nPath = a.txt\nFolder = -\nSize = 10\nAttributes = A\nEncrypted = -\n\n")
+    monkeypatch.setenv(
+        "FALSO_LISTADO",
+        "Path = archivo.7z\nType = 7z\nMultivolume = +\n----------\n\n"
+        "Path = a.txt\nFolder = -\nSize = 10\nAttributes = A\nEncrypted = -\n\n")
     monkeypatch.setenv("FALSO_CODIGO", "0")
     datos = b"7z\xbc\xaf\x27\x1c" + b"\x00" * 20
     res = _llamar(datos, "7z", tmp_path)
@@ -213,7 +223,10 @@ def test_7z_falso_volumenes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def test_7z_falso_cifrado_en_listado(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from sietez_falso import instalar_7z
     instalar_7z(tmp_path, monkeypatch)
-    monkeypatch.setenv("FALSO_LISTADO", "Path = archivo.7z\nType = 7z\n----------\n\nPath = a.txt\nFolder = -\nSize = 10\nAttributes = A\nEncrypted = +\n\n")
+    monkeypatch.setenv(
+        "FALSO_LISTADO",
+        "Path = archivo.7z\nType = 7z\n----------\n\n"
+        "Path = a.txt\nFolder = -\nSize = 10\nAttributes = A\nEncrypted = +\n\n")
     monkeypatch.setenv("FALSO_CODIGO", "0")
     datos = b"7z\xbc\xaf\x27\x1c" + b"\x00" * 20
     res = _llamar(datos, "7z", tmp_path)
@@ -223,7 +236,10 @@ def test_7z_falso_cifrado_en_listado(tmp_path: Path, monkeypatch: pytest.MonkeyP
 def test_7z_falso_ruta_insegura(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from sietez_falso import instalar_7z
     instalar_7z(tmp_path, monkeypatch)
-    monkeypatch.setenv("FALSO_LISTADO", "Path = archivo.7z\nType = 7z\n----------\n\nPath = ../x.txt\nFolder = -\nSize = 10\nAttributes = A\nEncrypted = -\n\n")
+    monkeypatch.setenv(
+        "FALSO_LISTADO",
+        "Path = archivo.7z\nType = 7z\n----------\n\n"
+        "Path = ../x.txt\nFolder = -\nSize = 10\nAttributes = A\nEncrypted = -\n\n")
     monkeypatch.setenv("FALSO_CODIGO", "0")
     datos = b"7z\xbc\xaf\x27\x1c" + b"\x00" * 20
     res = _llamar(datos, "7z", tmp_path)
@@ -240,7 +256,11 @@ def test_7z_falso_deja_enlace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     from sietez_falso import instalar_7z
     instalar_7z(tmp_path, monkeypatch)
-    monkeypatch.setenv("FALSO_LISTADO", "Path = archivo.7z\nType = 7z\n----------\n\nPath = a.txt\nFolder = -\nSize = 1\nAttributes = A\nEncrypted = -\n\nPath = b.txt\nFolder = -\nSize = 1\nAttributes = A\nEncrypted = -\n\n")
+    monkeypatch.setenv(
+        "FALSO_LISTADO",
+        "Path = archivo.7z\nType = 7z\n----------\n\n"
+        "Path = a.txt\nFolder = -\nSize = 1\nAttributes = A\nEncrypted = -\n\n"
+        "Path = b.txt\nFolder = -\nSize = 1\nAttributes = A\nEncrypted = -\n\n")
     monkeypatch.setenv("FALSO_CODIGO", "0")
     monkeypatch.setenv("FALSO_CREAR", '[["a.txt", "archivo"], ["b.txt", "enlace"]]')
     datos = b"7z\xbc\xaf\x27\x1c" + b"\x00" * 20
@@ -277,7 +297,9 @@ def test_7z_real_cifrado(tmp_path: Path):
     import subprocess
     import time
     inicio = time.monotonic()
-    subprocess.run([programa, "a", "-t7z", "-pclave", "-mhe=on", str(arch), str(txt)], check=True, capture_output=True)
+    subprocess.run(
+        [programa, "a", "-t7z", "-pclave", "-mhe=on", str(arch), str(txt)],
+        check=True, capture_output=True)
     datos = arch.read_bytes()
     res = _llamar(datos, "7z", tmp_path)
     assert res.aviso == "cifrado"
@@ -335,7 +357,8 @@ def test_7z_falso_sin_tamano_es_corrupto(tmp_path: Path, monkeypatch: pytest.Mon
     instalar_7z(tmp_path, monkeypatch)
     monkeypatch.setenv("FALSO_LISTADO", "Path = x.7z\nType = 7z\n\n----------\n"
                        "Path = a.txt\nFolder = -\nSize = \nAttributes = A\nEncrypted = -\n\n")
-    assert _llamar(b"7z\xbc\xaf\x27\x1c" + b"\x00" * 20, "7z", tmp_path).aviso == "comprimido_corrupto"
+    assert _llamar(
+        b"7z\xbc\xaf\x27\x1c" + b"\x00" * 20, "7z", tmp_path).aviso == "comprimido_corrupto"
 
 
 def test_7z_falso_enlace_a_carpeta(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -343,11 +366,13 @@ def test_7z_falso_enlace_a_carpeta(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     instalar_7z(tmp_path, monkeypatch)
     monkeypatch.setenv("FALSO_LISTADO", "Path = x.7z\nType = 7z\n\n----------\n"
                        "Path = sub\nFolder = +\nSize = 0\nAttributes = D\nSymbolic Link = /etc\n\n")
-    assert _llamar(b"7z\xbc\xaf\x27\x1c" + b"\x00" * 20, "7z", tmp_path).aviso == "enlace_en_comprimido"
+    assert _llamar(
+        b"7z\xbc\xaf\x27\x1c" + b"\x00" * 20, "7z", tmp_path).aviso == "enlace_en_comprimido"
 
 
 def test_7z_falso_carpeta_con_otras_mayusculas(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    # En Windows 7-Zip mete `dir/b.txt` en la carpeta `Dir/` ya creada: se entrega, no sale `no_extraido`.
+    # En Windows 7-Zip mete `dir/b.txt` en la carpeta `Dir/` ya creada: se entrega, no sale
+    # `no_extraido`.
     from sietez_falso import instalar_7z
     instalar_7z(tmp_path, monkeypatch)
     monkeypatch.setenv("FALSO_LISTADO", "Path = x.7z\nType = 7z\n\n----------\n"
@@ -391,7 +416,8 @@ def _tar_malo(tipo: str, modo: str = "w") -> bytes:
             info = tarfile.TarInfo("../x.txt")
         else:
             info = tarfile.TarInfo("m")
-            info.type = {"symlink": tarfile.SYMTYPE, "hardlink": tarfile.LNKTYPE, "fifo": tarfile.FIFOTYPE,
+            info.type = {"symlink": tarfile.SYMTYPE, "hardlink": tarfile.LNKTYPE,
+                         "fifo": tarfile.FIFOTYPE,
                          "chr": tarfile.CHRTYPE, "blk": tarfile.BLKTYPE}[tipo]
             info.linkname = "bueno.txt"
         if info.isreg():
@@ -417,7 +443,8 @@ def test_tar_se_extrae(tmp_path: Path, modo: str):
 
 
 @pytest.mark.parametrize("modo", ["w", "w:gz", "w:bz2"])
-@pytest.mark.parametrize("tipo_malo", ["symlink", "hardlink", "absoluta", "puntos", "fifo", "chr", "blk"])
+@pytest.mark.parametrize(
+    "tipo_malo", ["symlink", "hardlink", "absoluta", "puntos", "fifo", "chr", "blk"])
 def test_tar_peligroso_se_rechaza_entero(tmp_path: Path, tipo_malo: str, modo: str):
     tipo = {"w": "tar", "w:gz": "gz", "w:bz2": "bz2"}[modo]
     r = _llamar(_tar_malo(tipo_malo, modo), tipo, tmp_path)
@@ -467,7 +494,9 @@ def test_tar_truncado_es_corrupto(tmp_path: Path):
     datos = _tar({"a.txt": b"A" * 5000}, "w:gz")
     assert _llamar(datos[: len(datos) // 2], "gz", tmp_path).aviso == "comprimido_corrupto"
     assert not any((tmp_path / "dest").iterdir())
-    assert _llamar(_tar({"a.txt": b"A" * 5000})[:700], "tar", tmp_path / "otro").aviso == "comprimido_corrupto"
+    assert _llamar(
+        _tar({"a.txt": b"A" * 5000})[:700], "tar", tmp_path / "otro"
+    ).aviso == "comprimido_corrupto"
     assert not any((tmp_path / "otro" / "dest").iterdir())
 
 
@@ -521,7 +550,9 @@ def test_tar_gz_flujo_enorme_con_tamanos_pequenos(tmp_path: Path):
     miembro = tarfile.TarInfo("a.txt")
     tar = (largo.tobuf(tarfile.GNU_FORMAT, "utf-8", "surrogateescape") + b"a" * (n - 1) + b"\x00"
            + miembro.tobuf(tarfile.GNU_FORMAT, "utf-8", "surrogateescape") + b"\x00" * 1024)
-    r = _llamar(gzip.compress(tar), "gz", tmp_path, Limites(comprimido_bytes=2**20, comprimido_archivos=10))
+    r = _llamar(
+        gzip.compress(tar), "gz", tmp_path,
+        Limites(comprimido_bytes=2**20, comprimido_archivos=10))
     assert r.aviso == "comprimido_demasiado_grande"
     assert not any((tmp_path / "dest").iterdir())
 
@@ -536,7 +567,8 @@ def test_tar_gz_plazo_vencido(tmp_path: Path):
 
 def test_gz_de_un_archivo(tmp_path: Path):
     import gzip
-    r = extraer(gzip.compress(b"a,b\n1,2\n"), "gz", tmp_path / "d", tmp_path / "t", Limites(), _fin(),
+    r = extraer(
+        gzip.compress(b"a,b\n1,2\n"), "gz", tmp_path / "d", tmp_path / "t", Limites(), _fin(),
                 nombre="precios.csv.gz")
     assert r.archivos == ["precios.csv"]
     assert (tmp_path / "d" / "precios.csv").read_bytes() == b"a,b\n1,2\n"
@@ -544,14 +576,18 @@ def test_gz_de_un_archivo(tmp_path: Path):
 
 def test_bz2_de_un_archivo(tmp_path: Path):
     import bz2
-    r = extraer(bz2.compress(b"hola"), "bz2", tmp_path / "d", tmp_path / "t", Limites(), _fin(), nombre="n.txt.bz2")
+    r = extraer(
+        bz2.compress(b"hola"), "bz2", tmp_path / "d", tmp_path / "t", Limites(), _fin(),
+        nombre="n.txt.bz2")
     assert r.archivos == ["n.txt"]
 
 
 @pytest.mark.parametrize("nombre", ["", "..gz", "../x.gz", "a:b.gz", "con.gz", ".gz"])
 def test_gz_nombre_inseguro_cae_a_contenido(tmp_path: Path, nombre: str):
     import gzip
-    r = extraer(gzip.compress(b"hola"), "gz", tmp_path / "d", tmp_path / "t", Limites(), _fin(), nombre=nombre)
+    r = extraer(
+        gzip.compress(b"hola"), "gz", tmp_path / "d", tmp_path / "t", Limites(), _fin(),
+        nombre=nombre)
     assert r.aviso is None and r.archivos == ["contenido"]
 
 
@@ -564,7 +600,9 @@ def test_gz_vacio_da_contenido_vacio(tmp_path: Path):
 def test_gz_bomba(tmp_path: Path):
     import gzip
     datos = gzip.compress(b"\x00" * (3 * 2**20))
-    r = extraer(datos, "gz", tmp_path / "d", tmp_path / "t", Limites(comprimido_bytes=2**20), _fin(), nombre="x.gz")
+    r = extraer(
+        datos, "gz", tmp_path / "d", tmp_path / "t", Limites(comprimido_bytes=2**20), _fin(),
+        nombre="x.gz")
     assert r.aviso == "comprimido_demasiado_grande"
     assert not any((tmp_path / "d").iterdir())
 
@@ -579,7 +617,9 @@ def test_gz_corrupto(tmp_path: Path):
 def test_gz_plazo_vencido_en_un_archivo(tmp_path: Path):
     import gzip
     import time
-    r = extraer(gzip.compress(b"hola"), "gz", tmp_path / "d", tmp_path / "t", Limites(), time.monotonic() - 1)
+    r = extraer(
+        gzip.compress(b"hola"), "gz", tmp_path / "d", tmp_path / "t", Limites(),
+        time.monotonic() - 1)
     assert r.aviso == "tiempo"
 
 
@@ -590,7 +630,8 @@ def test_bz2_tar_y_convertir_dice_es_comprimido():
     assert "extension_no_coincide" not in r.avisos
 
 
-@pytest.mark.parametrize(("nombre", "modo"), [("a.tar.gz", "w:gz"), ("a.tgz", "w:gz"), ("a.tbz2", "w:bz2"),
+@pytest.mark.parametrize(("nombre", "modo"), [("a.tar.gz", "w:gz"), ("a.tgz", "w:gz"),
+                                              ("a.tbz2", "w:bz2"),
                                               ("a.tar", "w"), ("a.gz", "w:gz")])
 def test_extension_de_tar_coincide(nombre: str, modo: str):
     from docintake import convertir
@@ -940,13 +981,15 @@ def _parchear_mkdir_solo_nombre(monkeypatch, nombre_fallo):
 
 def test_extraer_mkdir_dest_falla_es_sin_espacio_temporal(tmp_path, monkeypatch):
     _parchear_mkdir_solo_nombre(monkeypatch, "dest")
-    res = extraer(_zip([("a.txt", b"A")]), "zip", tmp_path / "dest", tmp_path / "trabajo", Limites(), _fin())
+    res = extraer(
+        _zip([("a.txt", b"A")]), "zip", tmp_path / "dest", tmp_path / "trabajo", Limites(), _fin())
     assert res.aviso == "sin_espacio_temporal"
 
 
 def test_extraer_mkdir_trabajo_falla_es_sin_espacio_temporal(tmp_path, monkeypatch):
     _parchear_mkdir_solo_nombre(monkeypatch, "trabajo")
-    res = extraer(_zip([("a.txt", b"A")]), "zip", tmp_path / "dest", tmp_path / "trabajo", Limites(), _fin())
+    res = extraer(
+        _zip([("a.txt", b"A")]), "zip", tmp_path / "dest", tmp_path / "trabajo", Limites(), _fin())
     assert res.aviso == "sin_espacio_temporal"
 
 

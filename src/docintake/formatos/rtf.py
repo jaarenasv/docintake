@@ -175,9 +175,12 @@ def convertir_rtf(datos: bytes, contexto: Contexto) -> Conversion:
     if imagenes and not hay_texto:
         return Conversion(estado="requiere_ocr", tramos=[], avisos=avisos, paginas=None, hojas=None)
     if not texto:
-        return Conversion(estado="no_soportado", tramos=[], avisos=["sin_texto"], paginas=None, hojas=None)
+        return Conversion(
+            estado="no_soportado", tramos=[], avisos=["sin_texto"], paginas=None, hojas=None)
     estado = "parcial" if imagenes else "ok"
-    return Conversion(estado=estado, tramos=[Tramo("seccion:1", texto)], avisos=avisos, paginas=None, hojas=None)
+    return Conversion(
+        estado=estado, tramos=[Tramo("seccion:1", texto)], avisos=avisos, paginas=None,
+        hojas=None)
 
 
 registrar("rtf", convertir_rtf)

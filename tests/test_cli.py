@@ -1,5 +1,5 @@
-"""CLI `python -m docintake doctor`, ejecutada como subproceso con los binarios falsos como unico PATH
-(los reales de la maquina no se ven)."""
+"""CLI `python -m docintake doctor`, ejecutada como subproceso con los binarios falsos como unico
+PATH (los reales de la maquina no se ven)."""
 
 import io
 import json
@@ -27,7 +27,8 @@ def _correr(*args):
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     return subprocess.run(
         [sys.executable, "-m", "docintake", *args],
-        capture_output=True, text=True, encoding="utf-8", env=env, stdin=subprocess.DEVNULL, timeout=120,
+        capture_output=True, text=True, encoding="utf-8", env=env, stdin=subprocess.DEVNULL,
+        timeout=120,
     )  # fmt: skip
 
 
@@ -43,14 +44,16 @@ def test_doctor_ok_sale_0(bin_falso, monkeypatch):
     assert "[missing]" not in r.stdout
 
 
-@pytest.mark.skipif(GS_REAL_EN_PROGRAM_FILES, reason="el subproceso ve el Ghostscript real de ProgramFiles")
+@pytest.mark.skipif(
+    GS_REAL_EN_PROGRAM_FILES, reason="el subproceso ve el Ghostscript real de ProgramFiles")
 def test_doctor_falta_sale_1_y_muestra_comando(bin_falso):
     quitar_ghostscript(bin_falso)
     r = _correr("doctor")
     assert r.returncode == 1, r.stderr
     assert any(ln.startswith("[missing]") and "ghostscript" in ln for ln in r.stdout.splitlines())
     assert "To install:" in r.stdout
-    assert ("apt-get install" in r.stdout) or ("brew install" in r.stdout) or ("instalar-ocr.ps1" in r.stdout)
+    assert (("apt-get install" in r.stdout) or ("brew install" in r.stdout)
+            or ("instalar-ocr.ps1" in r.stdout))
 
 
 def test_doctor_osd_opcional_sale_2(bin_falso, monkeypatch):
@@ -87,7 +90,8 @@ def test_texto_windows_script_una_sola_vez(bin_falso):
     quitar_ghostscript(bin_falso)
     texto = _texto(diagnosticar_ocr(sistema="windows"))
     # Una vez la URL del script de esta version, una vez su ejecucion y una vez el clon.
-    url = f"https://raw.githubusercontent.com/jaarenasv/docintake/v{__version__}/scripts/instalar-ocr.ps1"
+    url = ("https://raw.githubusercontent.com/jaarenasv/docintake/"
+           f"v{__version__}/scripts/instalar-ocr.ps1")
     assert texto.count(url) == 1
     assert texto.count(r"-File .\instalar-ocr.ps1") == 1
     assert texto.count(r"-File scripts\instalar-ocr.ps1") == 1
@@ -197,7 +201,8 @@ def test_cli_consola_no_utf8(tmp_path):
     (origen / "报告.html").write_text(HTML, encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
     r = subprocess.run(
-        [sys.executable, "-m", "docintake", "convertir", str(origen), "--salida", str(tmp_path / "out")],
+        [sys.executable, "-m", "docintake", "convertir", str(origen), "--salida",
+         str(tmp_path / "out")],
         capture_output=True, env=env, stdin=subprocess.DEVNULL, timeout=120,
     )  # fmt: skip
     assert r.returncode == 0, r.stderr.decode("utf-8", "replace")

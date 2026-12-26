@@ -14,7 +14,8 @@ def test_tiempo_mata_tambien_a_los_nietos(tmp_path):
     """El plazo del padre vence: caen el hijo y su nieto (grupo POSIX o taskkill /T en Windows)."""
     pids = tmp_path / "pids.txt"
     r = ejecutar_aislado(
-        cp.dormir_con_nieto, b"", Contexto(Limites(), _extra={"pids": str(pids)}), segundos=5, memoria_bytes=None
+        cp.dormir_con_nieto, b"", Contexto(Limites(), _extra={"pids": str(pids)}), segundos=5,
+        memoria_bytes=None
     )
     assert r == Falla("tiempo")
     assert pids.exists(), "el hijo no llego a lanzar el nieto"
@@ -24,7 +25,8 @@ def test_tiempo_mata_tambien_a_los_nietos(tmp_path):
 
 
 def test_devuelve_lo_que_devuelve_fn():
-    r = ejecutar_aislado(cp.texto_como_tramo, b"hola", Contexto(Limites()), segundos=30, memoria_bytes=None)
+    r = ejecutar_aislado(
+        cp.texto_como_tramo, b"hola", Contexto(Limites()), segundos=30, memoria_bytes=None)
     assert r.estado == "ok" and r.tramos[0].texto == "hola"
 
 
@@ -51,14 +53,16 @@ def _correr_sin_guarda(tmp_path, fn: str, llamada: str, salida: str) -> tuple[fl
     script = tmp_path / "sin_guarda.py"
     script.write_text(SIN_GUARDA.format(fn=fn, llamada=llamada, salida=salida), encoding="utf-8")
     t = time.monotonic()
-    r = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=110, stdin=subprocess.DEVNULL, cwd=tmp_path)  # fmt: skip
+    r = subprocess.run([sys.executable, str(script)], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=110, stdin=subprocess.DEVNULL,
+                       cwd=tmp_path)  # fmt: skip
     return time.monotonic() - t, r.stdout, r.stderr
 
 
 def test_sin_guarda_falla_rapido(tmp_path):
     dura, out, err = _correr_sin_guarda(
-        tmp_path, "convertir", 'convertir(b"<html><body>x</body></html>", "a.html")', "r.estado, list(r.avisos)"
+        tmp_path, "convertir", 'convertir(b"<html><body>x</body></html>", "a.html")',
+        "r.estado, list(r.avisos)"
     )
     assert dura < 25, dura  # el hijo muere al arrancar: no se espera el plazo del saludo (30 s)
     assert 'if __name__ == "__main__":' in err
@@ -69,9 +73,11 @@ def test_sin_guarda_carpeta(tmp_path):
     origen = tmp_path / "origen"
     origen.mkdir()
     (origen / "a.html").write_text("<html><body>x</body></html>", encoding="utf-8")
-    llamada = f"convertir_carpeta(__import__('pathlib').Path({str(origen)!r}), __import__('pathlib').Path({str(tmp_path / 'destino')!r}))"
+    llamada = (f"convertir_carpeta(__import__('pathlib').Path({str(origen)!r}), "
+               f"__import__('pathlib').Path({str(tmp_path / 'destino')!r}))")
     dura, out, err = _correr_sin_guarda(
-        tmp_path, "convertir_carpeta", llamada, "sorted((e['estado'], e['avisos']) for e in r['archivos'].values())"
+        tmp_path, "convertir_carpeta", llamada,
+        "sorted((e['estado'], e['avisos']) for e in r['archivos'].values())"
     )
     assert dura < 60, dura
     assert 'if __name__ == "__main__":' in err

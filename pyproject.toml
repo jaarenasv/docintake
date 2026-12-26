@@ -61,3 +61,6 @@ pythonpath = ["src"]
 required-version = "==0.15.20"
 line-length = 100
 target-version = "py312"
+
+[tool.ruff.lint]
+extend-select = ["E501"]

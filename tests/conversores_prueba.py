@@ -17,12 +17,14 @@ def dormir_con_nieto(datos, contexto):
         f.write(f"{os.getpid()} {nieto.pid}")
     os.replace(ruta + ".tmp", ruta)
     time.sleep(60)
-    return Conversion(estado="ok", tramos=[Tramo("pagina:1", "x")], avisos=[], paginas=None, hojas=None)
+    return Conversion(
+        estado="ok", tramos=[Tramo("pagina:1", "x")], avisos=[], paginas=None, hojas=None)
 
 
 def dormir(datos, contexto):
     time.sleep(60)
-    return Conversion(estado="ok", tramos=[Tramo("pagina:1", "x")], avisos=[], paginas=None, hojas=None)
+    return Conversion(
+        estado="ok", tramos=[Tramo("pagina:1", "x")], avisos=[], paginas=None, hojas=None)
 
 
 def morir(datos, contexto):
@@ -30,7 +32,9 @@ def morir(datos, contexto):
 
 
 def texto_como_tramo(datos, contexto):
-    return Conversion(estado="ok", tramos=[Tramo("hoja:Datos", datos.decode("utf-8"))], avisos=[], paginas=None, hojas=("Datos",))
+    return Conversion(
+        estado="ok", tramos=[Tramo("hoja:Datos", datos.decode("utf-8"))], avisos=[],
+        paginas=None, hojas=("Datos",))
 
 
 def explotar(datos, contexto):
@@ -42,7 +46,8 @@ def llamado(datos, contexto):  # pragma: no cover - no debe correr
 
 
 def solo_espacios(datos, contexto):
-    return Conversion(estado="ok", tramos=[Tramo("pagina:1", "  \n")], avisos=[], paginas=1, hojas=None)
+    return Conversion(
+        estado="ok", tramos=[Tramo("pagina:1", "  \n")], avisos=[], paginas=1, hojas=None)
 
 
 def dormir_con_trabajo(datos, contexto):
