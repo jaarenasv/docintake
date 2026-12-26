@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.4.1 - 2026-12-25
+
+### Added
+
+- The MCP tools `convertir_carpeta` and `convertir_comprimido` report progress with MCP progress
+  notifications (how many files out of how many, without names) when the client requests it.
+
+### Fixed
+
+- Ctrl+C in the MCP server exits with code 130 and no traceback, also with stdin open.
+- The missing optional dependency warning only appears when what is missing is the `mcp` package
+  itself; another import error propagates.
+- In the MCP server, library warnings no longer go through `logging`'s last-resort handler.
+- A write failure when extracting from a compressed archive (disk full, no permission, read-only,
+  quota) is reported as `sin_espacio_temporal` instead of as a corrupt archive. This applies to
+  zip, tar, gzip and bzip2 (and to copying volumes of a split archive), not to 7z or rar.
+- A tar cut inside a header, or with garbage before the end marker, is rejected as
+  `comprimido_corrupto`.
+- RTF text no longer includes the binary data of `\binN` or of `\pict` images, and scanning large
+  files is much faster.
+- Nested ODT notes come out in order.
+- The ODT table size cap counts what is actually output, without splitting rows (not splitting
+  rows also applies to ODS).
+- CLI progress no longer cancels the run if stderr fails.
+
+### Changed
+
+- `sin_espacio_temporal` now also covers writing what was extracted. This applies to zip, tar,
+  gzip and bzip2 (and to copying volumes of a split archive), not to 7z or rar.
+- MCP tool descriptions are now in English.
+- The development dependency `ruff` is pinned to `==0.15.20`.
+
 ## 0.4.0 - 2026-12-25
 
 ### Added

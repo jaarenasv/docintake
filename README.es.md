@@ -69,7 +69,7 @@ ejecútelo. No encadene una descarga directamente a un intérprete de comandos.
 Linux y macOS:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.sh
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.1/scripts/instalar-ocr.sh
 bash instalar-ocr.sh
 ```
 
@@ -77,7 +77,7 @@ Windows (PowerShell):
 
 ```
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.0/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.1/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
@@ -549,8 +549,8 @@ Si el Markdown de `convertir` pasa de 200 000 caracteres, se corta a ese largo (
 y se agrega el aviso `respuesta_truncada`. El `estado` no cambia, así que hay que mirar `avisos`.
 
 Códigos de salida al arrancar: 64 si el uso es incorrecto o las carpetas no son válidas; 1 si falta
-el extra (imprime
-`python -m docintake: error: the MCP server needs the extra: pip install "docintake[mcp]"`).
+el extra, e imprime:
+`python -m docintake: error: the MCP server needs the extra: pip install "docintake[mcp]"`.
 
 Ejemplo de configuración de un cliente MCP (`python` debe ser el intérprete donde se instaló el
 extra):
