@@ -229,6 +229,8 @@ def test_imagenes_ocr_cero_apaga(falsos, monkeypatch):
 
 
 def test_plazo_deja_parcial_e_incompleto(monkeypatch):
+    # En proceso: el tope del proceso hijo no corre aqui. Lo cubren
+    # test_incrustadas.py::test_plazo_correo (imagenes lentas) y test_aislamiento.py::test_tiempo.
     # Reloj falso: el primer lote de OCR agota el plazo, sin depender de la carga de la maquina.
     reloj = {"valor": 0.0}
     monkeypatch.setattr(

@@ -703,7 +703,7 @@ def test_falla_de_salida_cifrado_partes_iguales(tmp_path: Path):
     assert str(falla) == "cifrado"
 
 
-# --- Pruebas nuevas: fallos de escritura y tar cortado ---
+# --- Fallos de escritura y tar cortado ---
 
 def _monkeypatch_escritura(monkeypatch, tmp_path, error_en_close=False):
     """Parchea builtins.open para que falle solo bajo tmp_path/"dest"."""
@@ -943,7 +943,7 @@ def test_disco_lleno_es_sin_espacio(tmp_path, monkeypatch, error_en_close, tipo)
     assert res.aviso == "sin_espacio_temporal"
 
 
-# --- Pruebas nuevas: fin de tar y fallos de escritura ---
+# --- Fin de tar y fallos de escritura ---
 
 @pytest.mark.parametrize("tipo", ["tar", "gz", "bz2"])
 def test_tar_segundo_bloque_fuera_del_registro_es_corrupto(tmp_path, tipo):
