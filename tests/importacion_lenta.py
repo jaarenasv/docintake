@@ -1,5 +1,4 @@
-"""Modulo que tarda en importarse: el hijo (spawn) lo importa al deserializar `fn`, antes de
-saludar."""
+"""Modulo lento al importar: el hijo (spawn) lo importa al deserializar `fn`, antes de saludar."""
 
 import time
 

@@ -1,5 +1,6 @@
-"""Diagnostico del OCR con binarios falsos (tesseract, ocrmypdf y Ghostscript generados aqui). El
-PATH queda solo con los falsos y `ProgramFiles` apunta a una carpeta vacia: un Tesseract o un
+"""Diagnostico del OCR con binarios falsos (tesseract, ocrmypdf y Ghostscript generados aqui).
+
+El PATH queda solo con los falsos y `ProgramFiles` apunta a una carpeta vacia: un Tesseract o un
 Ghostscript reales instalados en la maquina no cambian el resultado."""
 
 import json

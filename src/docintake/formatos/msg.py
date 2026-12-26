@@ -66,8 +66,7 @@ class _Lector:
         self._fijas: dict[int, bytes] | None = None
 
     def leer(self, ruta: list[str]) -> bytes | None:
-        """Bytes del stream, None si no existe o no se puede leer; `_Tope` si pasa del
-        presupuesto."""
+        """Bytes del stream, None si no existe o no se lee; `_Tope` si pasa del presupuesto."""
         try:
             if not self.ole.exists(ruta) or self.ole.get_type(ruta) != olefile.STGTY_STREAM:
                 return None

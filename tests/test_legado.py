@@ -1,5 +1,4 @@
-"""`.doc`, `.xls` y `.ppt` (contenedor OLE) a traves de LibreOffice, con un `soffice` falso y, si
-esta instalado, con el real."""
+"""`.doc`, `.xls` y `.ppt` (OLE) via LibreOffice: con un `soffice` falso y, si esta, con el real."""
 
 import io
 import json

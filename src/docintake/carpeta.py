@@ -1,5 +1,4 @@
-"""`convertir_carpeta` y `convertir_comprimido`: convierten un arbol de documentos a Markdown, de
-forma idempotente.
+"""`convertir_carpeta` y `convertir_comprimido`: arboles de documentos a Markdown, idempotente.
 
 Manifiesto (`destino/manifiesto.json`, UTF-8, claves ordenadas, escritura atomica):
 `{"version": <version_docintake>, "limites": {campo: valor},
@@ -75,8 +74,7 @@ def _corto(texto: str) -> str:
 
 
 def _componente(parte: str, ruta: str, es_archivo: bool) -> str:
-    """Un componente seguro. Si hubo que cambiarlo o acortarlo, lleva el sha-256 corto de la
-    ruta."""
+    """Un componente seguro; si se cambio o acorto, lleva el sha-256 corto de la ruta."""
     limpio = _sanear(parte)
     ext = os.path.splitext(limpio)[1] if es_archivo else ""
     if len(ext) > 10:
@@ -94,8 +92,7 @@ def _componente(parte: str, ruta: str, es_archivo: bool) -> str:
 
 
 def _ruta_md(rel: str, archivos: set[str], dirs: set[str]) -> str:
-    """Nombre de salida unico: ningun archivo comparte nombre con otro archivo ni con un
-    directorio."""
+    """Nombre de salida unico: no choca con ningun otro archivo ni directorio."""
     partes = rel.split("/")
     comp = [
         _componente(p, "/".join(partes[: i + 1]), i == len(partes) - 1)
@@ -298,8 +295,7 @@ def _dentro(destino: Path, origen: Path, md: Any) -> Path | None:
 
 
 def _es_expandido(e: dict[str, Any]) -> bool:
-    """True si la entrada es un comprimido expandido reutilizable (ok, sin md, aviso
-    comprimido_expandido)."""
+    """True si es un comprimido expandido reutilizable (ok, sin md, aviso comprimido_expandido)."""
     return (
         isinstance(e, dict)
         and e.get("estado") == "ok"
@@ -311,11 +307,12 @@ def _es_expandido(e: dict[str, Any]) -> bool:
 def _resultado_final(
     e: dict[str, Any], md: str, destino: Path, origen: Path, *, reintentar_rechazos: bool = False
 ) -> bool:
-    """El resultado previo se puede reutilizar: ok/parcial con su .md presente, o un estado final
-    sin .md.
-    No son finales y se reintentan: una escritura fallida, lo que dependia de un programa que
-    faltaba (LibreOffice, OCR), los fallos pasajeros del entorno (arranque, directorio temporal) y,
-    con `reintentar_rechazos` (cambiaron los limites), cualquier `rechazado`."""
+    """El resultado previo se puede reutilizar.
+
+    Lo son ok/parcial con su .md presente y los estados finales sin .md. No son finales y se
+    reintentan: una escritura fallida, lo que dependia de un programa que faltaba (LibreOffice,
+    OCR), los fallos pasajeros del entorno (arranque, directorio temporal) y, con
+    `reintentar_rechazos` (cambiaron los limites), cualquier `rechazado`."""
     if not isinstance(e["avisos"], list) or not isinstance(e["estado"], str):
         return False
     if reintentar_rechazos and e["estado"] == "rechazado":
@@ -352,8 +349,7 @@ def _escribir_atomico(ruta: Path, contenido: str) -> None:
 
 
 def _escribir_md(destino: Path, origen: Path, md: str, contenido: str) -> bool:
-    """Escribe `destino/md` solo si queda dentro de destino y fuera de origen (tambien via
-    enlaces)."""
+    """Escribe `destino/md` solo si, aun via enlaces, queda en destino y fuera de origen."""
     if _dentro(destino, origen, md) is None:
         return False
     try:
@@ -500,8 +496,7 @@ class _Corrida:
         self.total = 0
 
     def _internas(self, clave: str) -> dict[str, dict] | None:
-        """Devuelve las entradas internas de un comprimido expandido previo si todas son
-        reutilizables; si no, None."""
+        """Entradas internas de un expandido previo si todas son reutilizables; si no, None."""
         prefijo = clave + "/"
         internas: dict[str, dict] = {}
         for k, e in self.previos.items():
@@ -784,8 +779,9 @@ class _Corrida:
 def _preparar(
     procesos: int, reciclar_cada: int, destino: Path
 ) -> tuple[Path, dict[str, Any], bool, Any, str | None]:
-    """Validaciones comunes; devuelve (destino resuelto, manifiesto previo, misma version, limites
-    previos, modo previo)."""
+    """Validaciones comunes de una corrida.
+
+    Devuelve (destino resuelto, manifiesto previo, misma version, limites previos, modo previo)."""
     from docintake import __version__
     from docintake.aislamiento import verificar_guarda
 
@@ -799,10 +795,11 @@ def _preparar(
 
 
 def _base_temporal(origen_r: Path, destino_r: Path) -> Path | None:
-    """`destino_r` si el temporal del sistema es `origen_r` o esta dentro: alli no se puede extraer
-    (se escribiria en origen y el recorrido veria lo extraido). Si no, None (el temporal del
-    sistema). `convertir_carpeta` crea en `destino_r` una carpeta `.docintake-tmp-*` nueva y solo
-    borra esa."""
+    """`destino_r` si el temporal del sistema es `origen_r` o esta dentro de el; si no, None.
+
+    Alli no se puede extraer: se escribiria en origen y el recorrido veria lo extraido. None es el
+    temporal del sistema. `convertir_carpeta` crea en `destino_r` una carpeta `.docintake-tmp-*`
+    nueva y solo borra esa."""
     sistema = Path(tempfile.gettempdir()).resolve()
     if sistema == origen_r or sistema.is_relative_to(origen_r):
         return destino_r
@@ -810,8 +807,7 @@ def _base_temporal(origen_r: Path, destino_r: Path) -> Path | None:
 
 
 def _mismos(previos_lim: Any, limites: Limites) -> bool:
-    """True si el manifiesto previo trae exactamente los mismos limites (algo raro cuenta como
-    cambio)."""
+    """True si el manifiesto previo trae exactamente estos limites (algo raro es un cambio)."""
     return isinstance(previos_lim, dict) and previos_lim == asdict(limites)
 
 
@@ -825,8 +821,9 @@ def convertir_carpeta(
     metadatos: Modo = "basicos",
     progreso: Callable[[int, int], None] | None = None,
 ) -> Manifiesto:
-    """Convierte cada archivo de `origen` a `destino/<ruta>.md` y devuelve el manifiesto. Los
-    comprimidos que encuentra se expanden (ver el docstring del modulo).
+    """Convierte cada archivo de `origen` a `destino/<ruta>.md` y devuelve el manifiesto.
+
+    Los comprimidos que encuentra se expanden (ver el docstring del modulo).
 
     `progreso` (si no es None) es invocable con `(hechos, total)`: una vez al conocer los
     trabajos nuevos (total sube) y una por trabajo terminado (hechos sube en 1), siempre desde el
@@ -836,8 +833,8 @@ def convertir_carpeta(
 
     Usa procesos `spawn`, que vuelven a importar el script principal: el script que llama necesita
     la guarda `if __name__ == "__main__":`. Sin ella, el hijo lanza RuntimeError con ese mensaje
-    (sale por stderr) al reimportar el script y cada archivo sale `rechazado` + `arranque_fallido`
-    en el acto."""
+    (sale por stderr) al reimportar el script y cada archivo sale
+    `rechazado` + `arranque_fallido` en el acto."""
     validar_modo(metadatos)
     if progreso is not None and not callable(progreso):
         raise TypeError("progreso debe ser invocable o None")
@@ -879,11 +876,12 @@ def convertir_comprimido(
     metadatos: Modo = "basicos",
     progreso: Callable[[int, int], None] | None = None,
 ) -> Manifiesto:
-    """Expande un `.zip`, `.rar`, `.7z`, `.tar`, `.gz` o `.bz2` en una carpeta temporal privada y
-    convierte su contenido como `convertir_carpeta`: mismo manifiesto, con las rutas internas del
-    comprimido como claves. Si el comprimido no se puede abrir, el manifiesto trae una sola entrada
-    (su nombre) con el estado y el aviso. Lanza ValueError si `origen` no es un comprimido. Necesita
-    la misma guarda `__main__`.
+    """Expande un comprimido en una carpeta temporal privada y convierte su contenido.
+
+    Admite `.zip`, `.rar`, `.7z`, `.tar`, `.gz` y `.bz2`. Como `convertir_carpeta`: mismo
+    manifiesto, con las rutas internas del comprimido como claves. Si el comprimido no se puede
+    abrir, el manifiesto trae una sola entrada (su nombre) con el estado y el aviso. Lanza
+    ValueError si `origen` no es un comprimido. Necesita la misma guarda `__main__`.
 
     `progreso` (si no es None) es invocable con `(hechos, total)`: una vez al conocer los
     trabajos nuevos (total sube) y una por trabajo terminado (hechos sube en 1), siempre desde el

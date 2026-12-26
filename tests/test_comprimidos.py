@@ -371,8 +371,8 @@ def test_7z_falso_enlace_a_carpeta(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
 
 def test_7z_falso_carpeta_con_otras_mayusculas(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    # En Windows 7-Zip mete `dir/b.txt` en la carpeta `Dir/` ya creada: se entrega, no sale
-    # `no_extraido`.
+    # En Windows 7-Zip mete `dir/b.txt` en la carpeta `Dir/` ya creada:
+    # se entrega, no sale `no_extraido`.
     from sietez_falso import instalar_7z
     instalar_7z(tmp_path, monkeypatch)
     monkeypatch.setenv("FALSO_LISTADO", "Path = x.7z\nType = 7z\n\n----------\n"

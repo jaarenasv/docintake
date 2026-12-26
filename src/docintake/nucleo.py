@@ -84,14 +84,15 @@ def convertir(
     contrasena: str | None = None,
     metadatos: Modo = "basicos",
 ) -> Resultado:
-    """Convierte un documento a Markdown con procedencia. Los problemas del documento salen
-    como `estado`; solo el mal uso de los argumentos lanza excepcion.
+    """Convierte un documento a Markdown con procedencia.
+
+    Los problemas del documento salen como `estado`; solo el mal uso de argumentos lanza excepcion.
 
     Cada conversion corre en un proceso hijo iniciado con `spawn` en todos los sistemas, que vuelve
     a importar el script principal: el script que llama necesita la guarda
-    `if __name__ == "__main__":`. Sin ella, el hijo lanza RuntimeError con ese mensaje (sale por
-    stderr) al reimportar el script y cada archivo sale `rechazado` + `arranque_fallido` en el
-    acto."""
+    `if __name__ == "__main__":`. Sin ella, el hijo lanza RuntimeError con ese mensaje
+    (sale por stderr) al reimportar el script y cada archivo sale
+    `rechazado` + `arranque_fallido` en el acto."""
     verificar_guarda()
     if not isinstance(nombre, str):
         raise TypeError("nombre debe ser str")

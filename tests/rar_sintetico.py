@@ -51,8 +51,8 @@ def crear_rar5(nombre: str, datos: bytes) -> bytes:
     # File header (type=2)
     # header flags: 0x0002 = data area present
     # file flags: 0x0004 = CRC32 present
-    # unpacked size, attributes=0x20 (archive), CRC32, compression info (vint=0), host OS (vint=0),
-    # name
+    # unpacked size, attributes=0x20 (archive), CRC32,
+    # compression info (vint=0), host OS (vint=0), name
     file_flags = _vint(0x0004)
     unpacked = _vint(len(datos))
     attrs = _vint(0x20)

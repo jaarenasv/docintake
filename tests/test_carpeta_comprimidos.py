@@ -344,8 +344,8 @@ def test_docx_grande_respeta_archivo_bytes(tmp_path):
 
 
 def test_anidados_comparten_el_tope_del_comprimido_de_arriba(tmp_path):
-    # z1 trae 600 bytes propios y z2.zip, que trae otros 600: con un tope de 1000 el anidado ya no
-    # cabe.
+    # z1 trae 600 bytes propios y z2.zip, que trae otros 600:
+    # con un tope de 1000 el anidado ya no cabe.
     from docintake import Limites
     z2 = _zip({"b.csv": b"x,y\n" + b"1,2\n" * 150})
     z1 = _zip({"a.csv": b"x,y\n" + b"1,2\n" * 150, "z2.zip": z2})

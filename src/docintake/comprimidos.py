@@ -56,10 +56,11 @@ class _Falla(Exception):
 
 
 def buscar_7zip() -> str | None:
-    """Busca 7-Zip: `DOCINTAKE_7Z` (vacia = ninguno); en Windows `NanaZipC` en el PATH y
-    `7-Zip\\7z.exe` en Program Files; despues `7zz` y `7z` en el PATH. Una `DOCINTAKE_7Z` que no es
-    ruta absoluta se ignora (como si no hubiera 7-Zip): no se resuelve contra el directorio
-    actual."""
+    """Ruta de 7-Zip, o None si no hay.
+
+    Busca `DOCINTAKE_7Z` (vacia = ninguno); en Windows `NanaZipC` en el PATH y `7-Zip\\7z.exe` en
+    Program Files; despues `7zz` y `7z` en el PATH. Una `DOCINTAKE_7Z` que no es ruta absoluta se
+    ignora (como si no hubiera 7-Zip): no se resuelve contra el directorio actual."""
     elegido = os.environ.get("DOCINTAKE_7Z")
     if elegido is not None:
         return elegido if elegido and os.path.isabs(elegido) else None
@@ -106,9 +107,10 @@ _RESERVADOS = frozenset(
 
 
 def _es_reservado(parte: str) -> bool:
-    """Nombre de dispositivo de Windows (`NUL`, `com1.txt`, `Aux .pdf`): escribirlo va al
-    dispositivo.
-    Se rechaza en todos los sistemas para que un comprimido de el mismo resultado en todos."""
+    """Nombre de dispositivo de Windows (`NUL`, `com1.txt`, `Aux .pdf`).
+
+    Escribirlo va al dispositivo. Se rechaza en todos los sistemas para que un comprimido de el
+    mismo resultado en todos."""
     return parte.split(".", 1)[0].rstrip(" .").casefold() in _RESERVADOS
 
 
@@ -153,10 +155,11 @@ def _plazo(fin: float) -> None:
 
 def extraer(datos: bytes, tipo: str, destino: Path, trabajo: Path, limites: Limites, fin: float,
             nombre: str = "contenido") -> Extraccion:
-    """Extrae `datos` (tipo "zip", "rar", "7z", "tar", "gz" o "bz2") en `destino`. `trabajo` es una
-    carpeta privada para el comprimido de entrada; `fin` es un plazo absoluto de `time.monotonic()`;
-    `nombre` es el del comprimido: da nombre al archivo unico de un `.gz`/`.bz2` que no es un
-    tar."""
+    """Extrae `datos` (tipo "zip", "rar", "7z", "tar", "gz" o "bz2") en `destino`.
+
+    `trabajo` es una carpeta privada para el comprimido de entrada; `fin` es un plazo absoluto de
+    `time.monotonic()`; `nombre` es el del comprimido: da nombre al archivo unico de un
+    `.gz`/`.bz2` que no es un tar."""
     try:
         destino.mkdir(parents=True, exist_ok=True)
         trabajo.mkdir(parents=True, exist_ok=True)
@@ -244,8 +247,8 @@ def _extraer_zip_abierto(z: zipfile.ZipFile, destino: Path, limites: Limites,
     escritas: list[str] = []
     for info, ruta in validas:
         salida = destino / ruta
-        # un nombre que este sistema no admite (`?` en Windows, choque archivo/carpeta) no tumba el
-        # resto
+        # un nombre que este sistema no admite (`?` en Windows, choque archivo/carpeta)
+        # no tumba el resto
         try:
             salida.parent.mkdir(parents=True, exist_ok=True)
             f = open(salida, "xb")
@@ -275,12 +278,12 @@ def _extraer_zip_abierto(z: zipfile.ZipFile, destino: Path, limites: Limites,
 
 
 class _Lector:
-    """Envuelve el flujo ya descomprimido de un tar y lo acota: cuenta los bytes que `tarfile`
-    consume (tambien los que salta) y vigila el plazo. Un tar comprimido con cabeceras que declaran
-    poco pero
-    con un flujo enorme, o con millones de miembros diminutos, se corta aqui y no al final.
-    Guarda una cola con los ultimos bytes entregados para poder volver a leer desde una posicion
-    ya consumida sin abrir el flujo otra vez."""
+    """Envuelve el flujo ya descomprimido de un tar y lo acota.
+
+    Cuenta los bytes que `tarfile` consume (tambien los que salta) y vigila el plazo. Un tar
+    comprimido con cabeceras que declaran poco pero con un flujo enorme, o con millones de
+    miembros diminutos, se corta aqui y no al final. Guarda una cola con los ultimos bytes
+    entregados para volver a leer desde una posicion ya consumida sin abrir el flujo de nuevo."""
 
     def __init__(self, base: io.BufferedIOBase | io.BytesIO, tope: int, fin: float) -> None:
         self._base = base
@@ -431,9 +434,9 @@ def _copiar_tar(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: f
 
 
 def _nombre_unico(nombre: str) -> str:
-    """Nombre del archivo de un `.gz`/`.bz2` simple: el del comprimido sin su ultimo sufijo. Si
-    queda
-    vacio, oculto o inseguro, `contenido`."""
+    """Nombre del archivo de un `.gz`/`.bz2` simple: el comprimido sin su ultimo sufijo.
+
+    Si queda vacio, oculto o inseguro, `contenido`."""
     base = os.path.splitext(nombre)[0] if nombre else ""
     ruta = _ruta_segura(base) if base else None
     if ruta is None or "/" in ruta or ruta.startswith("."):
@@ -443,8 +446,7 @@ def _nombre_unico(nombre: str) -> str:
 
 def _extraer_comprimido_simple(datos: bytes, tipo: str, destino: Path, limites: Limites, fin: float,
                                nombre: str) -> tuple[list[str], dict[str, str]]:
-    """`.gz`/`.bz2`: si lo descomprimido empieza como tar se expande como tar; si no, es un archivo
-    unico."""
+    """`.gz`/`.bz2`: se expande como tar si lo descomprimido lo es; si no, es un archivo unico."""
     try:
         with _abrir_base(datos, tipo) as lector:
             cabecera = lector.read(512)

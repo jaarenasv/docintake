@@ -28,10 +28,11 @@ MENSAJE_GUARDA = (
 
 
 def verificar_guarda() -> None:
-    """Lanza RuntimeError si se llama mientras un hijo `spawn` reimporta el script principal: el
-    script no tiene la guarda `if __name__ == "__main__":` y, sin ella, cada conversion se colgaria
-    hasta el tope de tiempo. Es el mismo indicador que usa `multiprocessing` para su propio
-    aviso."""
+    """Lanza RuntimeError si un hijo `spawn` esta reimportando el script principal.
+
+    Pasa cuando el script no tiene la guarda `if __name__ == "__main__":`; sin ella, cada
+    conversion se colgaria hasta el tope de tiempo. Es el mismo indicador que usa
+    `multiprocessing` para su propio aviso."""
     if getattr(mp.current_process(), "_inheriting", False):
         raise RuntimeError(MENSAJE_GUARDA)
 

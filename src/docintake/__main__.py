@@ -1,6 +1,7 @@
-"""`python -m docintake doctor [--json]`: diagnostico del OCR y ademas informa LibreOffice y 7-Zip,
-que no cambian el codigo de salida. Codigo de salida de `doctor` = `Diagnostico.codigo` (0 ok,
-1 falta algo obligatorio, 2 solo falta osd); uso incorrecto = 64.
+"""`python -m docintake doctor [--json]`: diagnostico del OCR, e informa LibreOffice y 7-Zip.
+
+LibreOffice y 7-Zip no cambian el codigo de salida. Codigo de salida de `doctor` =
+`Diagnostico.codigo` (0 ok, 1 falta algo obligatorio, 2 solo falta osd); uso incorrecto = 64.
 
 `python -m docintake convertir <archivo|carpeta|comprimido> --salida <dir> [--json] [--silencioso]`:
 una linea por archivo con estado, ruta y avisos. Sale con 0 si todo quedo `ok` o `parcial`, 1 si no,
@@ -66,8 +67,8 @@ def _texto(d: Diagnostico) -> str:
     lineas = [f"{_ETIQUETA[c.estado]:<10} {c.nombre:<{ancho}}  {c.detalle}" for c in d.componentes]
     comandos = list(dict.fromkeys(c.comando for c in d.componentes if c.comando))
     if comandos:
-        # En Windows cada comando es "<script>  (or manually: <manual>)": el script se muestra una
-        # vez.
+        # En Windows cada comando es "<script>  (or manually: <manual>)":
+        # el script se muestra una sola vez.
         manuales: list[str] = []
         sueltos: list[str] = []
         for cmd in comandos:
@@ -150,8 +151,7 @@ def _escribir(ruta: Path, texto: str) -> None:
 
 
 def _mostrar_manifiesto(manifiesto: dict, como_json: bool) -> int:
-    """Imprime el manifiesto (JSON o lineas) y devuelve el codigo de salida (0 si todo
-    ok/parcial)."""
+    """Imprime el manifiesto (JSON o lineas) y devuelve el codigo (0 si todo ok/parcial)."""
     archivos = manifiesto["archivos"]
     if como_json:
         print(_json(manifiesto, ordenar=True))
@@ -163,9 +163,10 @@ def _mostrar_manifiesto(manifiesto: dict, como_json: bool) -> int:
 
 
 def _es_comprimido(ruta: Path) -> bool:
-    """zip, rar, 7z, tar, gz o bz2. Un .docx tambien empieza con PK: si la firma coincide se mira
-    el archivo entero (hasta el tope de comprimidos; uno mas grande lo rechaza
-    `convertir_comprimido`)."""
+    """zip, rar, 7z, tar, gz o bz2, segun la firma y el contenido.
+
+    Un .docx tambien empieza con PK: si la firma coincide se mira el archivo entero (hasta el tope
+    de comprimidos; uno mas grande lo rechaza `convertir_comprimido`)."""
     with ruta.open("rb") as f:
         cabecera = f.read(512)
         if not es_comprimido_por_firma(cabecera):

@@ -26,10 +26,10 @@ DESTINO = {
 
 
 def _en_path(nombre: str) -> str | None:
-    """Busca `nombre` solo en las carpetas absolutas del PATH. No usa `shutil.which`: en Windows
-    mira
-    antes el directorio actual, y un `soffice.bat` dejado en una carpeta descargada correria al
-    convertir un `.doc`. En Windows solo cuenta un `.exe`."""
+    """Busca `nombre` solo en las carpetas absolutas del PATH.
+
+    No usa `shutil.which`: en Windows mira antes el directorio actual, y un `soffice.bat` dejado en
+    una carpeta descargada correria al convertir un `.doc`. En Windows solo cuenta un `.exe`."""
     sufijo = ".exe" if os.name == "nt" else ""
     for carpeta in os.environ.get("PATH", "").split(os.pathsep):
         if not carpeta or not os.path.isabs(carpeta):
@@ -73,8 +73,7 @@ _SEGURIDAD = {
 
 
 def perfil_seguro(perfil: Path) -> None:
-    """Siembra el perfil privado de LibreOffice con la configuracion de seguridad antes de
-    arrancarlo."""
+    """Siembra la configuracion de seguridad en el perfil privado antes de arrancar LibreOffice."""
     usuario = perfil / "user"
     usuario.mkdir(parents=True, exist_ok=True)
     props = "".join(

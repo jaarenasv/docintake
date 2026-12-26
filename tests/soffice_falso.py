@@ -1,5 +1,4 @@
-"""LibreOffice (`soffice`) falso para probar el conversor de formatos antiguos sin el binario
-real."""
+"""LibreOffice (`soffice`) falso para probar los formatos antiguos sin el binario real."""
 
 import os
 

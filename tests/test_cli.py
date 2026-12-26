@@ -1,5 +1,6 @@
-"""CLI `python -m docintake doctor`, ejecutada como subproceso con los binarios falsos como unico
-PATH (los reales de la maquina no se ven)."""
+"""CLI `python -m docintake doctor` como subproceso, con los binarios falsos como unico PATH.
+
+Los reales de la maquina no se ven."""
 
 import io
 import json

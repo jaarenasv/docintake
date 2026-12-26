@@ -1,5 +1,6 @@
-"""Binarios falsos de ocrmypdf, tesseract y Ghostscript (generados en un directorio temporal y
-puestos en el PATH) para probar la orquestacion del OCR sin binarios reales. Compartido por
+"""Binarios falsos de ocrmypdf, tesseract y Ghostscript para probar la orquestacion del OCR.
+
+Se generan en un directorio temporal y se ponen en el PATH, sin binarios reales. Compartido por
 test_ocr, test_imagen y test_doctor."""
 
 import glob

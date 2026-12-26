@@ -1,5 +1,6 @@
-"""Imagenes sueltas (JPG, PNG, TIFF) por OCR: cada cuadro pasa a una pagina de un PDF temporal y
-se reutiliza `ocr_pdf` (una sola orquestacion de OCRmyPDF + Tesseract, mismos plazos y grupos de
+"""Imagenes sueltas (JPG, PNG, TIFF) por OCR, con cada cuadro como pagina de un PDF temporal.
+
+Se reutiliza `ocr_pdf` (una sola orquestacion de OCRmyPDF + Tesseract, mismos plazos y grupos de
 procesos que los PDF escaneados).
 
 - Tope de pixeles por cuadro (`_MAX_PIXELES`, igual que `render.renderizar_paginas`): se mide con la
@@ -10,16 +11,15 @@ procesos que los PDF escaneados).
 - Resolucion: la del archivo (`dpi`) si es creible (50 a 4800); si no hay, `_DPI_POR_DEFECTO`
   (300, la de un escaneo de oficina). Solo fija el tamano de pagina del PDF temporal.
 - Cuadros (solo TIFF de varias paginas; MPO y APNG cuentan como una): uno por pagina,
-  `pagina:<n>`. Mas de `limites.pdf_paginas`:
-  los sobrantes no se procesan (`paginas_truncadas:<total>`, estado `parcial`).
+  `pagina:<n>`. Mas de `limites.pdf_paginas`: los sobrantes no se procesan
+  (`paginas_truncadas:<total>`, estado `parcial`).
 - Un cuadro con >= 20 caracteres alfanumericos tras el OCR cuenta como texto (aviso `ocr:[n,...]`).
   Nada legible en todo el documento: `requiere_ocr` con `ocr_sin_resultado`; algunos cuadros:
   `parcial` con `paginas_sin_texto:[...]`. Sin los binarios: `requiere_ocr` + `ocr_no_disponible`.
   Fallo del OCR: `requiere_ocr` + `ocr_fallido`. Plazo vencido: `rechazado` + `tiempo`.
 - Datos que no se pueden decodificar: `no_soportado` con aviso `imagen_corrupta`.
 
-Corre dentro del hijo aislado. No registra ni devuelve texto del documento ni salida de las
-herramientas.
+Corre dentro del hijo aislado. No registra ni devuelve texto del documento ni de las herramientas.
 """
 
 from __future__ import annotations

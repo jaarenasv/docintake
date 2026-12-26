@@ -188,8 +188,9 @@ def _ghostscript_no_usable() -> str | None:
 
 
 def _ghostscript_program_files() -> str | None:
-    """El `gswin64c.exe` mas nuevo bajo `%ProgramFiles%\\gs\\gs*\\bin`, donde lo deja el
-    instalador oficial y donde ocrmypdf tambien lo busca en Windows."""
+    """El `gswin64c.exe` mas nuevo bajo `%ProgramFiles%\\gs\\gs*\\bin`, o None.
+
+    Alli lo deja el instalador oficial y alli lo busca tambien ocrmypdf en Windows."""
     base = os.environ.get("ProgramFiles")
     if not base:
         return None
@@ -237,12 +238,12 @@ def _carpeta_tessdata(idiomas: frozenset[str]) -> str | None:
 
 
 def _falta_configs(idiomas: frozenset[str]) -> str | None:
-    """Detalle si la carpeta tessdata en uso no tiene `configs/hocr` o `configs/txt` (o su
-    equivalente en `tessconfigs/`); None si los tiene o si la carpeta no se conoce (sin ruta en la
-    cabecera ni TESSDATA_PREFIX: Tesseract usa la suya de compilacion). OCRmyPDF ejecuta Tesseract
-    con esos configs; sin ellos Tesseract no
-    produce nada y todo OCR termina en `ocr_fallido`. Lo comparten `diagnosticar_ocr()` y
-    `ocr_disponible()`."""
+    """Detalle si la carpeta tessdata en uso no tiene `configs/hocr` o `configs/txt`.
+
+    Tambien vale su equivalente en `tessconfigs/`. None si los tiene o si la carpeta no se conoce
+    (sin ruta en la cabecera ni TESSDATA_PREFIX: Tesseract usa la suya de compilacion). OCRmyPDF
+    ejecuta Tesseract con esos configs; sin ellos Tesseract no produce nada y todo OCR termina en
+    `ocr_fallido`. Lo comparten `diagnosticar_ocr()` y `ocr_disponible()`."""
     carpeta = _carpeta_tessdata(idiomas)
     if not carpeta:
         return None
@@ -352,8 +353,7 @@ def diagnosticar_ocr(*, sistema: str | None = None) -> Diagnostico:
 
 
 def diagnosticar(*, sistema: str | None = None) -> Diagnostico:
-    """Diagnostico del OCR mas informacion de LibreOffice y 7-Zip (no cambian el codigo de
-    salida)."""
+    """Diagnostico del OCR mas LibreOffice y 7-Zip (estos no cambian el codigo de salida)."""
     base = diagnosticar_ocr(sistema=sistema)
     componentes = list(base.componentes)
     for nombre in _HERRAMIENTAS:
