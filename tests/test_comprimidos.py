@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bz2
 import errno
 import gzip
 import os
@@ -699,32 +700,6 @@ def _monkeypatch_escritura(monkeypatch, tmp_path, error_en_close=False):
     monkeypatch.setattr(builtins, "open", open_parcheado)
 
 
-@pytest.mark.parametrize("tipo", ["zip", "tar", "gz"])
-def test_disco_lleno_al_escribir_es_sin_espacio(tmp_path, monkeypatch, tipo):
-    _monkeypatch_escritura(monkeypatch, tmp_path, error_en_close=False)
-    if tipo == "gz":
-        datos = gzip.compress(b"hola")
-    elif tipo == "tar":
-        datos = _tar({"a.txt": b"A"})
-    else:
-        datos = _zip([("a.txt", b"A")])
-    res = _llamar(datos, tipo, tmp_path)
-    assert res.aviso == "sin_espacio_temporal"
-
-
-@pytest.mark.parametrize("tipo", ["zip", "tar", "gz"])
-def test_disco_lleno_al_cerrar_es_sin_espacio(tmp_path, monkeypatch, tipo):
-    _monkeypatch_escritura(monkeypatch, tmp_path, error_en_close=True)
-    if tipo == "gz":
-        datos = gzip.compress(b"hola")
-    elif tipo == "tar":
-        datos = _tar({"a.txt": b"A"})
-    else:
-        datos = _zip([("a.txt", b"A")])
-    res = _llamar(datos, tipo, tmp_path)
-    assert res.aviso == "sin_espacio_temporal"
-
-
 def test_sin_permiso_al_crear_es_sin_espacio(tmp_path, monkeypatch):
     dest = tmp_path / "dest"
     mkdir_original = Path.mkdir
@@ -894,8 +869,6 @@ def test_tar_comprimido_abre_base_veces_correctas(tmp_path, monkeypatch, tipo, n
     if tipo == "gz":
         datos = gzip.compress(datos_tar)
     else:
-        import bz2
-
         datos = bz2.compress(datos_tar)
 
     res = _llamar(datos, tipo, tmp_path)

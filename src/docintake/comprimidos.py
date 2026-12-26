@@ -275,10 +275,7 @@ class _Lector:
 
     def read(self, n: int | None = -1) -> bytes:
         _plazo(self._fin)
-        if n is None or n < 0:
-            n = _BLOQUE
-        else:
-            n = min(n, _BLOQUE)
+        n = _BLOQUE if n is None or n < 0 else min(n, _BLOQUE)
         bloque = self._base.read(n)
         self._leidos += len(bloque)
         if self._leidos > self._tope:
@@ -352,7 +349,8 @@ def _extraer_tar(datos: bytes, tipo: str, destino: Path, limites: Limites,
                     raise _Falla("comprimido_corrupto")
                 ruta = _ruta_segura(m.name)
                 if m.isdir():
-                    if ruta is None and m.name not in (".", "./"):  # raiz `./` normal en un tar
+                    if ruta is None and m.name not in (".", "./"):
+                        # la raiz `./` es normal en un tar
                         raise _Falla("ruta_insegura")
                     continue
                 if not m.isreg():  # enlaces, dispositivos, fifos y tipos desconocidos
@@ -362,7 +360,7 @@ def _extraer_tar(datos: bytes, tipo: str, destino: Path, limites: Limites,
                 if _aceptar(ruta, m.size, vistos, omitidos, total, limites):
                     validas[indice] = ruta
             _comprobar_fin_de_tar(lector, tar.offset)
-            return _copiar_tar(datos, tipo, destino, limites, fin, validas, omitidos)
+        return _copiar_tar(datos, tipo, destino, limites, fin, validas, omitidos)
     except _ERRORES_TAR as e:
         raise _Falla(_aviso_de_falla(e)) from e
 
