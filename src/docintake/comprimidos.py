@@ -153,8 +153,13 @@ def extraer(datos: bytes, tipo: str, destino: Path, trabajo: Path, limites: Limi
     """Extrae `datos` (tipo "zip", "rar", "7z", "tar", "gz" o "bz2") en `destino`. `trabajo` es una
     carpeta privada para el comprimido de entrada; `fin` es un plazo absoluto de `time.monotonic()`;
     `nombre` es el del comprimido: da nombre al archivo unico de un `.gz`/`.bz2` que no es un tar."""
-    destino.mkdir(parents=True, exist_ok=True)
-    trabajo.mkdir(parents=True, exist_ok=True)
+    try:
+        destino.mkdir(parents=True, exist_ok=True)
+        trabajo.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        if _es_fallo_de_escritura(e):
+            return Extraccion([], {}, "sin_espacio_temporal")
+        raise
     try:
         if tipo not in ("zip", "rar", "7z", "tar", "gz", "bz2"):
             raise _Falla("comprimido_corrupto")
@@ -286,13 +291,15 @@ class _Lector:
         return bloque
 
     def bytes_desde(self, posicion: int, cuantos: int) -> bytes:
-        """Bytes desde `posicion` (absoluta en el flujo): primero de la cola; si no alcanzan, se leen
-        mas de la base."""
+        """Bytes desde `posicion` (absoluta en el flujo): primero de la cola; si no alcanzan, se
+        leen mas de la base."""
         while self._leidos < posicion + cuantos:
             bloque = self.read(posicion + cuantos - self._leidos)
             if not bloque:
                 break
         inicio = self._leidos - len(self._cola)
+        if posicion < inicio:
+            raise _Falla("comprimido_corrupto")
         return bytes(self._cola[posicion - inicio : posicion - inicio + cuantos])
 
 
@@ -527,7 +534,12 @@ def _es_enlace(entrada: dict[str, str]) -> bool:
 def extraer_volumenes(partes: list[Path], tipo: str, destino: Path, limites: Limites, fin: float) -> Extraccion:
     """Las partes ya estan en una carpeta privada exclusiva del grupo."""
     try:
-        destino.mkdir(parents=True, exist_ok=True)
+        try:
+            destino.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            if _es_fallo_de_escritura(e):
+                raise _Falla("sin_espacio_temporal") from e
+            raise
         _plazo(fin)
         if not partes or tipo not in ("rar", "7z"):
             raise _Falla("comprimido_corrupto")
