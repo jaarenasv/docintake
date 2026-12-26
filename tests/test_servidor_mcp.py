@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
+import signal
+import subprocess
 import sys
+import tempfile
+import zipfile
+from concurrent.futures import CancelledError as CancelacionEnHilo
 from pathlib import Path
 
 import pytest
@@ -15,11 +21,17 @@ from docintake.dato import AVISO
 pytest.importorskip("mcp")
 
 import anyio
+import anyio.from_thread
+import anyio.to_thread
 from mcp.client import Client
 from mcp.client.stdio import StdioServerParameters
+from mcp.server.mcpserver import Context
 import mcp.types as mcp_types
 
-from docintake import servidor_mcp
+from docintake import __main__ as cli_main
+from docintake import _temporales, carpeta, comprimidos, convertir, convertir_carpeta
+from docintake import convertir_comprimido, nucleo, servidor_mcp
+from docintake.aislamiento import Falla
 from docintake.herramientas_mcp import Carpetas
 
 
@@ -479,19 +491,21 @@ def test_servir_pone_lastResort_en_none(tmp_path, monkeypatch):
     import logging
 
     monkeypatch.setattr(logging, "lastResort", logging.lastResort)
-    antes = logging.lastResort
-    try:
-        ejecutado = []
+    antes_last_resort = logging.lastResort
+    antes_raise = logging.raiseExceptions
+    ejecutado = []
+    dentro = []
 
-        def _falso_run(self, *a, **k):
-            ejecutado.append(True)
+    def _falso_run(self, *a, **k):
+        ejecutado.append(True)
+        dentro.append((logging.lastResort is None, logging.raiseExceptions is False))
 
-        monkeypatch.setattr(servidor_mcp.MCPServer, "run", _falso_run)
-        servidor_mcp.servir(carpetas)
-        assert ejecutado
-        assert logging.lastResort is None
-    finally:
-        logging.lastResort = antes
+    monkeypatch.setattr(servidor_mcp.MCPServer, "run", _falso_run)
+    servidor_mcp.servir(carpetas)
+    assert ejecutado
+    assert dentro == [(True, True)]
+    assert logging.lastResort is antes_last_resort
+    assert logging.raiseExceptions is antes_raise
 
 
 def test_convertir_no_bloquea_el_bucle(tmp_path, monkeypatch):
@@ -521,3 +535,199 @@ def test_convertir_no_bloquea_el_bucle(tmp_path, monkeypatch):
     assert ident_convertir
     assert ident_bucle
     assert ident_convertir[0] != ident_bucle[0]
+
+
+def test_descripciones_sin_salto_de_linea(tmp_path):
+    for t in anyio.run(lambda: _listar(_servidor(tmp_path))):
+        assert "\n" not in t.description
+
+
+@pytest.mark.parametrize("nombre", ["convertir_carpeta", "convertir_comprimido"])
+def test_progreso_que_falla_no_aborta(tmp_path, monkeypatch, nombre):
+    leer = tmp_path / "leer"
+    escribir = tmp_path / "escribir"
+    leer.mkdir()
+    escribir.mkdir()
+    nombres = ["a.txt", "b.txt", "c.txt"]
+    if nombre == "convertir_comprimido":
+        origen = _zip_de_txts(leer, nombres)
+    else:
+        _escribir_txts(leer, nombres)
+        origen = leer
+    intentos = []
+
+    async def falla(self, progress, total=None, message=None):
+        intentos.append((progress, total))
+        raise RuntimeError("transporte cerrado")
+
+    monkeypatch.setattr(Context, "report_progress", falla)
+    srv = _servidor(leer, escribir)
+
+    for veces, sub in enumerate(("d", "d2"), start=1):
+        destino = escribir / sub
+        r = _llamar(srv, nombre, {"origen": str(origen), "destino": str(destino)})
+        assert not r.is_error
+        assert r.structured_content["estados"] == {"ok": r.structured_content["total"]}
+        assert (destino / "manifiesto.json").is_file()
+        # Un solo intento por llamada; la siguiente llamada vuelve a intentar.
+        assert len(intentos) == veces
+
+
+@pytest.mark.parametrize("exc", [asyncio.CancelledError, CancelacionEnHilo, KeyboardInterrupt])
+def test_progreso_propaga_cancelacion(monkeypatch, exc):
+    def falso_run(*a, **k):
+        raise exc()
+
+    monkeypatch.setattr(anyio.from_thread, "run", falso_run)
+
+    class Ctx:
+        report_progress = None
+
+    with pytest.raises(exc):
+        servidor_mcp._progreso_mcp(Ctx())(1, 2)
+
+
+def test_progreso_propaga_la_cancelacion_que_entrega_anyio():
+    class Ctx:
+        async def report_progress(self, hechos, total):
+            raise asyncio.CancelledError
+
+    async def _uno():
+        await anyio.to_thread.run_sync(servidor_mcp._progreso_mcp(Ctx()), 1, 2)
+
+    with pytest.raises(asyncio.CancelledError):
+        anyio.run(_uno)
+
+
+def test_logger_tercero_no_imprime_en_stderr(tmp_path, monkeypatch):
+    script = tmp_path / "script.py"
+    script.write_text(
+        "import logging, sys\n"
+        "from pathlib import Path\n"
+        "from docintake import servidor_mcp\n"
+        "from docintake.herramientas_mcp import Carpetas\n"
+        "\n"
+        "def falso_run(self, *a, **k):\n"
+        "    logging.getLogger('tercero.sin_manejador').warning('aviso ajeno')\n"
+        "    sys.stdout.write('protocolo\\n')\n"
+        "\n"
+        "servidor_mcp.MCPServer.run = falso_run\n"
+        "servidor_mcp.servir(Carpetas.crear([Path(sys.argv[1])], []))\n"
+    )
+    leer = tmp_path / "leer"
+    leer.mkdir()
+    resultado = subprocess.run(
+        [sys.executable, str(script), str(leer)],
+        capture_output=True,
+        timeout=60,
+    )
+    assert resultado.returncode == 0
+    assert resultado.stderr == b""
+    assert resultado.stdout.splitlines() == [b"protocolo"]
+
+
+def _con_manejador_de_ctrl_c(tmp_path, monkeypatch, llamada):
+    """Corre `llamada(ctrl_c)` como si fuera el servidor; `ctrl_c()` ejecuta el manejador real de
+    SIGINT de `mcp` con `os._exit` sustituido. Devuelve los codigos de salida pedidos."""
+    codigos: list[int] = []
+    monkeypatch.setattr(os, "_exit", codigos.append)
+    monkeypatch.setattr(_temporales, "_vivas", set())
+
+    def falso_servir(carpetas):
+        manejador = signal.getsignal(signal.SIGINT)
+        llamada(lambda: manejador(signal.SIGINT, None))
+
+    monkeypatch.setattr(servidor_mcp, "servir", falso_servir)
+    guardado = signal.getsignal(signal.SIGINT)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        assert cli_main.main(["mcp", "--leer", str(tmp_path)]) == 0
+    finally:
+        signal.signal(signal.SIGINT, guardado)
+    return codigos
+
+
+def test_ctrl_c_a_mitad_de_convertir_borra_la_carpeta_de_trabajo(tmp_path, monkeypatch):
+    (tmp_path / "a.txt").write_text("texto", encoding="utf-8")
+    quedaba: list[bool] = []
+
+    def llamada(ctrl_c):
+        def a_medias(fn, contenido, contexto, **k):
+            (contexto.trabajo / "copia").write_text("x", encoding="utf-8")
+            ctrl_c()
+            quedaba.append(contexto.trabajo.exists())
+            return Falla("error")
+
+        monkeypatch.setattr(nucleo, "ejecutar_aislado", a_medias)
+        convertir(tmp_path / "a.txt", "a.txt")
+
+    assert _con_manejador_de_ctrl_c(tmp_path, monkeypatch, llamada) == [130]
+    assert quedaba == [False]
+
+
+@pytest.mark.parametrize("modo", ["comprimido", "carpeta_con_temporal_en_destino"])
+def test_ctrl_c_a_mitad_de_extraer_borra_los_temporales(tmp_path, monkeypatch, modo):
+    origen = tmp_path / "origen"
+    destino = tmp_path / "destino"
+    origen.mkdir()
+    zip_path = _zip_de_txts(origen, ["a.txt"])
+    quedaban: list[Path] = []
+    vistas: list[Path] = []
+
+    def llamada(ctrl_c):
+        def a_medias(datos, tipo, temporal, limites, nombre):
+            (temporal / "copia").write_text("x", encoding="utf-8")
+            propias = [temporal, *destino.glob(".docintake-tmp-*")]
+            vistas.extend(propias)
+            ctrl_c()
+            quedaban.extend(p for p in propias if p.exists())
+            return comprimidos.Extraccion([], {}, "conversion_fallida")
+
+        monkeypatch.setattr(carpeta, "_extraer", a_medias)
+        if modo == "comprimido":
+            convertir_comprimido(zip_path, destino)
+        else:
+            # El temporal del sistema dentro de origen obliga a extraer bajo destino.
+            monkeypatch.setattr(tempfile, "tempdir", str(origen))
+            convertir_carpeta(origen, destino, procesos=1)
+
+    assert _con_manejador_de_ctrl_c(tmp_path, monkeypatch, llamada) == [130]
+    assert len(vistas) == (1 if modo == "comprimido" else 2)
+    assert quedaban == []
+
+
+def test_registro_temporales_vacias_despues_de_convertir(tmp_path, monkeypatch):
+    leer = tmp_path / "leer"
+    escribir = tmp_path / "escribir"
+    leer.mkdir()
+    escribir.mkdir()
+    (leer / "a.txt").write_text("texto")
+
+    convertir(leer / "a.txt", "a.txt")
+    assert _temporales._vivas == set()
+
+    zip_path = tmp_path / "bases.zip"
+    with zipfile.ZipFile(zip_path, "w") as z:
+        z.writestr("c.txt", "texto c")
+    convertir_comprimido(zip_path, escribir)
+    assert _temporales._vivas == set()
+
+
+def test_borrar_vivas_no_borra_enlace_a_carpeta(tmp_path, monkeypatch):
+    if not hasattr(os, "symlink"):
+        pytest.skip("sin symlink")
+
+    destino = tmp_path / "destino"
+    destino.mkdir()
+    (destino / "archivo.txt").write_text("contenido")
+
+    enlace = tmp_path / "enlace"
+    try:
+        os.symlink(destino, enlace)
+    except OSError:
+        pytest.skip("no se pudo crear symlink")
+
+    _temporales.registrar(enlace)
+    _temporales.borrar_vivas()
+    assert (destino / "archivo.txt").exists()
+    _temporales.olvidar(enlace)

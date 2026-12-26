@@ -35,6 +35,7 @@ from docintake import (
     trocear,
 )
 from docintake._saneado import visible as _visible
+from docintake._temporales import borrar_vivas
 from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
 from docintake.doctor import SCRIPT_WINDOWS, URL_SCRIPT_WINDOWS, Diagnostico, diagnosticar
 
@@ -337,6 +338,9 @@ def _mcp(args: argparse.Namespace) -> int:
     if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
 
         def salir(numero, marco):
+            # os._exit no corre los finally que borran las carpetas de trabajo.
+            with contextlib.suppress(OSError, RuntimeError, ValueError):
+                borrar_vivas()
             with contextlib.suppress(OSError, RuntimeError, ValueError):
                 sys.stdout.flush()
             with contextlib.suppress(OSError, RuntimeError, ValueError):

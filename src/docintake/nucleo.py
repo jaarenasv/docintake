@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from docintake import registro
+from docintake._temporales import olvidar, registrar
 from docintake.aislamiento import MEMORIA_POR_DEFECTO, Falla, ejecutar_aislado, verificar_guarda
 from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
 from docintake.metadatos import aplicar, Modo, validar_modo
@@ -160,6 +161,7 @@ def convertir(
     except OSError:  # disco lleno o sin permisos
         return _final(nombre, sha, tipo, len(contenido), inicio,
                       "rechazado", [*avisos, "sin_espacio_temporal"], metadatos=metadatos)  # fmt: skip
+    registrar(trabajo)
     try:
         contexto = registro.Contexto(
             limites=limites,
@@ -182,6 +184,7 @@ def convertir(
         )  # fmt: skip
     finally:
         shutil.rmtree(trabajo, ignore_errors=True)
+        olvidar(trabajo)
     if isinstance(salida, Falla):
         estado, codigo = _FALLAS.get(salida.codigo, ("no_soportado", "conversion_fallida"))
         return _final(nombre, sha, tipo, len(contenido), inicio, estado, [*avisos, codigo],

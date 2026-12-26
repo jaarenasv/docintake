@@ -44,6 +44,7 @@ from typing import Any
 
 from docintake import comprimidos
 from docintake import registro
+from docintake._temporales import olvidar, registrar
 from docintake.aislamiento import MEMORIA_POR_DEFECTO, Falla, ejecutar_aislado
 from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
 from docintake.metadatos import Modo, validar_modo
@@ -672,6 +673,7 @@ class _Corrida:
         try:
             temporal = Path(tempfile.mkdtemp(prefix="docintake-comprimido-", dir=self.temporal_base))
             self.temporales.add(temporal.resolve())
+            registrar(temporal)
         except OSError:
             self.nuevo[clave] = {"sha256": sha, "estado": "rechazado",
                                  "avisos": [*avisos, "sin_espacio_temporal"], "md": None,
@@ -701,6 +703,7 @@ class _Corrida:
             return salida.volumenes
         finally:
             shutil.rmtree(temporal, ignore_errors=True)
+            olvidar(temporal)
 
     def cerrar(self) -> Manifiesto:
         """Borra .md viejos, escribe manifiesto atomico, loguea y devuelve el manifiesto."""
@@ -795,6 +798,7 @@ def convertir_carpeta(
         # Nombre nuevo y aleatorio: nunca se reutiliza ni se borra una carpeta ajena (ni un enlace con
         # ese nombre). Si destino no admite escribir, falla aqui como fallaria el manifiesto.
         base = Path(tempfile.mkdtemp(prefix=".docintake-tmp-", dir=base))
+        registrar(base)
     corrida = _Corrida(destino_r, origen_r, limites, procesos, reciclar_cada, previos, mismo_version,
                        _mismos(previos_lim, limites), previo_metadatos == metadatos, metadatos,
                        base, progreso=progreso)
@@ -804,6 +808,7 @@ def convertir_carpeta(
     finally:
         if base is not None:
             shutil.rmtree(base, ignore_errors=True)
+            olvidar(base)
 
 
 def convertir_comprimido(

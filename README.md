@@ -533,6 +533,11 @@ arrive as `file system error:` followed by the operating system's description, w
 their names) when the client asks for it. An unexpected failure reaches the agent only as
 `Error executing tool <name>`.
 
+Ctrl+C ends the server with code 130 and first deletes the temporary work folders that the server
+process created. It does not terminate child processes already started (conversion workers,
+ocrmypdf, LibreOffice), so the temporary folders that the workers of a folder or archive
+conversion create, and whatever a child still holds open, may be left behind.
+
 If the Markdown of `convertir` is longer than 200 000 characters, it is cut to that length (before
 wrapping) and the warning `respuesta_truncada` is added. The `estado` does not change, so check
 `avisos`.

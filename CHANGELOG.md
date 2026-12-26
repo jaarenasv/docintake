@@ -5,14 +5,18 @@
 ### Added
 
 - The MCP tools `convertir_carpeta` and `convertir_comprimido` report progress with MCP progress
-  notifications (how many files out of how many, without names) when the client requests it.
+  notifications (how many files out of how many, without names) when the client requests it. If
+  sending one fails, progress is turned off for the rest of that call and the conversion goes on.
 
 ### Fixed
 
-- Ctrl+C in the MCP server exits with code 130 and no traceback, also with stdin open.
+- Ctrl+C in the MCP server exits with code 130 and no traceback, also with stdin open. In the
+  middle of a call, it first deletes the temporary work folders that the server process created;
+  child processes are not terminated.
 - The missing optional dependency warning only appears when what is missing is the `mcp` package
   itself; another import error propagates.
-- In the MCP server, library warnings no longer go through `logging`'s last-resort handler.
+- In the MCP server, library warnings no longer go through `logging`'s last-resort handler, and a
+  warning from a logger with no handler no longer prints `No handlers could be found` on stderr.
 - A write failure when extracting from a compressed archive (disk full, no permission, read-only,
   quota) is reported as `sin_espacio_temporal` instead of as a corrupt archive. This applies to
   zip, tar, gzip and bzip2, to copying volumes of a split archive, to creating the extraction and
