@@ -621,7 +621,7 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `parte_ilegible` | Se omitió una parte auxiliar del DOCX ilegible o demasiado grande. |
 | `docx_ilegible` | No se pudo leer el DOCX (`no_soportado`). |
 | `titulos_no_disponibles` | Falló la medición de fuentes del PDF. Se conserva el texto. |
-| `sin_espacio_temporal` | No se pudo escribir (disco lleno o sin permiso): `rechazado`. No se detecta cuando es 7-Zip quien escribe el contenido de un 7z o rar: sale `comprimido_corrupto` o `volumen_faltante`. |
+| `sin_espacio_temporal` | No se pudo escribir (disco lleno o sin permiso): `rechazado`. |
 | `cuerpo_html_fallido` | No se pudo convertir el cuerpo HTML de un correo. |
 | `adjunto_<estado>:<n>` | El adjunto `n` de un correo salió con ese estado. |
 | `adjunto:<n>:<aviso>` | Aviso interno del adjunto `n`. |
@@ -659,6 +659,9 @@ de comandos) antes de dar por completo un archivo `parcial`.
 | `volumen_faltante` | Falta una parte de un comprimido en varios volúmenes: parte 1 `no_soportado`. |
 | `demasiados_volumenes` | Más volúmenes que `comprimido_archivos`: parte 1 `no_soportado`. |
 | `respuesta_truncada` | MCP `convertir`: Markdown cortado a 200 000 caracteres. |
+
+`sin_espacio_temporal` no se detecta cuando es 7-Zip quien escribe el contenido de un 7z o
+rar: sale `comprimido_corrupto` o `volumen_faltante`.
 
 ## Límites
 
