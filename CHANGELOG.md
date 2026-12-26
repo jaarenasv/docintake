@@ -15,8 +15,7 @@
   child processes are not terminated.
 - The missing optional dependency warning only appears when what is missing is the `mcp` package
   itself; another import error propagates.
-- In the MCP server, library warnings no longer go through `logging`'s last-resort handler, and a
-  warning from a logger with no handler no longer prints `No handlers could be found` on stderr.
+- In the MCP server, library warnings no longer go through `logging`'s last-resort handler.
 - A write failure when extracting from a compressed archive (disk full, no permission, read-only,
   quota) is reported as `sin_espacio_temporal` instead of as a corrupt archive. This applies to
   zip, tar, gzip and bzip2, to copying volumes of a split archive, to creating the extraction and

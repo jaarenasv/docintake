@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from concurrent.futures import CancelledError
 from typing import Any
 
@@ -42,7 +43,7 @@ def _instrucciones(carpetas: Carpetas) -> str:
     )
 
 
-def _progreso_mcp(ctx: Context):
+def _progreso_mcp(ctx: Context) -> Callable[[int, int], None]:
     """Devuelve un callback (hechos, total) -> None que reporta progreso por MCP.
 
     Llama a `anyio.from_thread.run(ctx.report_progress, hechos, total)`. Si lanza una
