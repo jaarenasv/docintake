@@ -640,17 +640,24 @@ def test_workers_ignoran_ctrl_c_solo_en_el_servidor(tmp_path, monkeypatch, servi
 
     monkeypatch.setattr(carpeta, "ProcessPoolExecutor", espia)
     monkeypatch.setattr(_temporales, "servidor", servidor, raising=False)
-    convertir_carpeta(_origen(tmp_path), tmp_path / "d", procesos=1)
-    assert len(usados) == 1
-    # Un pool nuevo con el mismo arranque que el de la corrida, para leer el manejador del worker.
-    with ProcessPoolExecutor(
-        max_workers=1, mp_context=multiprocessing.get_context("spawn"),
-        initializer=usados[0]["initializer"], initargs=usados[0]["initargs"],
-    ) as pool:
-        manejador = pool.submit(signal.getsignal, signal.SIGINT).result(timeout=60)
-        # El hijo aislado que lanza el worker para convertir.
-        del_hijo = pool.submit(
-            ejecutar_aislado, signal.getsignal, signal.SIGINT, segundos=60, memoria_bytes=None,
-        ).result(timeout=120)
+    # Si pytest arranco con SIGINT ignorado, los procesos que lance lo heredarian: se fija el
+    # manejador normal mientras dura la prueba.
+    guardado = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        convertir_carpeta(_origen(tmp_path), tmp_path / "d", procesos=1)
+        assert len(usados) == 1
+        # Un pool nuevo con el mismo arranque que el de la corrida, para leer el manejador del
+        # worker.
+        with ProcessPoolExecutor(
+            max_workers=1, mp_context=multiprocessing.get_context("spawn"),
+            initializer=usados[0]["initializer"], initargs=usados[0]["initargs"],
+        ) as pool:
+            manejador = pool.submit(signal.getsignal, signal.SIGINT).result(timeout=60)
+            # El hijo aislado que lanza el worker para convertir.
+            del_hijo = pool.submit(
+                ejecutar_aislado, signal.getsignal, signal.SIGINT, segundos=60, memoria_bytes=None,
+            ).result(timeout=120)
+    finally:
+        signal.signal(signal.SIGINT, guardado)
     assert (manejador == signal.SIG_IGN) is servidor
     assert (del_hijo == signal.SIG_IGN) is servidor

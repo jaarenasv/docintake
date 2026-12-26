@@ -130,5 +130,12 @@ def test_hijo_ignora_ctrl_c_solo_en_el_servidor(monkeypatch, servidor):
     from docintake import _temporales
 
     monkeypatch.setattr(_temporales, "servidor", servidor, raising=False)
-    manejador = ejecutar_aislado(signal.getsignal, signal.SIGINT, segundos=60, memoria_bytes=None)
+    # Si pytest arranco con SIGINT ignorado (con `&` desde un shell no interactivo, o tras
+    # `trap "" INT`), el hijo lo heredaria: se fija el manejador normal mientras dura la prueba.
+    guardado = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        manejador = ejecutar_aislado(
+            signal.getsignal, signal.SIGINT, segundos=60, memoria_bytes=None)
+    finally:
+        signal.signal(signal.SIGINT, guardado)
     assert (manejador == signal.SIG_IGN) is servidor
