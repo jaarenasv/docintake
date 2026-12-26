@@ -14,7 +14,14 @@ from pathlib import Path
 import pytest
 
 import docintake.comprimidos as comprimidos
-from docintake.comprimidos import Extraccion, _falla_de_salida, _ruta_segura, buscar_7zip, extraer
+from docintake.comprimidos import (
+    Extraccion,
+    _falla_de_salida,
+    _ruta_segura,
+    buscar_7zip,
+    extraer,
+    extraer_volumenes,
+)
 from docintake.tipos import Limites
 from rar_sintetico import crear_rar5
 
@@ -920,15 +927,12 @@ def test_lector_cola_lee_hasta_el_final_y_luego_corrupto():
         lector.bytes_desde(0, 10)
 
 
-def _parchear_mkdir_solo_nombre(monkeypatch, nombre_fallo, fallar_en_primera=False):
+def _parchear_mkdir_solo_nombre(monkeypatch, nombre_fallo):
     mkdir_original = Path.mkdir
-    llamadas = {"n": 0}
 
     def mkdir_parcheado(self, *args, **kwargs):
         if self.name == nombre_fallo:
-            llamadas["n"] += 1
-            if fallar_en_primera or llamadas["n"] == 2:  # 2da = la de extraer, despues de _llamar
-                raise OSError(errno.ENOSPC, "No space left on device")
+            raise OSError(errno.ENOSPC, "No space left on device")
         return mkdir_original(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "mkdir", mkdir_parcheado)
@@ -936,19 +940,18 @@ def _parchear_mkdir_solo_nombre(monkeypatch, nombre_fallo, fallar_en_primera=Fal
 
 def test_extraer_mkdir_dest_falla_es_sin_espacio_temporal(tmp_path, monkeypatch):
     _parchear_mkdir_solo_nombre(monkeypatch, "dest")
-    res = _llamar(_zip([("a.txt", b"A")]), "zip", tmp_path)
+    res = extraer(_zip([("a.txt", b"A")]), "zip", tmp_path / "dest", tmp_path / "trabajo", Limites(), _fin())
     assert res.aviso == "sin_espacio_temporal"
 
 
 def test_extraer_mkdir_trabajo_falla_es_sin_espacio_temporal(tmp_path, monkeypatch):
     _parchear_mkdir_solo_nombre(monkeypatch, "trabajo")
-    res = _llamar(_zip([("a.txt", b"A")]), "zip", tmp_path)
+    res = extraer(_zip([("a.txt", b"A")]), "zip", tmp_path / "dest", tmp_path / "trabajo", Limites(), _fin())
     assert res.aviso == "sin_espacio_temporal"
 
 
 def test_extraer_volumenes_mkdir_dest_falla_es_sin_espacio_temporal(tmp_path, monkeypatch):
-    from docintake.comprimidos import extraer_volumenes
-    _parchear_mkdir_solo_nombre(monkeypatch, "dest", fallar_en_primera=True)
+    _parchear_mkdir_solo_nombre(monkeypatch, "dest")
     parte = tmp_path / "x.7z.001"
     parte.write_bytes(b"x")
     res = extraer_volumenes([parte], "7z", tmp_path / "dest", Limites(), _fin())

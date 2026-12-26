@@ -131,7 +131,7 @@ def test_rtf_bin_no_sale_en_el_texto():
 
 
 def test_rtf_bin_fuera_de_pict_no_sale():
-    r = convertir(rb"{\rtf1 Antes {\*\objdata\bin4 WXYZ} despues}", "a.rtf")
+    r = convertir(rb"{\rtf1 Antes \bin4 WXYZ despues}", "a.rtf")
     assert "WXYZ" not in r.markdown
     assert "Antes" in r.markdown and "despues" in r.markdown
 
