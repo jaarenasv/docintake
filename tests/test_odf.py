@@ -477,7 +477,7 @@ def test_odt_nota_anidada_en_orden():
     r = convertir(_odf(ODT, xml), "a.odt")
     lineas = r.markdown.split("\n")
     assert "Texto[1]" in r.markdown
-    notas = [l for l in lineas if l.startswith("[")]
+    notas = [linea for linea in lineas if linea.startswith("[")]
     assert notas[0] == "[1] Madre[2]"
     assert notas[1] == "[2] Hija"
 
@@ -510,7 +510,7 @@ def test_odt_tope_corta_filas_no_columnas(monkeypatch):
     from docintake import Limites
     from docintake.formatos import odf
 
-    monkeypatch.setattr(odf, "_PRESUPUESTO", 2000)
+    monkeypatch.setattr(odf, "_PRESUPUESTO", 2010)
     filas = [
         "<table:table-row>" + "".join(
             '<table:table-cell><text:p>x</text:p></table:table-cell>' for _ in range(3)
@@ -549,7 +549,7 @@ def test_odt_tabla_pequena_sin_cambios():
     r = convertir(_odf(ODT, xml), "a.odt")
     assert not any("truncada" in a for a in r.avisos)
     lineas = r.markdown.split("\n")
-    inicio = next(i for i, l in enumerate(lineas) if l.startswith("|"))
+    inicio = next(i for i, linea in enumerate(lineas) if linea.startswith("|"))
     assert "\n".join(lineas[inicio:]).rstrip("\n") == tabla_markdown(filas)[0]
 
 
@@ -574,29 +574,50 @@ def test_odt_celda_repetida_sin_presupuesto_no_es_columnas(monkeypatch):
     assert "columnas_truncadas:tabla" not in c.avisos
 
 
-def test_odt_columnas_y_presupuesto_a_la_vez(monkeypatch):
+def _odt_tabla(*filas: str):
+    xml = "".join("<table:table-row>" + f + "</table:table-row>" for f in filas)
+    return _odf(ODT, _doc("<office:text><table:table>" + xml + "</table:table></office:text>"))
+
+
+def _celda(texto: str, repetida: int = 1) -> str:
+    return (
+        f'<table:table-cell table:number-columns-repeated="{repetida}">'
+        f"<text:p>{texto}</text:p></table:table-cell>"
+    )
+
+
+def _convertir_con_presupuesto(monkeypatch, presupuesto: int, datos: bytes):
+    """Llama al conversor en este proceso: `convertir` usa un hijo que no ve el monkeypatch."""
     from types import SimpleNamespace
 
-    from docintake import Limites
     from docintake.formatos import odf
 
-    monkeypatch.setattr(odf, "_PRESUPUESTO", 1000)
-    xml = _doc(
-        "<office:text><table:table>"
-        "<table:table-row>"
-        "<table:table-cell><text:p>a</text:p></table:table-cell>"
-        "<table:table-cell><text:p>b</text:p></table:table-cell>"
-        "</table:table-row>"
-        "<table:table-row>"
-        '<table:table-cell table:number-columns-repeated="2000">'
-        "<text:p>x</text:p></table:table-cell>"
-        "</table:table-row>"
-        "</table:table></office:text>"
+    monkeypatch.setattr(odf, "_PRESUPUESTO", presupuesto)
+    return odf.convertir_odt(datos, SimpleNamespace(limites=Limites()))
+
+
+def test_odt_fila_que_no_cabe_entera_no_sale_a_medias(monkeypatch):
+    datos = _odt_tabla(
+        _celda("h1") + _celda("h2") + _celda("h3"),
+        _celda("a") + _celda("b") + _celda("y" * 1000),
     )
-    c = odf.convertir_odt(_odf(ODT, xml), SimpleNamespace(limites=Limites()))
-    assert "filas_truncadas:tabla" in c.avisos
-    assert "columnas_truncadas:tabla" in c.avisos
-    texto = "\n".join(t.texto for t in c.tramos)
-    for linea in texto.split("\n"):
-        if linea.startswith("|"):
-            assert "x" not in linea
+    c = _convertir_con_presupuesto(monkeypatch, 500, datos)
+    assert c.avisos == ["filas_truncadas:tabla"]
+    assert [t.texto for t in c.tramos] == ["| h1 | h2 | h3 |\n| --- | --- | --- |"]
+
+
+def test_odt_columnas_y_presupuesto_a_la_vez(monkeypatch):
+    # La repeticion pasa el maximo de columnas y ademas solo caben 3 celdas de 97 caracteres:
+    # deben salir los dos avisos y la fila cortada no se muestra.
+    datos = _odt_tabla(_celda("a") + _celda("b"), _celda("x" * 97, repetida=20000))
+    c = _convertir_con_presupuesto(monkeypatch, 350, datos)
+    assert c.avisos == ["columnas_truncadas:tabla", "filas_truncadas:tabla"]
+    assert [t.texto for t in c.tramos] == ["| a | b |\n| --- | --- |"]
+
+
+def test_odt_sin_tramos_conserva_el_aviso_de_truncado(monkeypatch):
+    datos = _odt_tabla(_celda("y" * 1000))
+    c = _convertir_con_presupuesto(monkeypatch, 500, datos)
+    assert c.estado == "no_soportado"
+    assert c.tramos == []
+    assert c.avisos == ["sin_texto", "filas_truncadas:tabla"]
