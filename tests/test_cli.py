@@ -302,6 +302,71 @@ def test_progreso_en_terminal(tmp_path, monkeypatch):
         assert "a.html" not in linea and "b.html" not in linea
 
 
+def test_progreso_con_stderr_roto_no_cancela(tmp_path, monkeypatch):
+    origen = tmp_path / "o"
+    origen.mkdir()
+    (origen / "a.txt").write_text("texto de mas de veinte caracteres aqui", encoding="utf-8")
+    (origen / "b.txt").write_text("otro texto con mas de veinte caracteres aqui", encoding="utf-8")
+
+    class _Roto(io.StringIO):
+        def __init__(self):
+            super().__init__()
+            self.intentos_write = 0
+
+        def isatty(self):
+            return True
+
+        def write(self, datos):
+            self.intentos_write += 1
+            raise BrokenPipeError("stderr roto")
+
+        def flush(self):
+            raise BrokenPipeError("stderr roto")
+
+    err = _Roto()
+    monkeypatch.setattr(sys, "stderr", err)
+    codigo = main(["convertir", str(origen), "--salida", str(tmp_path / "out")])
+    assert codigo == 0
+    assert (tmp_path / "out" / "a.txt.md").is_file()
+    assert (tmp_path / "out" / "b.txt.md").is_file()
+    assert err.intentos_write == 1
+
+
+@pytest.mark.parametrize("fallo", ["write", "flush"])
+def test_progreso_con_stderr_roto_solo_flush(tmp_path, monkeypatch, fallo):
+    origen = tmp_path / "o"
+    origen.mkdir()
+    (origen / "a.txt").write_text("texto de mas de veinte caracteres aqui", encoding="utf-8")
+    (origen / "b.txt").write_text("otro texto con mas de veinte caracteres aqui", encoding="utf-8")
+
+    class _Roto(io.StringIO):
+        def __init__(self):
+            super().__init__()
+            self.intentos_write = 0
+
+        def isatty(self):
+            return True
+
+        def write(self, datos):
+            self.intentos_write += 1
+            if fallo == "write":
+                raise BrokenPipeError("stderr roto")
+            return super().write(datos)
+
+        def flush(self):
+            if fallo == "flush":
+                raise BrokenPipeError("stderr roto")
+            return super().flush()
+
+    err = _Roto()
+    monkeypatch.setattr(sys, "stderr", err)
+    codigo = main(["convertir", str(origen), "--salida", str(tmp_path / "out")])
+    assert codigo == 0
+    assert (tmp_path / "out" / "a.txt.md").is_file()
+    assert (tmp_path / "out" / "b.txt.md").is_file()
+    assert err.intentos_write == 1
+
+
 def test_sin_progreso_si_no_es_terminal(tmp_path, monkeypatch):
     origen = tmp_path / "o"
     origen.mkdir()

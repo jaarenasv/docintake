@@ -169,12 +169,18 @@ def _es_comprimido(ruta: Path) -> bool:
 def _progreso(silencioso: bool):
     """Entrega una funcion de progreso o None si no hay terminal o modo silencioso."""
     escribio = False
+    roto = False
 
     def progreso(hechos: int, total: int) -> None:
-        nonlocal escribio
+        nonlocal escribio, roto
+        if roto:
+            return
         escribio = True
-        sys.stderr.write(f"\r[{hechos}/{total}]")
-        sys.stderr.flush()
+        try:
+            sys.stderr.write(f"\r[{hechos}/{total}]")
+            sys.stderr.flush()
+        except OSError:
+            roto = True
 
     if silencioso or not sys.stderr.isatty():
         yield None
@@ -182,8 +188,11 @@ def _progreso(silencioso: bool):
         try:
             yield progreso
         finally:
-            if escribio:
-                sys.stderr.write("\n")
+            if escribio and not roto:
+                try:
+                    sys.stderr.write("\n")
+                except OSError:
+                    pass
 
 
 def _convertir(args: argparse.Namespace) -> int:
