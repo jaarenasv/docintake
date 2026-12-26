@@ -44,7 +44,7 @@ from typing import Any
 
 from docintake import comprimidos
 from docintake import registro
-from docintake._temporales import olvidar, registrar
+from docintake._temporales import comprobar_salida, olvidar, registrar
 from docintake.aislamiento import MEMORIA_POR_DEFECTO, Falla, ejecutar_aislado
 from docintake.deteccion import COMPRIMIDOS, detectar_tipo, es_comprimido_por_firma
 from docintake.metadatos import Modo, validar_modo
@@ -325,6 +325,7 @@ def _escribir_atomico(ruta: Path, contenido: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(contenido)
+        comprobar_salida()
         os.replace(tmp, ruta)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -715,6 +716,7 @@ class _Corrida:
             if isinstance(md, str) and md not in vigentes:
                 p = _dentro(self.destino_r, self.origen_r, md)
                 if p is not None and p.suffix == ".md" and p.is_file():
+                    comprobar_salida()
                     p.unlink()
 
         manifiesto: Manifiesto = {"version": __version__, "metadatos": self.metadatos,

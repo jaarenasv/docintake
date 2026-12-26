@@ -10,7 +10,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import zipfile
 from concurrent.futures import CancelledError as CancelacionEnHilo
 from pathlib import Path
 
@@ -632,6 +631,7 @@ def _con_manejador_de_ctrl_c(tmp_path, monkeypatch, llamada):
     codigos: list[int] = []
     monkeypatch.setattr(os, "_exit", codigos.append)
     monkeypatch.setattr(_temporales, "_vivas", set())
+    monkeypatch.setattr(_temporales, "saliendo", False, raising=False)
 
     def falso_servir(carpetas):
         manejador = signal.getsignal(signal.SIGINT)
@@ -685,41 +685,102 @@ def test_ctrl_c_a_mitad_de_extraer_borra_los_temporales(tmp_path, monkeypatch, m
 
         monkeypatch.setattr(carpeta, "_extraer", a_medias)
         if modo == "comprimido":
-            convertir_comprimido(zip_path, destino)
+            with pytest.raises(KeyboardInterrupt):
+                convertir_comprimido(zip_path, destino)
         else:
             # El temporal del sistema dentro de origen obliga a extraer bajo destino.
             monkeypatch.setattr(tempfile, "tempdir", str(origen))
-            convertir_carpeta(origen, destino, procesos=1)
+            with pytest.raises(KeyboardInterrupt):
+                convertir_carpeta(origen, destino, procesos=1)
 
     assert _con_manejador_de_ctrl_c(tmp_path, monkeypatch, llamada) == [130]
     assert len(vistas) == (1 if modo == "comprimido" else 2)
     assert quedaban == []
 
 
-def test_registro_temporales_vacias_despues_de_convertir(tmp_path, monkeypatch):
-    leer = tmp_path / "leer"
-    escribir = tmp_path / "escribir"
-    leer.mkdir()
-    escribir.mkdir()
-    (leer / "a.txt").write_text("texto")
+def _salidas(destino: Path) -> dict[str, bytes]:
+    """Contenido de todo lo que hay en destino."""
+    return {
+        p.relative_to(destino).as_posix(): p.read_bytes()
+        for p in destino.rglob("*")
+        if p.is_file()
+    }
 
-    convertir(leer / "a.txt", "a.txt")
-    assert _temporales._vivas == set()
 
-    zip_path = tmp_path / "bases.zip"
-    with zipfile.ZipFile(zip_path, "w") as z:
-        z.writestr("c.txt", "texto c")
-    convertir_comprimido(zip_path, escribir)
+def test_tras_ctrl_c_no_se_borran_salidas_ni_se_escribe_el_manifiesto(tmp_path, monkeypatch):
+    origen = tmp_path / "origen"
+    destino = tmp_path / "destino"
+    origen.mkdir()
+    zip_path = _zip_de_txts(origen, ["a.txt", "b.txt"])
+    convertir_comprimido(zip_path, destino)
+    antes = _salidas(destino)
+    assert {"manifiesto.json", "a.txt.md", "b.txt.md"} <= set(antes)
+
+    def llamada(ctrl_c):
+        def sin_sus_archivos(datos, tipo, temporal, limites, nombre):
+            # El hilo sigue vivo tras Ctrl+C y ve como falla lo que ya se borro.
+            ctrl_c()
+            return comprimidos.Extraccion([], {}, "conversion_fallida")
+
+        monkeypatch.setattr(carpeta, "_extraer", sin_sus_archivos)
+        with pytest.raises(KeyboardInterrupt):
+            convertir_comprimido(zip_path, destino)
+
+    assert _con_manejador_de_ctrl_c(tmp_path, monkeypatch, llamada) == [130]
+    assert _salidas(destino) == antes
+
+
+def test_tras_ctrl_c_no_se_reescribe_un_md_previo(tmp_path, monkeypatch):
+    origen = tmp_path / "origen"
+    destino = tmp_path / "destino"
+    origen.mkdir()
+    (origen / "a.txt").write_text("primero", encoding="utf-8")
+    convertir_carpeta(origen, destino, procesos=1)
+    antes = _salidas(destino)
+    (origen / "a.txt").write_text("segundo", encoding="utf-8")
+
+    def llamada(ctrl_c):
+        def al_avanzar(hechos, total):
+            # Entre el fin de la conversion y la escritura de su .md.
+            if hechos == total:
+                ctrl_c()
+
+        with pytest.raises(KeyboardInterrupt):
+            convertir_carpeta(origen, destino, procesos=1, progreso=al_avanzar)
+
+    assert _con_manejador_de_ctrl_c(tmp_path, monkeypatch, llamada) == [130]
+    assert _salidas(destino) == antes
+
+
+@pytest.mark.parametrize("temporal_en_origen", [False, True])
+def test_registro_temporales_vacias_despues_de_convertir(
+    tmp_path, monkeypatch, temporal_en_origen
+):
+    monkeypatch.setattr(_temporales, "_vivas", set())
+    origen = tmp_path / "origen"
+    destino = tmp_path / "destino"
+    origen.mkdir()
+    (origen / "a.txt").write_text("texto", encoding="utf-8")
+    zip_path = _zip_de_txts(origen, ["c.txt"])
+    if temporal_en_origen:
+        # Obliga a convertir_carpeta a crear su carpeta .docintake-tmp-* bajo destino.
+        monkeypatch.setattr(tempfile, "tempdir", str(origen))
+    else:
+        convertir(origen / "a.txt", "a.txt")
+        assert _temporales._vivas == set()
+        convertir_comprimido(zip_path, tmp_path / "expandido")
+        assert _temporales._vivas == set()
+
+    convertir_carpeta(origen, destino, procesos=1)
     assert _temporales._vivas == set()
 
 
 def test_borrar_vivas_no_borra_enlace_a_carpeta(tmp_path, monkeypatch):
-    if not hasattr(os, "symlink"):
-        pytest.skip("sin symlink")
-
+    monkeypatch.setattr(_temporales, "_vivas", set())
+    monkeypatch.setattr(_temporales, "saliendo", False)
     destino = tmp_path / "destino"
     destino.mkdir()
-    (destino / "archivo.txt").write_text("contenido")
+    (destino / "archivo.txt").write_text("contenido", encoding="utf-8")
 
     enlace = tmp_path / "enlace"
     try:
@@ -730,4 +791,4 @@ def test_borrar_vivas_no_borra_enlace_a_carpeta(tmp_path, monkeypatch):
     _temporales.registrar(enlace)
     _temporales.borrar_vivas()
     assert (destino / "archivo.txt").exists()
-    _temporales.olvidar(enlace)
+    assert os.path.islink(enlace)
