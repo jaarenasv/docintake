@@ -21,14 +21,16 @@
 - RTF text no longer includes the binary data of `\binN` or of `\pict` images, and scanning large
   files is much faster.
 - Nested ODT notes come out in order.
-- The ODT table size cap counts what is actually output, without splitting rows (not splitting
-  rows also applies to ODS).
+- The table size cap of ODT and ODS counts what is actually output (separator row and escaped
+  `|`), without splitting rows.
 - CLI progress no longer cancels the run if stderr fails.
 
 ### Changed
 
 - `sin_espacio_temporal` now also covers writing what was extracted. This applies to zip, tar,
   gzip and bzip2 (and to copying volumes of a split archive), not to 7z or rar.
+- ODT and ODS rows cut by the table size cap are reported as `filas_truncadas`, not as
+  `columnas_truncadas`.
 - MCP tool descriptions are now in English.
 - The development dependency `ruff` is pinned to `==0.15.20`.
 
