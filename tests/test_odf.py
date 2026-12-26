@@ -560,13 +560,43 @@ def test_odt_celda_repetida_sin_presupuesto_no_es_columnas(monkeypatch):
     from docintake.formatos import odf
 
     monkeypatch.setattr(odf, "_PRESUPUESTO", 1000)
+    celda = (
+        '<table:table-cell table:number-columns-repeated="500">'
+        "<text:p>x</text:p></table:table-cell>"
+    )
     filas = [
-        "<table:table-row>"
-        '<table:table-cell table:number-columns-repeated="500"><text:p>x</text:p></table:table-cell>'
-        "</table:table-row>"
+        "<table:table-row>" + celda + "</table:table-row>"
         for _ in range(200)
     ]
     xml = _doc("<office:text><table:table>" + "".join(filas) + "</table:table></office:text>")
     c = odf.convertir_odt(_odf(ODT, xml), SimpleNamespace(limites=Limites()))
     assert "filas_truncadas:tabla" in c.avisos
     assert "columnas_truncadas:tabla" not in c.avisos
+
+
+def test_odt_columnas_y_presupuesto_a_la_vez(monkeypatch):
+    from types import SimpleNamespace
+
+    from docintake import Limites
+    from docintake.formatos import odf
+
+    monkeypatch.setattr(odf, "_PRESUPUESTO", 1000)
+    xml = _doc(
+        "<office:text><table:table>"
+        "<table:table-row>"
+        "<table:table-cell><text:p>a</text:p></table:table-cell>"
+        "<table:table-cell><text:p>b</text:p></table:table-cell>"
+        "</table:table-row>"
+        "<table:table-row>"
+        '<table:table-cell table:number-columns-repeated="2000">'
+        "<text:p>x</text:p></table:table-cell>"
+        "</table:table-row>"
+        "</table:table></office:text>"
+    )
+    c = odf.convertir_odt(_odf(ODT, xml), SimpleNamespace(limites=Limites()))
+    assert "filas_truncadas:tabla" in c.avisos
+    assert "columnas_truncadas:tabla" in c.avisos
+    texto = "\n".join(t.texto for t in c.tramos)
+    for linea in texto.split("\n"):
+        if linea.startswith("|"):
+            assert "x" not in linea

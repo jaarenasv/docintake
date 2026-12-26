@@ -232,10 +232,11 @@ def _celdas(
         st.restante -= pend * _COSTO_CELDA
         celdas.extend([""] * pend)
         pend = 0
-        n = min(rep, MAX_COLUMNAS - len(celdas), max(st.restante // costo, 0))
-        if rep > MAX_COLUMNAS - len(celdas):
+        espacio = MAX_COLUMNAS - len(celdas)
+        n = min(rep, espacio, max(st.restante // costo, 0))
+        if rep > espacio:
             trunc = True
-        elif n < min(rep, MAX_COLUMNAS - len(celdas)):
+        if n < min(rep, espacio):
             sin_presupuesto = True
         st.restante -= n * costo
         celdas.extend([texto] * n)
