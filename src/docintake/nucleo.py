@@ -109,6 +109,9 @@ def convertir(
         with datos.open("rb") as f:
             cabecera = f.read(512)  # solo la firma: decide el tope sin leer el archivo
         if tamano > _tope_entrada(cabecera, limites):
+            grande = _geotiff_grande(datos, cabecera, nombre, tamano, inicio, limites, metadatos)
+            if grande is not None:
+                return grande
             # Sin leerlo: ni hash ni contenido; el sha-256 queda vacio.
             return _final(nombre, "", "desconocido", tamano, inicio,
                           "rechazado", ["archivo_grande"], metadatos=metadatos)  # fmt: skip
@@ -201,6 +204,29 @@ def convertir(
     return _final(nombre, sha, tipo, len(contenido), inicio, salida.estado, avisos,
                   salida.paginas, salida.hojas, markdown, bloques,
                   metadatos=metadatos, metadatos_crudos=salida.metadatos)  # fmt: skip
+
+
+def _geotiff_grande(
+    ruta: Path, cabecera: bytes, nombre: str, tamano: int, inicio: float, limites: Limites,
+    metadatos: Modo,
+) -> Resultado | None:  # fmt: skip
+    """Metadatos de un GeoTIFF que supera el tope, sin cargar el archivo; None si no lo es."""
+    if not cabecera.startswith((b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")):
+        return None
+    from docintake.formatos import geotiff
+
+    contexto = registro.Contexto(limites=limites, _fin=inicio + limites.segundos)
+    salida = ejecutar_aislado(
+        geotiff.convertir_ruta, str(ruta.resolve()), contexto,
+        segundos=limites.segundos, memoria_bytes=MEMORIA_POR_DEFECTO,
+    )  # fmt: skip
+    if salida is None or isinstance(salida, Falla):
+        return None
+    with ruta.open("rb") as f:
+        sha = hashlib.file_digest(f, "sha256").hexdigest()
+    markdown, bloques = armar_markdown(salida.tramos)
+    return _final(nombre, sha, "imagen", tamano, inicio, salida.estado, salida.avisos,
+                  markdown=markdown, bloques=bloques, metadatos=metadatos)
 
 
 def _final(

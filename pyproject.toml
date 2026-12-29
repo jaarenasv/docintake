@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "docintake"
-version = "0.4.1"
+version = "0.4.2"
 description = "Convert documents (PDF, DOCX, XLSX, PPTX, email, HTML, CSV, images) to Markdown with provenance."
 readme = "README.md"
 license = "Apache-2.0"
@@ -32,6 +32,7 @@ dependencies = [
     "striprtf>=0.0.35,<0.1",
     "defusedxml>=0.7.1,<1",
     "olefile>=0.47,<1",
+    "numpy>=1.26,<3",
 ]
 
 [project.urls]

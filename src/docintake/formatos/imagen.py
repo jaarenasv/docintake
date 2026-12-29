@@ -124,6 +124,11 @@ def _a_pdf(
 
 
 def convertir_imagen(datos: bytes, contexto: Contexto) -> Conversion:
+    from docintake.formatos import geotiff
+
+    geo = geotiff.leer(io.BytesIO(datos))
+    if geo is not None:
+        return geotiff.convertir(geo, datos, contexto)
     inicio = time.monotonic()
     codigo, pdf, total = _a_pdf(datos, contexto.limites)
     if pdf is None:

@@ -10,7 +10,7 @@ import zipfile
 
 from docintake import registro
 
-_IMAGEN = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"II*\x00", b"MM\x00*")
+_IMAGEN = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
 _OLE = b"\xd0\xcf\x11\xe0"
 # Nombres de los streams de un .msg (UTF-16 dentro del directorio del contenedor).
 _MARCAS_MSG = tuple(n.encode("utf-16-le") for n in ("__substg1.0_", "__properties_version1.0"))
