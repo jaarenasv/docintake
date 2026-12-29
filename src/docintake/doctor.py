@@ -6,7 +6,9 @@ Es la unica implementacion de la deteccion: `ocr.ocr_disponible()` usa `_ghostsc
 `_listar_idiomas()` y `_falta_configs()` de aqui.
 
 Codigos de `Diagnostico.codigo`: 0 todo bien; 1 falta algo obligatorio (tesseract, spa, eng,
-ocrmypdf, ghostscript); 2 solo falta `osd` (opcional: sin el, el OCR no endereza paginas).
+ocrmypdf, y ghostscript si ocrmypdf es anterior a la 17); 2 solo falta `osd` (opcional: sin el, el
+OCR no endereza paginas). Un ghostscript que no hace falta queda `opcional_falta` y no cambia el
+codigo.
 """
 
 from __future__ import annotations
@@ -218,6 +220,19 @@ def _primera_linea(texto: str) -> str:
     return next((linea.strip() for linea in texto.splitlines() if linea.strip()), "")
 
 
+def _version_sin_ghostscript(texto: str) -> bool:
+    """True si la primera version de ocrmypdf en `texto` es >= 17.0.0 final.
+
+    `17.0.0b1` (o a/rc de la 17.0.0) da False; texto vacio o sin version, False."""
+    m = re.search(r"\d+(?:\.\d+)*", texto)
+    if not m:
+        return False
+    mayor, *resto = (int(n) for n in m.group(0).split("."))
+    if mayor != 17 or any(resto):
+        return mayor >= 17
+    return re.match(r"(?:a|b|rc)\d", texto[m.end():]) is None  # previa de la 17.0.0
+
+
 def _binario(nombre: str, ruta: str | None) -> tuple[bool, str]:
     if ruta is None:
         return False, f"{nombre} not found in PATH"
@@ -283,6 +298,19 @@ def _herramienta(nombre: str, ruta: str | None, argumentos: list[str]) -> tuple[
     return True, ruta
 
 
+def _tesseract_en_programas_windows() -> str | None:
+    """Ruta de `tesseract.exe` en `%ProgramFiles%\\Tesseract-OCR` o
+    `%LOCALAPPDATA%\\Programs\\Tesseract-OCR`, o None si no esta definida la variable ni existe."""
+    for variable, sub in (("ProgramFiles", ""), ("LOCALAPPDATA", "Programs")):
+        base = os.environ.get(variable)
+        if not base:
+            continue
+        carpeta = Path(base) / sub / "Tesseract-OCR"
+        if (carpeta / "tesseract.exe").is_file():
+            return str(carpeta)
+    return None
+
+
 def diagnosticar_ocr(*, sistema: str | None = None) -> Diagnostico:
     """Estado de cada componente del OCR y el comando para instalar lo que falta.
 
@@ -296,6 +324,9 @@ def diagnosticar_ocr(*, sistema: str | None = None) -> Diagnostico:
     estados: dict[str, tuple[bool, str]] = {}
 
     ok, detalle = _binario("tesseract", shutil.which("tesseract"))
+    fuera_del_path = _tesseract_en_programas_windows() if not ok and _en_windows() else None
+    if fuera_del_path:
+        detalle = f"installed in {fuera_del_path} but not in PATH"
     idiomas: frozenset[str] | None = None
     if ok:
         idiomas = _listar_idiomas(_SEGUNDOS)
@@ -333,19 +364,33 @@ def diagnosticar_ocr(*, sistema: str | None = None) -> Diagnostico:
         detalle += f"; not in PATH, found in {Path(ruta_gs).parent} (ocrmypdf looks there too)"
     estados["ghostscript"] = (ok, detalle)
 
+    # Con ocrmypdf 17 o posterior, Ghostscript no hace falta: solo se informa. La version se
+    # consulta aparte (en el detalle va junto a la ruta, que tambien puede llevar numeros).
+    gs_opcional = False
+    ruta_ocrmypdf = shutil.which("ocrmypdf")
+    if not ok and estados["ocrmypdf"][0] and ruta_ocrmypdf is not None:
+        gs_opcional = _version_sin_ghostscript(_ejecutar([ruta_ocrmypdf, "--version"], _SEGUNDOS)
+                                               or "")
+        if gs_opcional:
+            estados["ghostscript"] = (False, f"{detalle}; not needed with ocrmypdf 17 or newer")
+
     componentes = []
     for nombre in _COMPONENTES:
         ok, detalle = estados[nombre]
+        comando = None if ok else _comando(sistema, nombre)
         if ok:
             estado: EstadoComponente = "ok"
+        elif nombre == "ghostscript" and gs_opcional:
+            estado, comando = "opcional_falta", None
         else:
             estado = "falta" if nombre in _OBLIGATORIOS else "opcional_falta"
-        comando = None if ok else _comando(sistema, nombre)
+        if nombre == "tesseract" and fuera_del_path:
+            comando = f"add {fuera_del_path} to PATH"
         componentes.append(Componente(nombre, estado, detalle, comando))
 
     if any(c.estado == "falta" for c in componentes):
         codigo = 1
-    elif any(c.estado == "opcional_falta" for c in componentes):
+    elif any(c.nombre == "osd" and c.estado == "opcional_falta" for c in componentes):
         codigo = 2
     else:
         codigo = 0

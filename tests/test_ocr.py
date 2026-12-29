@@ -57,6 +57,18 @@ def test_ocr_disponible_exige_ghostscript(falsos, monkeypatch, tmp_path):
     assert r.estado == "requiere_ocr" and "ocr_no_disponible" in r.avisos
 
 
+def test_ocr_sin_ghostscript_con_ocrmypdf_17(falsos, monkeypatch, tmp_path):
+    # Desde la 17.0.0, ocrmypdf rasteriza con pypdfium2 y `--output-type pdf` no usa Ghostscript.
+    aislar(falsos, tmp_path, monkeypatch)
+    quitar_ghostscript(falsos)
+    monkeypatch.setenv("FALSO_VERSION_OCRMYPDF", "17.0.0")
+    assert ocr_disponible() is True
+    _textos(monkeypatch, p1="texto leido por el ocr de la pagina uno")
+    r = convertir(pdf_sintetico([None]), "a.pdf")
+    assert r.estado == "ok", r.avisos
+    assert "ocr:[1]" in r.avisos
+
+
 def test_ocr_fallido_no_lanza(falsos, monkeypatch):
     monkeypatch.setenv("FALSO_FALLA", "1")
     r = convertir(pdf_sintetico(["texto alfa uno", None]), "a.pdf")
@@ -308,8 +320,20 @@ def test_pagina_imagen_grande_con_texto_sin_ocr_va_a_sin_texto(tmp_path, monkeyp
 
     _sin_binarios(tmp_path, monkeypatch)
     r = convertir(pdf_pagina_escaneada_con_sello("Presupuesto de obra"), "a.pdf")
-    assert r.estado == "requiere_ocr", r.avisos  # unica pagina y sin OCR
+    # Unica pagina y sin OCR: lo extraido se entrega y la pagina consta como no leida.
+    assert r.estado == "parcial", r.avisos
     assert "ocr_no_disponible" in r.avisos and "paginas_sin_texto:[1]" in r.avisos
+    assert SELLO in r.markdown
+
+
+def test_escaneo_con_capa_de_texto_conserva_todo_si_el_ocr_falla(falsos, monkeypatch):
+    from fixtures import pdf_pagina_escaneada_con_sello
+
+    monkeypatch.setenv("FALSO_FALLA", "1")
+    r = convertir(pdf_pagina_escaneada_con_sello("Presupuesto de obra"), "a.pdf")
+    assert r.estado == "parcial", r.avisos
+    assert "ocr_fallido" in r.avisos and "paginas_sin_texto:[1]" in r.avisos
+    assert SELLO in r.markdown
 
 
 def test_pagina_imagen_grande_con_texto_parcial_sin_ocr(tmp_path, monkeypatch):

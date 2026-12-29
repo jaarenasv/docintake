@@ -6,6 +6,7 @@ import docintake
 from docintake import convertir, ocr_disponible
 from docintake import ocr as modocr
 from fixtures import pdf_escaneado
+from ocr_falso import aislar, quitar_ghostscript
 from ocr_falso import textos as _textos
 from ocr_real import marca_ocr_real
 
@@ -65,6 +66,31 @@ def test_idiomas_se_reconsultan_si_cambia_tessdata_prefix(falsos, monkeypatch, t
     monkeypatch.setenv("FALSO_IDIOMAS", "eng,osd,spa")
     assert ocr_disponible()
     assert conteo.read_text() == "xx"
+
+
+def test_version_de_ocrmypdf_solo_se_consulta_sin_ghostscript_y_una_vez(
+    falsos, monkeypatch, tmp_path
+):
+    conteo = tmp_path / "conteo"
+    monkeypatch.setenv("FALSO_CONTEO_VERSION", str(conteo))
+    monkeypatch.setenv("FALSO_VERSION_OCRMYPDF", "17.16.0")
+    aislar(falsos, tmp_path, monkeypatch)
+    modocr._sin_ghostscript.cache_clear()
+    assert ocr_disponible()
+    assert not conteo.exists()
+    quitar_ghostscript(falsos)
+    for _ in range(3):
+        assert ocr_disponible()
+    assert conteo.read_text() == "x"
+
+
+def test_sondeo_corto_de_version_no_queda_en_cache(falsos, monkeypatch, tmp_path):
+    aislar(falsos, tmp_path, monkeypatch)
+    quitar_ghostscript(falsos)
+    monkeypatch.setenv("FALSO_VERSION_OCRMYPDF", "17.16.0")
+    modocr._sin_ghostscript.cache_clear()
+    assert modocr._disponible_en(0.001) is None
+    assert ocr_disponible()
 
 
 def test_marca_ocr_real():

@@ -61,6 +61,43 @@ def test_falta_ghostscript_codigo_1(bin_falso):
     assert gs.estado == "falta" and gs.comando
 
 
+def test_ghostscript_opcional_con_ocrmypdf_17(bin_falso, monkeypatch):
+    quitar_ghostscript(bin_falso)
+    monkeypatch.setenv("FALSO_VERSION_OCRMYPDF", "17.0.0")
+    d = diagnosticar_ocr()
+    gs = _por_nombre(d)["ghostscript"]
+    assert gs.estado == "opcional_falta" and "not needed" in gs.detalle
+    assert gs.comando is None  # nada que instalar
+    assert d.codigo == 0
+    monkeypatch.setenv("FALSO_IDIOMAS", "eng,spa")
+    assert diagnosticar_ocr().codigo == 2
+
+
+@pytest.mark.parametrize("texto, basta", [
+    ("17.0.0", True), ("17.16.1", True), ("18.0", True), ("ocrmypdf 17.2.0", True),
+    ("17.0.0b1", False), ("16.13.0", False), ("", False), ("basura", False),
+    ("17.1.0.dev3+g123", True), ("17.0", True), ("17.0.0rc1", False), ("17.1.0b1", True),
+])
+def test_version_de_ocrmypdf_que_no_necesita_ghostscript(texto, basta):
+    assert doctor._version_sin_ghostscript(texto) is basta
+
+
+@windows
+@pytest.mark.parametrize("variable, resto", [("ProgramFiles", ""), ("LOCALAPPDATA", "Programs")])
+def test_tesseract_instalado_fuera_del_path(bin_falso, tmp_path, monkeypatch, variable, resto):
+    quitar(bin_falso, "tesseract")
+    base = tmp_path / "otra"
+    carpeta = base / resto / "Tesseract-OCR"
+    carpeta.mkdir(parents=True)
+    (carpeta / "tesseract.exe").write_bytes(b"")
+    monkeypatch.setenv(variable, str(base))
+    d = diagnosticar_ocr()
+    t = _por_nombre(d)["tesseract"]
+    assert t.estado == "falta" and d.codigo == 1
+    assert "not in PATH" in t.detalle and str(carpeta) in t.detalle
+    assert t.comando == f"add {carpeta} to PATH"
+
+
 def test_falta_ocrmypdf_codigo_1(bin_falso):
     quitar(bin_falso, "ocrmypdf")
     d = diagnosticar_ocr()
