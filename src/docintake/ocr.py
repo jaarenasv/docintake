@@ -62,10 +62,26 @@ def _idiomas(ruta_path: str, tessdata_prefix: str | None = None) -> frozenset[st
     return idiomas
 
 
+@functools.lru_cache(maxsize=8)
+def _sin_ghostscript(ruta_path: str) -> bool:
+    """True si ocrmypdf (>= 17) esta en `ruta_path` y no necesita Ghostscript, o False si no se
+    puede confirmar. Se consulta la version de ocrmypdf aparte de _binario."""
+    ruta = shutil.which("ocrmypdf")
+    if ruta is None:
+        return False
+    tope = _TOPE_CONSULTA.get()
+    salida = doctor._ejecutar([ruta, "--version"], tope)
+    if salida is None:
+        if tope < 15:
+            raise _ConsultaInconclusa
+        return False
+    return doctor._version_sin_ghostscript(salida)
+
+
 def _consultar() -> frozenset[str] | None:
     if shutil.which("ocrmypdf") is None or shutil.which("tesseract") is None:
         return None
-    if doctor._ghostscript() is None:
+    if doctor._ghostscript() is None and not _sin_ghostscript(os.environ.get("PATH", "")):
         return None
     idiomas = _idiomas(os.environ.get("PATH", ""), os.environ.get("TESSDATA_PREFIX"))
     # Sin cache: es mirar dos archivos, y el instalador puede copiarlos con el proceso vivo.
@@ -79,7 +95,8 @@ def ocr_disponible() -> bool:
     `diagnosticar_ocr`), `tesseract --list-langs` incluye spa y eng y la carpeta tessdata en uso
     tiene `configs/hocr` y `configs/txt` (los usa OCRmyPDF). Pensada tambien para
     comprobaciones de salud del servicio. `osd` es opcional: sin el, el OCR corre sin enderezar
-    paginas. Para saber que falta y como instalarlo: `diagnosticar_ocr()`."""
+    paginas. Ghostscript solo hace falta con ocrmypdf anterior a la 17. Para saber que falta y
+    como instalarlo: `diagnosticar_ocr()`."""
     idiomas = _consultar()
     return idiomas is not None and {"spa", "eng"} <= idiomas
 

@@ -19,7 +19,10 @@ GS_REAL_EN_PROGRAM_FILES = os.name == "nt" and bool(
 _OCRMYPDF = '''#!{py}
 import json, os, subprocess, sys, time
 if "--version" in sys.argv:
-    print("16.0.0")
+    if os.environ.get("FALSO_CONTEO_VERSION"):
+        with open(os.environ["FALSO_CONTEO_VERSION"], "a") as f:
+            f.write("x")
+    print(os.environ.get("FALSO_VERSION_OCRMYPDF", "16.0.0"))
     sys.exit(0)
 import pypdfium2
 from fpdf import FPDF
@@ -118,6 +121,7 @@ def aislar(d, tmp_path, monkeypatch):
     vacio.mkdir(exist_ok=True)
     monkeypatch.setenv("PATH", str(d))
     monkeypatch.setenv("ProgramFiles", str(vacio))
+    monkeypatch.setenv("LOCALAPPDATA", str(vacio))
     monkeypatch.delenv("TESSDATA_PREFIX", raising=False)
 
 

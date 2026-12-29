@@ -269,9 +269,17 @@ def _trabajar(
         tempfile.tempdir = temporal
     datos, aviso = _leer_archivo(
         ruta, limites, limites.comprimido_entrada_bytes if volumen else None)
+    if aviso == "archivo_grande" and not volumen:
+        # De un GeoTIFF grande salen los metadatos; de lo demas, el mismo aviso sin leerlo.
+        r = convertir(Path(ruta), nombre, limites=limites, metadatos=metadatos)
+        if r.procedencia.sha256 and r.procedencia.sha256 == sha_previo:
+            return {"sha256": sha_previo}, None, True
+        md = r.markdown if r.estado in ("ok", "parcial") else None
+        return {"sha256": r.procedencia.sha256, "estado": r.estado, "avisos": list(r.avisos),
+                "metadatos": r.procedencia.metadatos}, md, False
     if datos is None:
-        estado = "rechazado" if aviso == "archivo_grande" else "no_soportado"
-        return {"sha256": "", "estado": estado, "avisos": [aviso], "metadatos": None}, None, False
+        return {"sha256": "", "estado": "no_soportado", "avisos": [aviso],
+                "metadatos": None}, None, False
     sha = hashlib.sha256(datos).hexdigest()
     if volumen:
         # La primera parte sola no se convierte ni permite reutilizar el grupo.
