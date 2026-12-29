@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.4.2 - 2026-12-29
+
+### Added
+
+- GeoTIFF and BigTIFF: the metadata comes out as a table in a `geotiff` block (size, bands, data
+  type, compression, coordinate system, unit, pixel size, extent, no-data value and GDAL metadata).
+  The extent is given in the file's own coordinate system, without reprojecting.
+  - With a single band of more than 8 bits (up to 40 million pixels) it adds the minimum, maximum
+    and mean; if they cannot be computed, the warning is `raster_sin_estadisticas`.
+  - Images of 8 bits or less also go through OCR. If OCR is missing or fails, the result is
+    `parcial` with the metadata.
+  - A GeoTIFF larger than `archivo_bytes`, given as a `Path` or inside a folder, returns only its
+    metadata (`parcial`, warning `geotiff_solo_metadatos`) instead of `archivo_grande`.
+- `numpy` is now a direct dependency (it was already installed through `markitdown`).
+
+### Fixed
+
+- A scanned PDF that already has a text layer no longer loses that text when OCR is missing or
+  fails: it comes out as `parcial` with the text and `paginas_sin_texto`, instead of `requiere_ocr`
+  with empty Markdown.
+- PDF text whose font has no Unicode mapping (it came out as `(cid:N)`) is recovered with OCR.
+  Pages with 20 or more of these characters go through OCR in batches, worst first, while there is
+  time; the OCR text replaces the original only if it has more readable characters. Pages that
+  still have any are listed in `texto_ilegible:[...]`, and the document is `parcial` if one of them
+  has 20 or more. If time runs out, the warning is `ocr_incompleto`.
+- Ghostscript is no longer required with ocrmypdf 17.0.0 or later, which rasterizes with pypdfium2.
+  In that case `doctor` shows it as `[optional]` and its absence does not change the exit code. It
+  is still required with earlier versions.
+- On Windows, `doctor` says when Tesseract is installed but not in `PATH`, and which folder to add.
+
 ## 0.4.1 - 2026-12-25
 
 ### Added

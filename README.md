@@ -40,8 +40,8 @@ The exit code of `doctor` is:
 
 | Code | Meaning |
 |---|---|
-| 0 | Everything needed is present: `tesseract` with `spa` and `eng`, `ocrmypdf` and Ghostscript. |
-| 1 | Something required is missing (`tesseract`, the `spa` or `eng` language, `ocrmypdf` or Ghostscript). |
+| 0 | Everything needed is present: `tesseract` with `spa` and `eng`, `ocrmypdf` and Ghostscript (only required with ocrmypdf before 17). |
+| 1 | Something required is missing (`tesseract`, the `spa` or `eng` language, `ocrmypdf` or Ghostscript with ocrmypdf before 17). |
 | 2 | Only `osd` (orientation detection, optional) is missing: OCR works, without `--rotate-pages`. |
 | 64 | Wrong usage of the command. |
 
@@ -66,7 +66,7 @@ read it, then run it. Do not pipe a download straight into a shell.
 Linux and macOS:
 
 ```
-curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.1/scripts/instalar-ocr.sh
+curl -fsSLO https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.2/scripts/instalar-ocr.sh
 bash instalar-ocr.sh
 ```
 
@@ -74,7 +74,7 @@ Windows (PowerShell):
 
 ```
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.1/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/jaarenasv/docintake/v0.4.2/scripts/instalar-ocr.ps1 -OutFile instalar-ocr.ps1
 powershell -ExecutionPolicy Bypass -File .\instalar-ocr.ps1
 ```
 
@@ -116,10 +116,10 @@ Manual install, if you prefer:
 |---|---|
 | Linux (Debian/Ubuntu) | `sudo apt install tesseract-ocr tesseract-ocr-spa tesseract-ocr-eng ocrmypdf` |
 | macOS | `brew install tesseract tesseract-lang ocrmypdf` |
-| Windows | `winget install UB-Mannheim.TesseractOCR`, Ghostscript (64-bit) from [ghostscript.com](https://ghostscript.com/releases/gsdnld.html), then `pip install ocrmypdf`; `spa` is missing from the Tesseract package (see the script above) |
+| Windows | `winget install UB-Mannheim.TesseractOCR`, Ghostscript (64-bit) from [ghostscript.com](https://ghostscript.com/releases/gsdnld.html) only if ocrmypdf is before 17 (`pip install ocrmypdf` installs a version that does not need it), then `pip install ocrmypdf`; `spa` is missing from the Tesseract package (see the script above) |
 
 OCR looks for the `spa` and `eng` languages. `ocr_disponible()` tells you whether everything is in
-place, Ghostscript included.
+place; Ghostscript only counts if the ocrmypdf version needs it.
 
 ## Quick start
 
@@ -584,7 +584,7 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 
 | Code | When it appears |
 |---|---|
-| `archivo_grande` | The file exceeds `archivo_bytes` (also in `convertir_carpeta`). |
+| `archivo_grande` | The file exceeds `archivo_bytes` (also in `convertir_carpeta`). A GeoTIFF given as a `Path` or inside a folder returns its metadata instead. |
 | `tiempo` | `segundos` ran out (OCR included). |
 | `hijo_caido` | The isolated process died without answering. |
 | `arranque_fallido` | The isolated process did not start within 30 s: `rechazado`. |
@@ -622,6 +622,10 @@ Check `r.avisos` (or the line the command line prints) before trusting a `parcia
 | `ocr_no_disponible` | `ocrmypdf`/`tesseract` (or the `spa` and `eng` languages) are missing. |
 | `ocr_fallido` | OCR failed. |
 | `ocr_sin_resultado` | Images only: OCR ran and read no text (in a PDF this shows as `paginas_sin_texto`). |
+| `ocr_incompleto` | Time ran out before OCR reached every page with unreadable characters (`(cid:N)`). |
+| `texto_ilegible:[...]` | PDF pages that still have characters whose font cannot be translated to text (`(cid:N)`). |
+| `raster_sin_estadisticas` | Single-band GeoTIFF of more than 8 bits whose minimum, maximum and mean could not be computed. |
+| `geotiff_solo_metadatos` | GeoTIFF larger than `archivo_bytes` given as a `Path` or inside a folder: only its metadata. |
 | `imagen_grande` | Image with more pixels than the cap (rejected). |
 | `imagen_corrupta` | Unreadable image. |
 | `enlace_simbolico` | `convertir_carpeta` only: the entry is a symbolic link (on Windows also a junction or another name-surrogate reparse point) and is not followed. |
@@ -692,18 +696,27 @@ does).
 
 OCR is optional and uses system binaries, detected at run time (not at import):
 
-- `tesseract` with the `spa` and `eng` languages (`spa+eng`) and `ocrmypdf` (which needs Ghostscript;
-  on Linux and macOS the packages bring it, on Windows install it separately: see [OCR setup](#ocr-setup)). `tesseract-ocr-osd` (orientation detection, packaged separately on some
-  distributions) lets it straighten sideways scans; it is optional: without it OCR runs without
-  `--rotate-pages`.
-- `ocr_disponible()` (exported) says whether `ocrmypdf`, Ghostscript and `tesseract` with `spa` and `eng`
-  (and the `configs` OCRmyPDF uses) are present (`python -m docintake doctor` says what is missing); use it in health checks. The language query runs once per process, `PATH` and `TESSDATA_PREFIX`.
+- `tesseract` with the `spa` and `eng` languages (`spa+eng`) and `ocrmypdf` (Ghostscript only needed
+  with ocrmypdf before 17; on Linux and macOS the packages bring it, on Windows install it
+  separately: see [OCR setup](#ocr-setup)). `tesseract-ocr-osd` (orientation detection, packaged
+  separately on some distributions) lets it straighten sideways scans; it is optional: without it OCR
+  runs without `--rotate-pages`.
+- `ocr_disponible()` (exported) says whether `ocrmypdf`, Ghostscript (only if the ocrmypdf version
+  needs it) and `tesseract` with `spa` and `eng` (and the `configs` OCRmyPDF uses) are present
+  (`python -m docintake doctor` says what is missing); use it in health checks. The language query
+  runs once per process, `PATH` and `TESSDATA_PREFIX`.
 - Digitally signed PDFs are OCR'd with `--invalidate-digital-signatures` (only a private copy is
   touched; the original and its signature do not change).
 - Stamped scans: a PDF page whose images cover at least 50 % of its area goes through OCR even if it
   has text (e.g. a signature on top); OCR replaces the extracted text only if it reads more
-  alphanumeric characters. Without OCR that page is listed in `paginas_sin_texto`.
+  alphanumeric characters. Without OCR, that page is listed in `paginas_sin_texto` and its text is
+  kept (document `parcial`).
+- Unreadable PDF text: pages with 20 or more characters whose font has no Unicode mapping
+  (`(cid:N)`) also go through OCR, worst first, while there is time.
 - Images: only TIFF counts as multi-page (MPO and APNG are a single page).
+- GeoTIFF and BigTIFF: a `geotiff` block holds the metadata (coordinate system, extent, pixel size,
+  data type...) and, for a single band of more than 8 bits, the minimum, maximum and mean. Images of
+  8 bits or less also go through OCR (first page only).
 - Without these tools nothing breaks: pages without text come out with the `ocr_no_disponible`
   warning and the status `parcial` or `requiere_ocr`.
 - PDF pages without text and images (PNG, JPEG, TIFF) go through OCR. Warnings: `ocr:[...]` (pages
